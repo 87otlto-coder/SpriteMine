@@ -347,7 +347,7 @@ def levels(c: Context):
                 total += 1
                 if offset in level_records:
                     resolved += 1
-                    roots.append((offset, tileset, world))
+                    roots.append((offset, tileset, world, objects_at(obj)))
             obj_offset = objects_at(obj)
             if obj_offset is not None:
                 objects_total += 1
@@ -362,7 +362,7 @@ def levels(c: Context):
         for i in range((r["prg_offset"] + r["size"] - start) // 2):
             offset = layout_at(tileset, c.word(start + 2 * i))
             if offset in level_records:
-                roots.append((offset, tileset, None if table == "LevelJctBQ_Layout" else i + 1))
+                roots.append((offset, tileset, None if table == "LevelJctBQ_Layout" else i + 1, None))
     c.write_json("levels/map_entries.json", entries)
     c.counts["map_level_entries"] = len(entries)
     c.checks["map_layout_pointers_resolving_to_level_block"] = f"{resolved}/{total}"
@@ -371,10 +371,10 @@ def levels(c: Context):
     queue = list(roots)
     seen = set()
     while queue:
-        offset, tileset, world = queue.pop()
-        if (offset, world) in seen:
+        offset, tileset, world, listed = queue.pop()
+        if (offset, world, listed) in seen:
             continue
-        seen.add((offset, world))
+        seen.add((offset, world, listed))
         r = level_records[offset]
         r.setdefault("tilesets_used", [])
         r.setdefault("worlds", [])
@@ -382,12 +382,15 @@ def levels(c: Context):
             r["tilesets_used"].append(tileset)
         if world is not None and world not in r["worlds"]:
             r["worlds"].append(world)
+        r.setdefault("object_lists", [])
+        if listed in object_records and listed not in r["object_lists"]:
+            r["object_lists"].append(listed)
         h = headers.get(offset)
         if h:
             alt = layout_at(h["alt_tileset"], h["alt_layout"])
             if alt in level_records:
-                queue.append((alt, h["alt_tileset"], world))
-    reached = {offset for offset, _ in seen}
+                queue.append((alt, h["alt_tileset"], world, objects_at(h["alt_objects"])))
+    reached = {offset for offset, _, _ in seen}
     c.counts["level_layouts_reachable_from_tables"] = len(reached)
     c.counts["level_layouts_not_reached"] = len(level_records) - len(reached)
     exported = []
