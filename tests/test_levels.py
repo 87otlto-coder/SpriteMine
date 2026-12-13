@@ -158,3 +158,59 @@ def test_inventory_counts_only_maps_built_from_the_same_rom():
         inventory.mark_composed_levels(records, report, "xyz")
     with pytest.raises(ValueError, match="not level blocks"):
         inventory.mark_composed_levels(records, {"rom_sha256": "abc", "built_prg_offsets": [30]}, "abc")
+
+
+def test_frame_with_an_approximate_position_is_matched_to_the_right_variant():
+    first = scene()
+    second = first.copy()
+    second.putpixel((130, 40), (1, 2, 3))           # one animated pixel
+    data = frame_at(second, 100, 20)
+    result, x, y, variant = frame_match.match_near([first, second], {"data": data, "oam": None}, 103, 18)
+    assert (x, y, variant) == (100, 20, 1)
+    assert result["inner_equal"] == result["inner_pixels"]
+
+
+def test_changed_cells_and_both_scroll_edges_can_be_left_out():
+    image = scene()
+    data = bytearray(frame_at(image, 0, 0))
+    data[(10 * 256 + 12) * 3] ^= 0xFF               # left fringe
+    data[(40 * 256 + 40) * 3] ^= 0xFF               # in cell (2, 2)
+    frame = {"data": bytes(data), "oam": None}
+    measured = frame_match.measure(image, frame, 0, 0)
+    assert measured["core_pixels"] - measured["core_equal"] == 2
+    assert measured["inner_pixels"] - measured["inner_equal"] == 1
+    skipped = frame_match.measure(image, frame, 0, 0, {(2, 2)})
+    assert skipped["inner_pixels"] == skipped["inner_equal"]
+    assert measured["pixels"] - skipped["pixels"] == 256
+
+
+def load_tool(name: str):
+    path = Path(__file__).parents[1] / "tools" / "m4_levels" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+def test_native_check_reads_tile_memory_and_compares_cells():
+    tool = load_tool("native_check")
+    memory = bytearray(tool.TILE_MEM)
+    memory[1 * level_build.SCREEN_BYTES + 2 * 16 + 3] = 9        # screen 1, row 2, column 3
+    grid = tool.grid_from_tile_mem(bytes(memory), False, 27, 32, [])
+    assert grid[2][19] == 9 and sum(map(sum, grid)) == 9
+    vertical = tool.grid_from_tile_mem(bytes(memory), True, 15, 16, [0x6000 + level_build.SCREEN_BYTES])
+    assert vertical[2][3] == 9
+    result = tool.compare_grids([[1, 2, 3]], [[1, 5, 6]], [(2, 0)])
+    assert (result["cells"], result["differing"]) == (2, 1)
+
+
+def test_native_check_sweeps_the_whole_map_and_finds_an_empty_object_list():
+    tool = load_tool("native_check")
+    path = tool.sweep(2816, 432, False)
+    assert path[-1] == (2792, 368) and {y for _, y in path} == {48, 208, 368}
+    assert tool.sweep(256, 960, True) == [(128, 48), (128, 912)]
+    prg = bytearray(8 * BANK)
+    prg[6 * BANK + 5:6 * BANK + 7] = b"\x01\xff"
+    assert tool.empty_object_list(bytes(prg)) == 0xC005
+    with pytest.raises(ValueError):
+        tool.empty_object_list(bytes(8 * BANK))

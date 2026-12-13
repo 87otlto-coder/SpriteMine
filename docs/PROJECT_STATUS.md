@@ -12,7 +12,7 @@ Jason approved broadening headless extraction toward all SMB3 assets instead of 
 
 ## M4 package 2: asset inventory (2026-12-13, awaiting acceptance)
 
-`spritemine.inventory` accounts for every ROM byte, byte-verifies all non-fill PRG bytes against the pinned disassembly and reports measured coverage: 89.60% of PRG data bytes have a class (part of it by keyword guess), 63.07% are parsed by a decoder (31.15% before level maps were counted) and no metasprites are reconstructed. Details, commands and gaps: [INVENTORY.md](INVENTORY.md). `spritemine.level_build` builds terrain maps for all 221 level blocks that the ROM pointer tables reach; only part of World 1-1 has been compared with emulator frames. See [LEVELS.md](LEVELS.md).
+`spritemine.inventory` accounts for every ROM byte, byte-verifies all non-fill PRG bytes against the pinned disassembly and reports measured coverage: 89.60% of PRG data bytes have a class (part of it by keyword guess), 63.07% are parsed by a decoder (31.15% before level maps were counted) and no metasprites are reconstructed. Details, commands and gaps: [INVENTORY.md](INVENTORY.md). `spritemine.level_build` builds terrain maps for all 221 level blocks that the ROM pointer tables reach; all 222 maps have tile memory identical to the game in MesenCE, and 206 also match it pixel for pixel over the frames compared. See [LEVELS.md](LEVELS.md).
 
 ## CURRENT PRIORITY — M3 unified asset library and composition (PR #40 merged 2026-12-13; implementation continues)
 
