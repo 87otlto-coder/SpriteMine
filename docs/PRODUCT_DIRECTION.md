@@ -33,7 +33,11 @@ Organize background sections, sprite animations, effects and audio as reusable *
 
 **Acceptance:** previous GIF/audio assets can be found, reused in a second composition, and re-exported without starting extraction research over.
 
-### Milestone 4 — Windows creative UI
+### Milestone 4 — Full-game asset coverage (headless; added 2026-12-13)
+
+Broaden headless extraction toward all SMB3 assets, with the browser asset library as the viewer. Plan, gates and coverage method: [M4_FULL_GAME_COVERAGE.md](M4_FULL_GAME_COVERAGE.md). The research gate below applies to every package.
+
+### Milestone 5 — Windows creative UI (formerly Milestone 4)
 
 Only after the headless workflows demonstrate value, integrate or adapt the existing PySide6 CHR explorer and expose browsing, composition, timeline previews, audio and exports through a practical Windows interface. The GUI is a front end for already working extraction/composition/rendering services, not a substitute for them.
 

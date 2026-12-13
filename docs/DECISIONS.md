@@ -41,3 +41,8 @@ Decision: only legacy iNES parsing is implemented in Phase 0; detect/reject NES 
 - Preserve immutable ROMs and proper palette/transparency/timing fidelity where visually/audibly important. Preserve raw/captured/decoded/composed distinctions.
 - Keep original SMB3 PRG1 scope, Windows-first workflow, private copyrighted assets and source/TOOLS/FIXTURE/OUTPUT/REPORTS separation.
 - Update AGENTS.md, PROJECT_INSTRUCTIONS.md, README, ROADMAP and PROJECT_STATUS for subsequent agents. The canonical specification is [PRODUCT_DIRECTION.md](PRODUCT_DIRECTION.md).
+
+
+## 2026-12-13 — M4 becomes headless full-game asset coverage
+
+**Decision:** M4 is broader headless extraction (palettes, sprites, all world maps, more levels, all audio) with a coverage inventory; the PySide6 UI moves to M5. **Why:** Jason wants all assets across the game; the browser library already works as a viewer. **Consequences:** every package passes the research gate and is accepted on its own evidence; all-level and all-sprite decoding are staged, not promised. See [M4_FULL_GAME_COVERAGE.md](M4_FULL_GAME_COVERAGE.md).

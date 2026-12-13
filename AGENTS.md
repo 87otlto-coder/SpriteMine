@@ -54,7 +54,9 @@ in the relevant historical research procedure.
 
 **M3 (ACTIVE; PR #40 merged):** Reusable asset/project library, browse/search, sprite sheets/GIF/APNG and wallpaper-friendly exports (MP4/WebM when practical). Reuse earlier GIF/audio assets in a second composition.
 
-**M4:** PySide6 Windows creative interface over working headless tools. ROM → browse → compose → preview → GIF/audio export; native Windows acceptance and packaging.
+**M4 (proposed 2026-12-13):** Headless full-game asset coverage: one-command library build, real palettes, sprites, all 8 world maps, levels beyond 1-1, all music/SFX, with a coverage inventory. The browser asset library is the viewer. See [docs/M4_FULL_GAME_COVERAGE.md](docs/M4_FULL_GAME_COVERAGE.md). No coverage claim without evidence.
+
+**M5:** PySide6 Windows creative interface over working headless tools. ROM → browse → compose → preview → GIF/audio export; native Windows acceptance and packaging.
 
 The previously verified ROM/CHR, MMC3, PPU/CIRAM and 13-frame RGB research in unmerged PRs #21–#25 is valuable reusable code, **not** a requirement to deepen the reverse engineering or blindly merge all research branches first. Build a creative output from the smallest usable pieces.
 
