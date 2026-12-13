@@ -306,7 +306,36 @@ def export_scene(recipe: Path, out: Path) -> dict:
     evidence=verify_gif_timeline(out/'scene.gif',frames,ticks=SCENE_TICKS,tick_ms=TICK_MS)
     (out/'ground_actor_timeline_verification.json').write_text(
         json.dumps(evidence,indent=2,sort_keys=True)+'\n',encoding='utf8')
+    write_export_verification(out,manifest,evidence)
     return {**manifest,'gif_timeline':evidence}
+
+
+def write_export_verification(out: Path, manifest: dict, evidence: dict) -> Path:
+    """Write ground_export_verification.json, which the asset library reads.
+
+    ``gif_sha256`` is recomputed from the exported file on disk and must agree
+    with the exporter manifest; it is the value the library checks against the
+    GIF at catalog time. Nothing here asserts native or exhaustive coverage.
+    """
+    gif=digest((out/'scene.gif').read_bytes())
+    static=digest((out/'static.png').read_bytes())
+    outputs=manifest['outputs']
+    if outputs['scene.gif']!=gif or outputs['static.png']!=static:
+        raise ValueError('Export manifest hashes differ from files on disk')
+    report={
+        'gif_sha256':gif,
+        'static_png_sha256':static,
+        'recipe_sha256':manifest['recipe_sha256'],
+        'size':manifest['size'],'ticks':manifest['ticks'],'tick_ms':manifest['tick_ms'],
+        'gif_timeline':evidence,
+        'source_class':'composed/edited from ROM-decoded CHR and captured palette',
+        'native_gameplay_motion_verified':False,
+        'native_full_stage_rgb_accepted':False,
+        'generator':'tools/m1_world11/ground_enemies.py write_export_verification',
+    }
+    target=out/'ground_export_verification.json'
+    target.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n',encoding='utf8')
+    return target
 
 
 def main():

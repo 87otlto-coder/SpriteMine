@@ -181,3 +181,28 @@ repository root. Tests requiring ROMs, captures or gameplay video skip in
 public CI. The source compiler is a transitional headless workflow; it is
 not a second permanent ROM-import API and does not satisfy full World 1-1
 visual acceptance yet.
+
+## One-command library build (M4 work package 1)
+
+`build_library.py` runs the whole chain (static scene, animation, goal roulette,
+piranha plants, ground actors, GIF export, optional audio catalog, optional map
+package import, library index) and writes `stage_export/ground_export_verification.json`
+itself. Output is private derived game data; never commit it.
+
+```powershell
+Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+python .\tools\m1_world11\build_library.py `
+  'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' `
+  'F:\Dev\ROMMAGE\OUTPUT\SMB3\World11M1\World11_Frame450840_Graphics.zip' `
+  'F:\Dev\ROMMAGE\FIXTURE\SMB3\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin' `
+  "F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-$stamp" `
+  --map-package 'F:\Dev\ROMMAGE\FIXTURE\packages\map' `
+  --gme '<path to gme.dll>'
+```
+
+Expected: `Library built: ... (N assets, M unavailable)`, plus `build_report.json`
+with input hashes. Use `--skip-audio` to omit audio, omit `--map-package` to omit the
+map (the default composition then uses the stage panorama). The map package is
+imported and hash-checked, not generated: no map extractor exists in this repo yet.
+The output and `<output>.work` directories must not exist; a failed run removes the output.
