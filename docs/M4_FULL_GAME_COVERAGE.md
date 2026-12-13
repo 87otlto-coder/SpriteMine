@@ -7,6 +7,8 @@ Scope: SMB3 US PRG1 / Revision A only. Headless CLI and the browser asset librar
 
 **Package 2 status (2026-12-13):** implemented as `spritemine.inventory`; see [INVENTORY.md](INVENTORY.md) for the method and measured counts. Awaiting Jason's acceptance. The report is not yet shown inside the browser library (package 8).
 
+**Package 6 status (2026-12-13):** headless terrain maps for all 221 pointer-reached level blocks via `spritemine.level_build`; see [LEVELS.md](LEVELS.md). Only part of World 1-1 is compared with emulator frames, so the package's per-level screenshot comparison is not met for any other level. Awaiting Jason's acceptance.
+
 ## Evidence labels
 
 Every asset carries exactly one of: `raw` (bytes copied from the ROM, e.g. CHR tiles), `decoded` (produced by a ROM decoder validated against the ROM and a reference), `captured` (observed in an emulator run with state, input and frame identifiers), `rendered` (a decoded or captured asset drawn with a stated palette/profile), `composed` (artist-assembled, e.g. the authored enemy motion in the World 1-1 GIF). Approximate output is never labelled decoded.
