@@ -10,6 +10,10 @@
 
 Jason approved broadening headless extraction toward all SMB3 assets instead of starting the desktop UI now; the UI is M5. Ordered work packages, gates and the coverage inventory method are in [M4_FULL_GAME_COVERAGE.md](M4_FULL_GAME_COVERAGE.md). Package 1 (one-command library build) is in a separate code PR. Nothing in M4 is complete yet and no coverage is claimed.
 
+## M4 package 2: asset inventory (2026-12-13, awaiting acceptance)
+
+`spritemine.inventory` accounts for every ROM byte, byte-verifies all non-fill PRG bytes against the pinned disassembly and reports measured coverage: 89.60% of PRG data bytes have a class (part of it by keyword guess), 31.15% are parsed by a decoder, levels are not composed and no metasprites are reconstructed. Details, commands and gaps: [INVENTORY.md](INVENTORY.md).
+
 ## CURRENT PRIORITY — M3 unified asset library and composition (PR #40 merged 2026-12-13; implementation continues)
 
 M1 is owner-accepted (merged). M2 creative audio catalog is owner-accepted (merged through PR #39); its technical closure still needs a native Windows GME DLL smoke test, which is **headless, CLI only, with no GUI** (see the [catalog runbook](audio/SMB3_AUDIO_CATALOG.md)). The first M3 deliverable, the unified private asset library (PR #40), is merged into `main`. The sections below are dated history.
