@@ -5,6 +5,8 @@ Scope: SMB3 US PRG1 / Revision A only. Headless CLI and the browser asset librar
 
 **Goal:** get as many of the game's assets as can be honestly obtained: graphics and sprites with real palettes, all 8 world maps, levels beyond 1-1, and all music and sound effects, each with provenance and a measured coverage state. **Never state complete coverage without an inventory that shows it.**
 
+**Package 2 status (2026-12-13):** implemented as `spritemine.inventory`; see [INVENTORY.md](INVENTORY.md) for the method and measured counts. Awaiting Jason's acceptance. The report is not yet shown inside the browser library (package 8).
+
 ## Evidence labels
 
 Every asset carries exactly one of: `raw` (bytes copied from the ROM, e.g. CHR tiles), `decoded` (produced by a ROM decoder validated against the ROM and a reference), `captured` (observed in an emulator run with state, input and frame identifiers), `rendered` (a decoded or captured asset drawn with a stated palette/profile), `composed` (artist-assembled, e.g. the authored enemy motion in the World 1-1 GIF). Approximate output is never labelled decoded.
