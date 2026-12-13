@@ -48,11 +48,11 @@ in the relevant historical research procedure.
 
 ## Active creative milestone ladder — supersedes previous research phase order
 
-**M1 (active):** Headless **complete main World 1-1**, 11×16 by 27 logical 16-pixel tiles. Verify horizontal and vertical world placement, real art, palette and cropping in a full static panorama before independently animating correct placed objects and exporting a seamless GIF. No Mario by default (at most one), enemies integrated **last** using existing source record research. Save the editable recipe, provenance and per-region QA. No GUI or unnecessary gameplay reimplementation.
+**M1 (COMPLETE, owner-accepted 2026-11-23):** Headless **complete main World 1-1**, 11×16 by 27 logical 16-pixel tiles. Verify horizontal and vertical world placement, real art, palette and cropping in a full static panorama before independently animating correct placed objects and exporting a seamless GIF. No Mario by default (at most one), enemies integrated **last** using existing source record research. Save the editable recipe, provenance and per-region QA. No GUI or unnecessary gameplay reimplementation.
 
-**M2:** Music + SFX extraction/capture, playback, trim/loop and WAV (optionally FLAC) exports. Deliver at least one playable music loop and one sound effect, with provenance. Full music sequence disassembly is optional.
+**M2 (creative catalog owner-accepted 2026-11-27; native Windows GME DLL validation pending, headless CLI only, no GUI):** Music + SFX extraction/capture, playback, trim/loop and WAV (optionally FLAC) exports. Deliver at least one playable music loop and one sound effect, with provenance. Full music sequence disassembly is optional.
 
-**M3:** Reusable asset/project library, browse/search, sprite sheets/GIF/APNG and wallpaper-friendly exports (MP4/WebM when practical). Reuse earlier GIF/audio assets in a second composition.
+**M3 (ACTIVE; PR #40 open, not merged):** Reusable asset/project library, browse/search, sprite sheets/GIF/APNG and wallpaper-friendly exports (MP4/WebM when practical). Reuse earlier GIF/audio assets in a second composition.
 
 **M4:** PySide6 Windows creative interface over working headless tools. ROM → browse → compose → preview → GIF/audio export; native Windows acceptance and packaging.
 
@@ -77,4 +77,4 @@ For SMB3 research, preserve ROM fingerprints, mapper state, timing and input pro
 Before editing or running CI, read [docs/ACTIONS_INCIDENT_2026-11-11.md](docs/ACTIONS_INCIDENT_2026-11-11.md). This project is **Windows-only for GitHub Actions**: use `windows-latest`, no Ubuntu/Linux/macOS jobs or OS matrices unless the owner authorizes them. Avoid redundant branch-push builds and unnecessary version combinations. Keep synthetic tests; never upload ROMs or captures. A previous statement above refers to the historical Windows/Ubuntu matrix: that matrix was intentionally retired in the incident follow-up. Do not reintroduce it.
 
 
-**Implementation update (2026-11-23):** The complete-width source-driven preview and looping GIF are now implemented on `main` through PRs #29, #31 and #32. Their existence does not imply complete native validation. Continue M1 with original-source enemy animations, per-region visual QA and final owner acceptance; the goal roulette is already implemented.
+**Implementation update (2026-11-23):** The complete-width source-driven preview and looping GIF are now implemented on `main` through PRs #29, #31 and #32. Their existence does not imply complete native validation. M1 was owner-accepted on 2026-11-23; remaining M1 fidelity work is optional. The active milestone is M3.

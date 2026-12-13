@@ -92,7 +92,7 @@ and MesenCE verification are optional private checks only.
 
 ## Evidence and restrictions
 
-- Target ROM fingerprint:
+- Target ROM fingerprint (SHA-256 of the uncompressed NES member, not the ZIP):
   `4377a7f5e6eb50bdd2ac6f249bf1a7085500aca8eb41f38545c3a2731c51a579`
 - World 1-1 264-byte stream fingerprint:
   `ef2d1e5a95cd51391e5651af0cdd9ab0cba36985e4cf971d3eed7c34d506892a`

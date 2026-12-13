@@ -1,6 +1,6 @@
 # SpriteMine — Creative Asset Workbench
 
-**M1 COMPLETE — owner acceptance on 2026-11-23.** A private, reproducible full-width World 1-1 (2,816×432) static panorama, 144-frame looping GIF, PNG sequence and editable scene recipe have been delivered. The composition includes original-background animations, original end-card roulette and all 14 source-positioned enemy actors. Rebuild/frame-level export checks passed and the corresponding source code is merged into `main` (PRs #28, #29 and #31–#34). This is a **creative-production milestone**, not a claim of exhaustive native emulator-equivalent output; cloud randomness and some motion remain intentionally approximate. **Active next milestone: M2 — SMB3 audio capture and export.**
+**M1 COMPLETE — owner acceptance on 2026-11-23.** A private, reproducible full-width World 1-1 (2,816×432) static panorama, 144-frame looping GIF, PNG sequence and editable scene recipe have been delivered. The composition includes original-background animations, original end-card roulette and all 14 source-positioned enemy actors. Rebuild/frame-level export checks passed and the corresponding source code is merged into `main` (PRs #28, #29 and #31–#34). This is a **creative-production milestone**, not a claim of exhaustive native emulator-equivalent output; cloud randomness and some motion remain intentionally approximate. **M2 creative audio catalog accepted (2026-11-27); native Windows GME validation pending. Active milestone: M3 — unified asset library and composition (PR #40 open, not merged).**
 
 **Project direction changed 2026-11-22.** SpriteMine is a **Windows-first creative toolkit for browsing, extracting/capturing, compiling, animating and exporting** visual and audio assets from classic games. The first and only active target is **Super Mario Bros. 3 (US PRG1 / Revision A)**.
 
@@ -15,8 +15,8 @@
 | Order | Output | Status |
 | --- | --- | --- |
 | 1 | **Complete 11-screen × 27-row World 1-1 panorama + full-stage animated GIF**, editable scene recipe and reproducible PNG sequence | **Complete — owner accepted 2026-11-23** |
-| 2 | Playable **music loop + SFX WAV** outputs, trim/loop/provenance | **Active — first captured WAV exports working; clean takes and listening QA open** |
-| 3 | Browseable/reusable asset projects and further animation/wallpaper exports | Pending |
+| 2 | Playable **music loop + SFX WAV** outputs, trim/loop/provenance | **Creative catalog accepted by owner (2026-11-27; PRs #36-#39 merged). Native Windows GME DLL validation pending (headless CLI, no GUI)** |
+| 3 | Browseable/reusable asset projects and further animation/wallpaper exports | **Active — PR #40 (unified private asset library) open, not merged** |
 | 4 | Usable **Windows PySide6** creative app over working pipelines | Pending |
 
 **Completion is measured by actual playable/visible/audible exports and QA, not by tests, emulator internals understood, or number of decoded game mechanics.**
@@ -82,7 +82,7 @@ if (-not (Test-Path -LiteralPath $rom)) { throw "ROM ZIP missing at expected FIX
 
 Expected for the verified SMB3 PRG1 ROM: 256 KiB PRG, 128 KiB CHR, mapper 4; 16 grayscale CHR-bank PNGs comprising 8,192 raw tiles and a manifest with offsets and hashes. This does not reconstruct complete characters automatically.
 
-Expected complete ZIP SHA-256: 4377a7f5e6eb50bdd2ac6f249bf1a7085500aca8eb41f38545c3a2731c51a579. The tool does not alter the source.
+Expected SHA-256 of the uncompressed NES ROM member (not of the ZIP file): 4377a7f5e6eb50bdd2ac6f249bf1a7085500aca8eb41f38545c3a2731c51a579. The tool does not alter the source.
 
 ## Branches and review
 
@@ -111,4 +111,4 @@ GitHub Actions policy is **Windows-only** following the 11 November incident. Ne
 
 ## M2 — capture-based audio editor
 
-The headless audio editor accepts original **PCM16 WAV** captures (or MP4/AAC via optional FFmpeg), applies JSON-defined clip trimming, sample-continuous crossfade loops and SFX fades, and exports reproducible PCM16 WAV files with SHA-256 provenance. [Windows capture/export instructions](docs/audio/M2_AUDIO_CAPTURE_AND_EXPORT.md). A first private source-backed gameplay recording produced music and goal-card pickup sample WAVs, but these **contain mixed audio** and have not passed clean native recording or owner listening acceptance. This is M2 progress, not complete M2.
+The headless audio editor accepts original **PCM16 WAV** captures (or MP4/AAC via optional FFmpeg), applies JSON-defined clip trimming, sample-continuous crossfade loops and SFX fades, and exports reproducible PCM16 WAV files with SHA-256 provenance. [Windows capture/export instructions](docs/audio/M2_AUDIO_CAPTURE_AND_EXPORT.md). A first private source-backed gameplay recording produced music and goal-card pickup sample WAVs, but these **contain mixed audio** and have not passed clean native recording or owner listening acceptance. The M2 creative catalog was later owner-accepted (see [status](docs/PROJECT_STATUS.md)); native Windows GME validation remains pending.
