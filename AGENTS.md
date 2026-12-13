@@ -52,7 +52,7 @@ in the relevant historical research procedure.
 
 **M2 (creative catalog owner-accepted 2026-11-27; native Windows GME DLL validation pending, headless CLI only, no GUI):** Music + SFX extraction/capture, playback, trim/loop and WAV (optionally FLAC) exports. Deliver at least one playable music loop and one sound effect, with provenance. Full music sequence disassembly is optional.
 
-**M3 (ACTIVE; PR #40 open, not merged):** Reusable asset/project library, browse/search, sprite sheets/GIF/APNG and wallpaper-friendly exports (MP4/WebM when practical). Reuse earlier GIF/audio assets in a second composition.
+**M3 (ACTIVE; PR #40 merged):** Reusable asset/project library, browse/search, sprite sheets/GIF/APNG and wallpaper-friendly exports (MP4/WebM when practical). Reuse earlier GIF/audio assets in a second composition.
 
 **M4:** PySide6 Windows creative interface over working headless tools. ROM → browse → compose → preview → GIF/audio export; native Windows acceptance and packaging.
 

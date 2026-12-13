@@ -1,6 +1,6 @@
 # SpriteMine — Creative Asset Workbench
 
-**M1 COMPLETE — owner acceptance on 2026-11-23.** A private, reproducible full-width World 1-1 (2,816×432) static panorama, 144-frame looping GIF, PNG sequence and editable scene recipe have been delivered. The composition includes original-background animations, original end-card roulette and all 14 source-positioned enemy actors. Rebuild/frame-level export checks passed and the corresponding source code is merged into `main` (PRs #28, #29 and #31–#34). This is a **creative-production milestone**, not a claim of exhaustive native emulator-equivalent output; cloud randomness and some motion remain intentionally approximate. **M2 creative audio catalog accepted (2026-11-27); native Windows GME validation pending. Active milestone: M3 — unified asset library and composition (PR #40 open, not merged).**
+**M1 COMPLETE — owner acceptance on 2026-11-23.** A private, reproducible full-width World 1-1 (2,816×432) static panorama, 144-frame looping GIF, PNG sequence and editable scene recipe have been delivered. The composition includes original-background animations, original end-card roulette and all 14 source-positioned enemy actors. Rebuild/frame-level export checks passed and the corresponding source code is merged into `main` (PRs #28, #29 and #31–#34). This is a **creative-production milestone**, not a claim of exhaustive native emulator-equivalent output; cloud randomness and some motion remain intentionally approximate. **M2 creative audio catalog accepted (2026-11-27); native Windows GME validation pending. Active milestone: M3 — unified asset library and composition (PR #40 merged 2026-12-13; implementation continues).**
 
 **Project direction changed 2026-11-22.** SpriteMine is a **Windows-first creative toolkit for browsing, extracting/capturing, compiling, animating and exporting** visual and audio assets from classic games. The first and only active target is **Super Mario Bros. 3 (US PRG1 / Revision A)**.
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 1 | **Complete 11-screen × 27-row World 1-1 panorama + full-stage animated GIF**, editable scene recipe and reproducible PNG sequence | **Complete — owner accepted 2026-11-23** |
 | 2 | Playable **music loop + SFX WAV** outputs, trim/loop/provenance | **Creative catalog accepted by owner (2026-11-27; PRs #36-#39 merged). Native Windows GME DLL validation pending (headless CLI, no GUI)** |
-| 3 | Browseable/reusable asset projects and further animation/wallpaper exports | **Active — PR #40 (unified private asset library) open, not merged** |
+| 3 | Browseable/reusable asset projects and further animation/wallpaper exports | **Active — PR #40 (unified private asset library) merged; further M3 work continues** |
 | 4 | Usable **Windows PySide6** creative app over working pipelines | Pending |
 
 **Completion is measured by actual playable/visible/audible exports and QA, not by tests, emulator internals understood, or number of decoded game mechanics.**
