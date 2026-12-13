@@ -25,31 +25,50 @@ def inside(root: Path, relative: str) -> Path:
 
 
 def load(root: Path, relative: str) -> dict:
-    return json.loads(inside(root, relative).read_text(encoding='utf-8'))
+    try:
+        data = json.loads(inside(root, relative).read_text(encoding='utf-8'))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f'Invalid JSON in {relative}: {exc}') from exc
+    if not isinstance(data, dict):
+        raise ValueError(f'Expected a JSON object in {relative}')
+    return data
 
 
 def build(root: Path) -> dict:
-    root = root.resolve()
+    """Build the verified catalog; malformed manifests raise ValueError."""
+    try:
+        return _build(root.resolve())
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f'Malformed manifest: {type(exc).__name__}: {exc}') from exc
+
+
+def _build(root: Path) -> dict:
     entries = []
     ids = set()
+    files = {}
     def add(id, name, kind, file, expected, provenance, tags):
         if id in ids:
             raise ValueError(f'Duplicate ID: {id}')
         p = inside(root, file)
+        if p in files:
+            raise ValueError(f'Duplicate file: {file} is already indexed as {files[p]}')
         actual = digest(p)
         if actual != expected:
             raise ValueError(f'Hash mismatch: {file}')
         item = dict(id=id, name=name, kind=kind, file=file, sha256=actual,
                     provenance=provenance, tags=tags)
-        if kind in ('graphic', 'animation'):
-            with Image.open(p) as im:
-                item.update(dimensions=list(im.size), frames=getattr(im,'n_frames',1))
-        else:
-            with wave.open(str(p),'rb') as wav:
-                item.update(sample_rate=wav.getframerate(), channels=wav.getnchannels(),
-                            sample_width=wav.getsampwidth(), samples=wav.getnframes(),
-                            seconds=wav.getnframes()/wav.getframerate())
-        entries.append(item); ids.add(id)
+        try:
+            if kind in ('graphic', 'animation'):
+                with Image.open(p) as im:
+                    item.update(dimensions=list(im.size), frames=getattr(im,'n_frames',1))
+            else:
+                with wave.open(str(p),'rb') as wav:
+                    item.update(sample_rate=wav.getframerate(), channels=wav.getnchannels(),
+                                sample_width=wav.getsampwidth(), samples=wav.getnframes(),
+                                seconds=wav.getnframes()/wav.getframerate())
+        except (OSError, EOFError, wave.Error, ZeroDivisionError, SyntaxError) as exc:
+            raise ValueError(f'Unreadable {kind} asset {file}: {exc}') from exc
+        entries.append(item); ids.add(id); files[p]=id
     scene = load(root, 'stage/recipe.json')
     for key, info in sorted(scene['assets'].items()):
         group = info['file'].split('/')[0]
@@ -105,7 +124,7 @@ def index_html(catalog:dict, recipe:dict) -> str:
     for e in catalog['assets']:
         search=esc(' '.join([e['name'],e['id'],e['kind'],*e['tags'],str(e['provenance'].get('source_symbol',''))]).lower())
         media=(f'<img loading="lazy" src="{url(e["file"])}" alt="{esc(e["name"])}">' if e['kind'] in ('graphic','animation') else f'<audio controls preload="none" src="{url(e["file"])}" {"loop" if e["file"].endswith("_loop.wav") else ""}></audio>')
-        cards.append(f'<article data-search="{search}" data-kind="{esc(e["kind"])}"><h3>{esc(e["name"])}</h3><small>{esc(e["kind"])}</small>{media}<a href="{url(e["file"])}" download>Export original</a><details><summary>Provenance</summary><pre>{esc(json.dumps(e,indent=2))}</pre></details></article>')
+        cards.append(f'<article data-search="{search}" data-kind="{esc(e["kind"])}"><h3>{esc(e["name"])}</h3><small>{esc(e["kind"])}</small>{media}<a href="{url(e["file"])}" download>Export original</a><details><summary>Provenance</summary><pre>{esc(json.dumps(e,indent=2,sort_keys=True))}</pre></details></article>')
     options=''.join(f'<option>{esc(k)}</option>' for k in sorted({e['kind'] for e in catalog['assets']}))
     return '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SpriteMine M3</title><style>body{background:#15181e;color:#e8ebf0;font:15px system-ui;max-width:1240px;margin:24px auto;padding:0 20px}h1{letter-spacing:-1px}a{color:#95cfef}input,select{padding:10px;border:1px solid #59616f;background:#252a33;color:white;border-radius:6px}section{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}article{min-width:0;background:#20252c;border:1px solid #363d48;border-radius:8px;padding:12px}article[hidden]{display:none}article h3{font-size:15px;overflow-wrap:anywhere}article img{width:100%;height:110px;object-fit:contain;image-rendering:pixelated;background:#101216}article audio{width:100%}small{display:block;color:#a9b4c2;margin-bottom:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}details{margin-top:8px}#hero{max-width:768px;width:100%;image-rendering:pixelated}#count{color:#abb6c3}</style><h1>SpriteMine · Unified asset library</h1><p>Private SMB3 PRG1 assets. Existing ROM-derived and composed outputs, not exhaustive game coverage.</p>'''+f'<h2>{esc(recipe["name"])}</h2><img id="hero" src="{url(visual["file"])}" alt="World 1 animated map"><p><audio controls loop preload="none" src="{url(sound["file"])}"></audio></p><p>Independent visual and music loops. <a href="composition.json" download>Editable recipe</a> · <a href="catalog.json" download>Catalog JSON</a></p><h2>Browse assets</h2><input id="q" placeholder="Search names, IDs, tags" aria-label="Search"> <select id="k" aria-label="Asset type"><option value="">All types</option>{options}</select> <span id="count"></span><section>'+''.join(cards)+'''</section><script>const q=document.getElementById('q'),k=document.getElementById('k'),cards=[...document.querySelectorAll('article')];function filter(){let n=0;for(const c of cards){c.hidden=!(c.dataset.search.includes(q.value.trim().toLowerCase())&&(!k.value||c.dataset.kind===k.value));if(!c.hidden)n++}document.getElementById('count').textContent=n+' assets'}q.addEventListener('input',filter);k.addEventListener('change',filter);filter()</script></html>'''
 
@@ -118,7 +137,7 @@ def write_library(root:Path) -> dict:
     if (root/'composition.json').is_file(): recipe=load(root,'composition.json')
     page=index_html(catalog,recipe)
     for name,data in [('catalog.json',json.dumps(catalog,indent=2,sort_keys=True)+'\n'),
-                      ('composition.json',json.dumps(recipe,indent=2)+'\n'),('index.html',page)]:
+                      ('composition.json',json.dumps(recipe,indent=2,sort_keys=True)+'\n'),('index.html',page)]:
         target=root/name
         if target.is_symlink() or (target.exists() and target.stat().st_nlink>1):
             raise ValueError(f'Unsafe metadata output: {target}')
@@ -128,8 +147,11 @@ def write_library(root:Path) -> dict:
 
 def export_video(root:Path, output:Path, seconds:float, ffmpeg:str='ffmpeg') -> None:
     if not 0 < seconds <= 600: raise ValueError('Duration must be within 0–600 seconds')
+    root=root.resolve()
+    if output.resolve().is_relative_to(root):
+        raise ValueError(f'Output must be outside the library root: {output}')
+    if output.exists() or output.is_symlink(): raise FileExistsError(output)
     c=build(root); v,a=resolve_composition(c,load(root,'composition.json'))
-    if output.exists(): raise FileExistsError(output)
     # Convenience preview: lossy H.264/AAC. Source GIF/WAV remain unchanged.
     subprocess.run([ffmpeg,'-nostdin','-n','-stream_loop','-1','-i',str(inside(root,v['file'])),
                     '-stream_loop','-1','-i',str(inside(root,a['file'])),'-t',str(seconds),
