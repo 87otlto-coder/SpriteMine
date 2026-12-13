@@ -30,7 +30,7 @@ if (-not (Test-Path -LiteralPath $env:SPRITEMINE_TEST_ROM)) {
 Remove-Item Env:SPRITEMINE_TEST_ROM -ErrorAction SilentlyContinue
 ~~~
 
-Expected known complete ROM ZIP SHA-256:
+Expected known ROM SHA-256 (of the uncompressed NES member, not the ZIP file):
 4377a7f5e6eb50bdd2ac6f249bf1a7085500aca8eb41f38545c3a2731c51a579.
 PRG CRC32 A0ED7D20, CHR CRC32 C2928C49, combined CRC32 2E6301ED.
 There are 16 CHR banks of 512 raw 8x8 tiles each. Public CI skips the opt-in private ROM test.

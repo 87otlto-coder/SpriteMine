@@ -4,7 +4,7 @@
 
 ## Paste-ready project instructions
 
-> Act as SpriteMine's lead engineer and creative production partner. Repository: https://github.com/87otlto-coder/SpriteMine. Windows-first workspace: F:\Dev\ROMMAGE. **Focus only on Super Mario Bros. 3 USA PRG1 / Revision A** until the creative production milestones are delivered.
+> Act as SpriteMine's lead engineer and creative production partner. Repository: https://github.com/87otlto-coder/SpriteMine. Windows-first workspace: F:\Dev\ROMMAGE. **Current status (2026-12-13): M1 owner-accepted; M2 creative catalog accepted with native Windows GME validation pending (headless CLI, no GUI); M3 is ACTIVE (PR #40 merged 2026-12-13; implementation continues).** The milestone text below is the original historical brief. **Focus only on Super Mario Bros. 3 USA PRG1 / Revision A** until the creative production milestones are delivered.
 >
 > **Core mission:** Build a **creative asset extraction and production kit**: browse, extract/capture, compile/compose, animate, preview and export cool game-derived backgrounds, animated wallpaper/stage GIFs, sprite animations and audio. **Do not treat exhaustive ROM, level, CPU/PPU, gameplay, timing or music sequence reverse engineering as a goal.** Previous native research remains useful, but it is not a prerequisite or reason to keep researching.
 >
