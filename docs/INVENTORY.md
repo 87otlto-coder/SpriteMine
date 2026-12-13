@@ -52,12 +52,12 @@ Outputs (private; never commit or upload):
 | PRG bytes verified against the reference | 245,383 matched, 0 mismatched; the other 16,761 are `$FF` fill |
 | PRG data bytes (not code, not fill) with a specific class | 113,839 / 127,052 (89.60%) |
 | of those data bytes, classed only by a keyword guess | 18,911 (14.88% of data) |
-| PRG data bytes parsed by a decoder | 39,579 / 127,052 (31.15%) |
+| PRG data bytes parsed by a decoder | 80,128 / 127,052 (63.07%) with `--levels-report`; 39,579 (31.15%) without |
 | CHR 1 KiB pages exported | 128 / 128 |
 | CHR pages with a known user | 82 / 128 |
 | Palette sets / tileset metatile layouts | 16 / 16 and 12 / 12 rendered |
 | World maps (8 worlds and warp zone, 20 screens) | 9 / 9 rendered |
-| Level layout blocks | 372 headers decoded, 221 reached from ROM pointer tables, 0 composed by this tool |
+| Level layout blocks | 372 headers decoded, 221 reached from ROM pointer tables, 221 built as terrain maps ([LEVELS.md](LEVELS.md)) |
 | Level object lists | 263 / 263 decoded, 2,077 placements |
 | Object ids | 191 listed, 135 linked to a CHR page, 0 metasprites |
 | DPCM sample table entries | 16 rendered to WAV, not listened to |
@@ -78,7 +78,7 @@ not the number of playable levels.
 
 ## Not covered
 
-Level command streams (World 1-1 has a partial compiler in `tools/m1_world11`), metasprites and
+Level blocks that no pointer table reaches ([LEVELS.md](LEVELS.md)), metasprites and
 animation frames, composed title, ending, bonus and status screens, the text character map, music
 and effect sequence formats, map sprites and animated map frames, and parameters written as immediate
 operands in program code. Audio renders come from `spritemine.audio_catalog`, which needs GME.

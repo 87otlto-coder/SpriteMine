@@ -237,15 +237,17 @@ def coverage(records: list[dict], chr_pages: list[dict], decoded: dict, rom: Rom
     keyword = sum(r["size"] for r in records if r["classification"] == "keyword")
     interpreted = sum(r["size"] for r in records
                       if r["status"] in ("decoded", "rendered") and r["class"] != "level_layout")
-    level_headers = 9 * decoded["counts"].get("level_headers_decoded", 0)
-    interpreted += level_headers
+    # A level block counts in full once its map was built; otherwise only its 9-byte header does.
+    composed = [r for r in records if r["class"] == "level_layout" and r["status"] == "rendered"]
+    headers_only = decoded["counts"].get("level_headers_decoded", 0) - len(composed)
+    interpreted += sum(r["size"] for r in composed) + 9 * headers_only
 
     def part(n, d):
         return {"numerator": n, "denominator": d, "percent": round(100 * n / d, 2) if d else None}
 
     used = sum(bool(p["used_by"]) for p in chr_pages)
     return {
-        "categories": categories(records, chr_pages, decoded["counts"]),
+        "categories": categories(records, chr_pages, decoded["counts"], len(composed)),
         "schema": 1,
         "method": {
             "byte_accounting": "Every PRG byte belongs to exactly one record; CHR is split into 1 KiB pages; "
@@ -253,8 +255,8 @@ def coverage(records: list[dict], chr_pages: list[dict], decoded: dict, rom: Rom
             "location": "Reference re-sized at run time; every predicted PRG byte compared with the ROM.",
             "classified": "Non-code, non-fill PRG bytes assigned a specific class from the reference's file or "
                           "label names. 'keyword' classifications are guesses from label words.",
-            "decoded": "Bytes parsed by a format decoder in this tool. For levels only the 9-byte header "
-                       "counts, not the command stream.",
+            "decoded": "Bytes parsed by a format decoder in this tool. A level block counts in full only "
+                       "when a level_build report says its map was built; otherwise only its header counts.",
             "usage": "CHR page has at least one reference in a decoded bank table; absence does not mean unused.",
         },
         "rom_accounted": part(len(rom.image), len(rom.image)),
@@ -273,7 +275,21 @@ def coverage(records: list[dict], chr_pages: list[dict], decoded: dict, rom: Rom
     }
 
 
-def categories(records: list[dict], chr_pages: list[dict], counts: dict) -> list[dict]:
+def mark_composed_levels(records: list[dict], report: dict, rom_sha256: str) -> int:
+    """Mark the level blocks that a level_build report built from this same ROM."""
+    if report.get("rom_sha256") != rom_sha256:
+        raise ValueError("Level report was made from a different ROM")
+    offsets = set(report["built_prg_offsets"])
+    blocks = {r["prg_offset"]: r for r in records if r["class"] == "level_layout"}
+    if not offsets <= blocks.keys():
+        raise ValueError("Level report names offsets that are not level blocks")
+    for offset in offsets:
+        blocks[offset].update(status="rendered", verification="ROM level loader executed",
+                              not_decoded="Terrain map built; objects are listed, not drawn.")
+    return len(offsets)
+
+
+def categories(records: list[dict], chr_pages: list[dict], counts: dict, composed: int = 0) -> list[dict]:
     """One row per asset category: how many exist and how far each got. None means not applicable."""
     def blocks(cls):
         return sum(r["class"] == cls for r in records)
@@ -294,8 +310,10 @@ def categories(records: list[dict], chr_pages: list[dict], counts: dict) -> list
         row("World maps (8 worlds and warp zone)", 9, "ROM map layouts", get("world_maps_decoded"),
             get("world_maps_decoded"), "background, animation frame 0, no sprites"),
         row("Level layout blocks", get("level_layout_blocks"), "reference level files",
-            0, 0, f"{get('level_headers_decoded')} headers decoded; command streams not executed; "
-                  f"{get('level_layouts_reachable_from_tables')} reached from ROM pointer tables"),
+            composed, composed, f"{get('level_headers_decoded')} headers decoded; "
+            f"{get('level_layouts_reachable_from_tables')} reached from ROM pointer tables; "
+            + (f"{composed} built as terrain maps by level_build" if composed else
+               "command streams not executed without a level_build report")),
         row("Level object lists", blocks("level_object_list"), "reference object files",
             get("object_lists_parsed"), None, f"{get('object_placements')} object placements"),
         row("Object ids (sprites)", get("object_ids_listed"), "reference constants and object lists", 0, 0,
@@ -353,7 +371,7 @@ def tool_commit() -> str | None:
 # -- run ----------------------------------------------------------------------
 def build(rom_path: Path, output: Path, report_dir: Path, files: dict[str, str], *,
           rgb_profile: Path | None = None, palette_capture: Path | None = None,
-          require_pinned: str | None = None) -> dict:
+          require_pinned: str | None = None, levels_report: Path | None = None) -> dict:
     for target in (output, report_dir):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -375,6 +393,11 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict[str, str],
                              palette_capture=palette_capture)
     decoded["counts"]["audio_requests_listed"] = len(REQUESTS)
     decoded["counts"]["audio_requests_exported_by_this_run"] = 0
+    if levels_report:
+        mark_composed_levels(records, json.loads(levels_report.read_text("utf-8")), rom.metadata.rom_sha256)
+        decoded["gaps"] = [g for g in decoded["gaps"] if not g.startswith("Level construction")]
+        decoded["gaps"].append("Level maps are terrain only; unbuilt level blocks are listed by level_build, "
+                               "and only World 1-1 was compared with captured frames.")
     report = coverage(records, chr_pages, decoded, rom, check)
     provenance = {"rom_sha256": rom.metadata.rom_sha256, "decoder_version": DECODER_VERSION,
                   "tool_git_commit": tool_commit(),
@@ -409,11 +432,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="Download the pinned disassembly into memory (not saved)")
     p.add_argument("--rgb-profile", type=Path, help="192-byte 2C02 RGB24 profile for colored renders")
     p.add_argument("--palette-capture", type=Path, help="32-byte palette RAM file or graphics ZIP to compare")
+    p.add_argument("--levels-report", type=Path, help="levels.json from spritemine.level_build, to count its maps")
     a = p.parse_args(argv)
     try:
         files = read_reference_dir(a.reference_dir) if a.reference_dir else fetch_reference()
         report = build(a.rom, a.output, a.report, files, rgb_profile=a.rgb_profile,
-                       palette_capture=a.palette_capture, require_pinned=REF_TEXT_SHA256 or None)
+                       palette_capture=a.palette_capture, require_pinned=REF_TEXT_SHA256 or None,
+                       levels_report=a.levels_report)
     except (OSError, ValueError, RuntimeError, KeyError, tarfile.TarError) as exc:
         print(f"inventory: {exc}", file=sys.stderr)
         return 2
