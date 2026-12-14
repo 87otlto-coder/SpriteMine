@@ -57,7 +57,8 @@ python F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main\tools\m4_levels\compare_panorama.py
    sprite memory and tile memory about every 40 frames.
 4. Each frame is aligned using the scroll registers and compared with the rendered map. Sprite
    rectangles and cells the player has broken or collected are left out, as are the outer 16
-   screen columns, which lag while scrolling.
+   screen columns, which lag while scrolling. In split-screen levels the two transition lines are
+   left out and the bottom strip is compared with the bottom of the map.
 
 This checks the terrain and how it is drawn. It does not check how a player reaches a level,
 where the camera is allowed to go in real play, or enemies and items.
@@ -73,7 +74,7 @@ python tools\m4_levels\native_check.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros.
 `--mesen` needs a `settings.json` beside `Mesen.exe` with script file access allowed. Use
 `--only W101L W703L` to check named levels and `--jobs` to set how many emulators run at once.
 
-## Measured result, 2026-12-13
+## Measured result, 2026-12-14
 
 | Measure | Result |
 | --- | --- |
@@ -83,25 +84,26 @@ python tools\m4_levels\native_check.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros.
 | Blocks not attempted | 151: 102 empty placeholders, 9 copies of built blocks, 40 others |
 | Maps whose tile memory matches the game | 222 of 222 |
 | Cells that differ only by random decoration | 570 of 534,528; no unexplained differences |
-| Frames compared | 7,701 |
-| Frame pixels, screen columns 16 to 239, sprites excluded | 328,596,830 / 329,450,875 equal (99.74%) |
-| Maps where every one of those pixels is equal | 206 of 222, including all 4 vertical maps |
-| Map cells that appeared in a compared frame | 443,640 of 534,528 (83%) |
+| Frames compared | 7,701, of which 133 with a split screen |
+| Frame pixels, screen columns 16 to 239, sprites excluded | 329,390,605 / 329,390,605 equal |
+| Maps where every one of those pixels is equal | 222 of 222 |
+| Map cells that appeared in a compared frame | 443,635 of 534,528 (83%) |
 | Accepted M1 panorama, static terrain layer | 4,752 / 4,752 cells have the same tile |
 
 The panorama is itself a composed artifact, so it is a consistency check and not a second native
 source. Its enemy placement and movement are authored and were not compared.
 
-### The 16 maps with screen differences
+The first run of this check, on 2026-12-13, matched 206 of 222 maps. None of the 16 differences was
+a wrong map:
 
-Their tile memory matches, so these are differences in what is on screen.
-
-- **7 airship intro maps** (about 85% equal): the game draws a ground strip across the bottom of
-  the screen at run time. It is not in tile memory, so the maps do not have it.
-- **2 bonus rooms** (`W201_BonusL`, `W405_BonusL`): the scripted player pressed a P-switch, which
-  swaps coins and bricks while it lasts.
-- **7 airship and coin ship maps** (at least 99%): in one frame each, part of the picture is a
-  few pixels out. The cause has not been established.
+- **7 airship intro maps**: the game pins the bottom of the level to the bottom of the screen with a
+  split screen (also used for water). Screen lines 161 and 162 show only the backdrop while it
+  switches, and lines from 163 down show the map as if the camera were at its lowest position.
+  The check now compares those frames that way.
+- **7 airship and coin ship maps**: the camera sat a few pixels past an edge of the map, where the
+  comparison could not follow it. Pixels outside the map are now left out.
+- **2 bonus rooms**: the dragged player pressed a P-switch. The capture script now keeps the
+  P-switch timer at zero.
 
 ## Not verified or not covered
 
