@@ -13,7 +13,27 @@ headless MesenCE and rebuilding what it draws from the ROM's own tiles.
 - Each sprite is rebuilt from CHR ROM tiles. On sampled frames the rebuilt pixels are compared
   with the emulator's screen.
 - Sprites written by one object in one frame form a **pose**. Poses that look the same are stored
-  once. Poses touching the screen edges are skipped, because the game clips objects there.
+  once.
+
+## Frames that are left out or set apart
+
+The game often shows less than an object's art. These frames are not listed as poses of it:
+
+- **Partly off screen.** The game does not draw the hidden columns or rows and flags the object
+  (`Objects_SprHVis`, `Objects_SprVVis`). Poses at the screen edges are skipped too.
+- **Sprites written over.** A later effect, such as a smoke puff, reused one of the object's
+  entries in sprite memory.
+- **Rare pieces of a common pose.** Some gaps are not flagged (draw routines that run past the end
+  of sprite memory, or drop rows above the screen). A pose whose sprites all sit inside a larger
+  pose seen at least ten times as often is left out. This is a heuristic: it could drop a real
+  but rare small pose.
+- **Another object's tiles loaded.** Two objects in one screen can need different tile banks, and
+  one of them then shows the other's tiles. These are listed separately, last, as unidentified
+  shapes (`wrong_bank` in `catalogue.json`).
+
+Sheets draw every pose of an object in its usual colours when the pose was seen in them, because
+levels give the same enemy different palettes. All captured colour versions are in
+`catalogue.json`. Mirrored poses share a column, with each facing in its own row.
 
 Labels: arrangement and palette are `captured`, tile bytes are `raw` CHR ROM offsets. A pose is
 what the game drew for one owner in one frame. It is **not** claimed to be a complete character,

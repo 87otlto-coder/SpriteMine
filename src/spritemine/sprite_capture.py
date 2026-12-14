@@ -21,6 +21,7 @@ from PIL import Image
 PAGE = 1024
 NOT_AN_OBJECT = 0xFF
 SPRITES_PER_LINE = 8
+HEIGHT = 16             # sprites are 8x16
 SCREEN_RGB = 256 * 240 * 3
 PLAYFIELD = 192
 # In the split-screen modes (water, airship intros, and the water line of World 3-2) the game
@@ -38,6 +39,8 @@ class Record:
     owners: list          # (slot, object id, PRG offset of the writing instruction) per sprite
     screen: bytes | None
     raster: int = 0       # the game's split-screen mode
+    clipped: bytes = bytes(8)   # per object slot, nonzero if sprites are missing: 1 the game marked part
+    #                             of it off screen, 2 a later sprite was written over one of its entries
 
 
 def parse(data: bytes):
@@ -53,9 +56,9 @@ def parse(data: bytes):
 
     while at < len(data):
         frame, with_screen = struct.unpack("<IB", take(5))
-        oam, palette, banks, raster = take(256), take(32), take(6), take(1)[0]
+        oam, palette, banks, raster, clipped = take(256), take(32), take(6), take(1)[0], take(8)
         owners = list(struct.iter_unpack("<BBI", take(64 * 6)))
-        yield Record(frame, oam, palette, banks, owners, take(SCREEN_RGB) if with_screen else None, raster)
+        yield Record(frame, oam, palette, banks, owners, take(SCREEN_RGB) if with_screen else None, raster, clipped)
 
 
 def chr_offset(banks: bytes, address: int, size: int) -> int:
@@ -94,15 +97,21 @@ def _tiles(chr_rom: bytes, offsets) -> bytes:
 
 
 def verify(record: Record, chr_rom: bytes, rgb: bytes) -> tuple[int, int]:
-    """(pixels compared, pixels equal) between rebuilt front sprites and the captured screen.
+    """(pixels compared, pixels equal) between rebuilt front sprites and the captured screen."""
+    counts = check(record, chr_rom, rgb).values()
+    return sum(c for c, _ in counts), sum(e for _, e in counts)
+
+
+def check(record: Record, chr_rom: bytes, rgb: bytes) -> dict[int, list[int]]:
+    """[pixels compared, pixels equal] for each sprite memory entry that owns a screen pixel.
 
     The first sprite in memory wins a pixel and only eight sprites show on a line, as on the
     hardware. Pixels won by a sprite behind the background are not compared, nor are lines below
     the split in split-screen frames.
     """
     if record.screen is None:
-        return 0, 0
-    won: dict[tuple[int, int], tuple[int, int]] = {}
+        return {}
+    won: dict[tuple[int, int], tuple[int, int, int]] = {}
     on_line = [0] * 512
     lines = PARTITION_LINE if record.raster in (RASTER_PARTITION, RASTER_WATERLINE) else PLAYFIELD
     for i in visible(record.oam):
@@ -115,15 +124,16 @@ def verify(record: Record, chr_rom: bytes, rgb: bytes) -> tuple[int, int]:
                 continue
             for c, value in enumerate(row):
                 if value and 8 <= x + c < 256:
-                    won.setdefault((x + c, line), (value, attributes))
-    compared = equal = 0
-    for (x, y), (value, attributes) in won.items():
+                    won.setdefault((x + c, line), (value, attributes, i))
+    counts: dict[int, list[int]] = {}
+    for (x, y), (value, attributes, i) in won.items():
         if attributes & 0x20:
             continue
         colour = record.palette[16 + 4 * (attributes & 3) + value] & 0x3F
-        compared += 1
-        equal += record.screen[(y * 256 + x) * 3:][:3] == rgb[colour * 3:colour * 3 + 3]
-    return compared, equal
+        entry = counts.setdefault(i, [0, 0])
+        entry[0] += 1
+        entry[1] += record.screen[(y * 256 + x) * 3:(y * 256 + x) * 3 + 3] == rgb[colour * 3:colour * 3 + 3]
+    return counts
 
 
 class Routines:
@@ -153,38 +163,150 @@ def _clusters(sprites: list) -> list[list]:
     return groups
 
 
-def poses(record: Record, chr_rom: bytes, routines: Routines):
-    """Yield (owner, sprites) for each owner whose sprites are wholly inside the screen.
+def bank_requirements(prg: bytes, label_offsets: dict[str, int]) -> dict[int, tuple[int, int]]:
+    """Object id -> (bank number index, CHR page) from the game's ObjectGroup PatTableSel tables.
+
+    Objects whose entry is zero ask for no particular page and are left out.
+    """
+    found = {}
+    for ident in range(5 * 36):
+        group, index = divmod(ident, 36)
+        value = prg[label_offsets[f"ObjectGroup0{group}_PatTableSel"] + index]
+        if value:
+            found[ident] = (5 if value & 0x80 else 4, value & 0x7F)
+    return found
+
+
+def _wrong_bank(banks: bytes, tile: int, needed: tuple[int, int] | None) -> bool:
+    if needed is None or not tile & 1:
+        return False
+    slot, page = needed
+    return 2 + (tile & 0xFE) * 16 // PAGE == slot and banks[slot] != page
+
+
+def poses(record: Record, chr_rom: bytes, routines: Routines, needed: dict | None = None):
+    """Yield (owner, sprites, entries) for each owner whose sprites all appear to be present.
 
     ``owner`` is ("object", id) or ("routine", name). Each sprite is (dx, dy, top offset,
     bottom offset, attributes, colours), relative to the pose's top left corner and in
-    drawing order. Poses near an edge are skipped because the game clips objects there.
+    drawing order; ``entries`` are their places in sprite memory. An object is skipped when the
+    game marked part of it off screen or another sprite was written over one of its entries.
+    Any pose near an edge is skipped too, including within one sprite height of the top, since
+    some draw routines drop rows above the screen without marking them.
+
+    ``needed`` comes from ``bank_requirements``. When another object has loaded a different
+    page into the slot an object draws from, the game shows that other page's tiles. Such a
+    pose is yielded with owner ("wrong_bank", id), because it is not a picture of the object.
     """
     owned: dict = {}
+    broken: set = set()
     for i in visible(record.oam):
         y, tile, attributes, x = record.oam[4 * i:4 * i + 4]
         slot, ident, where = record.owners[i]
+        if slot < 8 and record.clipped[slot]:
+            continue
         offsets = tile_offsets(record.banks, tile, len(chr_rom))
         if not any(_tiles(chr_rom, offsets)):               # blank tiles are padding
             continue
         palette = 16 + 4 * (attributes & 3)
         colours = tuple(value & 0x3F for value in record.palette[palette + 1:palette + 4])
         key = (("object", ident), slot) if slot != NOT_AN_OBJECT else (("routine", routines.at(where)), None)
-        owned.setdefault(key, []).append((x, y + 1, offsets[0], offsets[1], attributes & 0xE0, colours))
+        if slot != NOT_AN_OBJECT and _wrong_bank(record.banks, tile, (needed or {}).get(ident)):
+            broken.add(key)
+        owned.setdefault(key, []).append((x, y + 1, offsets[0], offsets[1], attributes & 0xE0, colours, i))
     for (owner, slot), sprites in owned.items():
+        if (owner, slot) in broken:
+            owner = ("wrong_bank", owner[1])
         for group in ([sprites] if slot is not None else _clusters(sprites)):
             left, top = min(s[0] for s in group), min(s[1] for s in group)
             right, bottom = max(s[0] for s in group) + 8, max(s[1] for s in group) + 16
-            if left < 16 or right > 240 or top < 8 or bottom > PLAYFIELD:
+            if left < 16 or right > 240 or top < HEIGHT or bottom > PLAYFIELD:
                 continue
-            group = sorted(group, key=lambda s: sprites.index(s))
-            yield owner, tuple((x - left, y - top, *rest) for x, y, *rest in group)
+            group = sorted(group, key=lambda s: s[-1])
+            yield (owner, tuple((x - left, y - top, *rest) for x, y, *rest, _ in group),
+                   tuple(s[-1] for s in group))
 
 
 def shape(sprites: tuple, chr_rom: bytes) -> tuple:
     """What makes two poses the same picture, whatever the palette or the bank they came from."""
     return tuple(sorted((dx, dy, _tiles(chr_rom, (top, bottom)), attributes)
                         for dx, dy, top, bottom, attributes, _ in sprites))
+
+
+def colour_set(sprites: tuple) -> frozenset:
+    return frozenset(s[5] for s in sprites)
+
+
+def choose_colours(owner_poses: list) -> list[tuple]:
+    """For each pose of one owner, the captured version to draw.
+
+    ``owner_poses`` holds, per pose, its captured colour versions as (times seen, sprites).
+    A pose is drawn in the owner's most common colours if it was ever seen in them, so that a
+    sheet is not a mix of level palettes; otherwise in its own most common ones.
+    """
+    totals: dict = {}
+    for versions in owner_poses:
+        for seen, sprites in versions:
+            totals[colour_set(sprites)] = totals.get(colour_set(sprites), 0) + seen
+    usual = max(totals, key=totals.get)
+    return [max(versions, key=lambda v: (colour_set(v[1]) <= usual, v[0]))[1] for versions in owner_poses]
+
+
+def fragments(owner_poses: list) -> set[int]:
+    """Indices of poses that look like a larger pose of the same owner with sprites missing.
+
+    ``owner_poses`` holds (times seen, sprites) per pose. A pose is a fragment when all its
+    sprites sit in the same arrangement inside a larger pose that was seen at least ten times
+    as often. This catches what the game's flags do not: draw routines that run past the end of
+    sprite memory or skip rows above the screen. A small pose the game shows often is kept,
+    even when a larger one contains it.
+    """
+    def parts(sprites: tuple, dx: int = 0, dy: int = 0) -> set:
+        return {(x + dx, y + dy, top, bottom, attributes & 0xC0) for x, y, top, bottom, attributes, _ in sprites}
+
+    found = set()
+    for n, (seen, small) in enumerate(owner_poses):
+        for count, large in owner_poses:
+            if len(large) <= len(small) or count < 10 * seen:
+                continue
+            whole = parts(large)
+            x, y, top, bottom, attributes, _ = small[0]
+            shifts = {(a - x, b - y) for a, b, t, u, f in whole if (t, u, f) == (top, bottom, attributes & 0xC0)}
+            if any(parts(small, dx, dy) <= whole for dx, dy in shifts):
+                found.add(n)
+                break
+    return found
+
+
+def mirror(picture: tuple) -> tuple:
+    """The shape a pose would have if flipped left to right."""
+    width = max(s[0] for s in picture) + 8
+    return tuple(sorted((width - 8 - dx, dy, tiles, attributes ^ 0x40) for dx, dy, tiles, attributes in picture))
+
+
+def facings(poses: list, chr_rom: bytes) -> tuple[list, list]:
+    """Split poses into one facing and its mirror images, both in the same order.
+
+    ``poses`` are sprite tuples. Returns (indexes, mirrored), where mirrored[n] is the index
+    of the mirror image of indexes[n], or None. Of a pair, the one with fewer flipped sprites
+    goes first, so that a row keeps one facing.
+    """
+    shapes = [shape(p, chr_rom) for p in poses]
+    where = {s: n for n, s in enumerate(shapes)}
+    first, second, done = [], [], set()
+    for n, picture in enumerate(shapes):
+        if n in done:
+            continue
+        other = where.get(mirror(picture))
+        if other is not None and other != n and other not in done:
+            flipped = [sum(bool(s[4] & 0x40) for s in poses[i]) for i in (n, other)]
+            one, two = (other, n) if flipped[1] < flipped[0] else (n, other)
+        else:
+            one, two = n, None
+        done.update((n, one) if two is None else (one, two))
+        first.append(one)
+        second.append(two)
+    return first, second
 
 
 def draw(sprites: tuple, chr_rom: bytes, rgb: bytes) -> Image.Image:
@@ -202,12 +324,25 @@ def draw(sprites: tuple, chr_rom: bytes, rgb: bytes) -> Image.Image:
     return image
 
 
-def sheet(images: list, columns: int = 8, gap: int = 4) -> Image.Image:
-    """Lay poses out in a grid of equal cells."""
-    width, height = max(i.width for i in images), max(i.height for i in images)
+def sheet(images: list, mirrored: list | None = None, columns: int = 8, gap: int = 4) -> Image.Image:
+    """Lay poses out in equal cells, standing on a common baseline and centred.
+
+    With ``mirrored`` (same length, None where there is no mirror image) each row of poses is
+    followed by the row of their mirror images.
+    """
+    every = images + [i for i in mirrored or [] if i]
+    width, height = max(i.width for i in every), max(i.height for i in every)
     columns = min(columns, len(images))
-    rows = (len(images) + columns - 1) // columns
+    lines = []
+    for at in range(0, len(images), columns):
+        lines.append(images[at:at + columns])
+        if mirrored and any(mirrored[at:at + columns]):
+            lines.append(mirrored[at:at + columns])
+    rows = len(lines)
     out = Image.new("RGBA", (columns * (width + gap) + gap, rows * (height + gap) + gap), (0, 0, 0, 0))
-    for n, image in enumerate(images):
-        out.paste(image, (gap + (n % columns) * (width + gap), gap + (n // columns) * (height + gap)))
+    for row, line in enumerate(lines):
+        for column, image in enumerate(line):
+            if image:
+                out.paste(image, (gap + column * (width + gap) + (width - image.width) // 2,
+                                  gap + row * (height + gap) + height - image.height))
     return out

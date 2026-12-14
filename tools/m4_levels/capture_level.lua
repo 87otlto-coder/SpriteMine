@@ -120,11 +120,14 @@ if os.getenv("SM_SPRITES") then
     local LOOP, LOOP_END = number("SM_OBJECT_LOOP"), number("SM_OBJECT_LOOP_END")
     local SLOT, IDS = number("SM_SLOT"), number("SM_OBJECT_IDS")
     local BANKS = number("SM_BANKS")             -- PatTable_BankSel
+    local HIDE_X, HIDE_Y = number("SM_HVIS"), number("SM_VVIS")  -- Objects_SprHVis, Objects_SprVVis
     local in_loop = false
     emu.addMemoryCallback(function() in_loop = true end, emu.callbackType.exec, LOOP)
     emu.addMemoryCallback(function() in_loop = false end, emu.callbackType.exec, LOOP_END)
 
     local building, shown = {}, {}
+    -- Sprite entries written since the last copy, and object slots whose entries were written over.
+    local wrote, damaged = {}, {}
     -- The tile byte of each 4-byte sprite entry identifies who drew it.
     emu.addMemoryCallback(function(address)
         if not hooked then return end
@@ -138,6 +141,8 @@ if os.getenv("SM_SPRITES") then
             if slot < 8 then ident = read(IDS + slot) end
         end
         local where = rom and rom.address or 0
+        if wrote[index] and wrote[index] < 8 and wrote[index] ~= slot then damaged[wrote[index]] = true end
+        wrote[index] = slot
         building[index] = string.pack("<BBI4", slot, ident, where)
     end, emu.callbackType.write, 0x200, 0x2FF)
 
@@ -148,7 +153,14 @@ if os.getenv("SM_SPRITES") then
         for i = 0, 63 do t[#t + 1] = building[i] or string.pack("<BBI4", 0xFF, 0xFF, 0) end
         local banks = {}
         for i = 0, 5 do banks[#banks + 1] = string.char(read(BANKS + i)) end
-        shown = { owners = table.concat(t), banks = table.concat(banks) }
+        -- The game's own flags for object columns or rows that are off screen and not drawn.
+        local clipped = {}
+        for i = 0, 7 do
+            local off_screen = (read(HIDE_X + i) ~= 0 or read(HIDE_Y + i) ~= 0) and 1 or 0
+            clipped[#clipped + 1] = string.char(off_screen | (damaged[i] and 2 or 0))
+        end
+        wrote, damaged = {}, {}
+        shown = { owners = table.concat(t), banks = table.concat(banks), clipped = table.concat(clipped) }
     end, emu.callbackType.write, 0x4014)
 
     emu.addEventCallback(function()
@@ -157,7 +169,7 @@ if os.getenv("SM_SPRITES") then
         if (frame - hooked) % sprite_every ~= 0 and not with_screen then return end
         sprite_log:write(string.pack("<I4B", frame, with_screen and 1 or 0),
             block(emu.memType.nesSpriteRam, 0, 256), block(emu.memType.nesPaletteRam, 0, 32),
-            shown.banks, string.char(read(RASTER)), shown.owners)
+            shown.banks, string.char(read(RASTER)), shown.clipped, shown.owners)
         if with_screen then sprite_log:write(screen()) end
     end, emu.eventType.endFrame)
 end

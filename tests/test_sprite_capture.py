@@ -32,9 +32,9 @@ def palette() -> bytes:
     return bytes(values)
 
 
-def record(entries, owners=(), screen=None, raster=0) -> sprites.Record:
+def record(entries, owners=(), screen=None, raster=0, clipped=bytes(8)) -> sprites.Record:
     padded = list(owners) + [(0xFF, 0xFF, 0)] * (64 - len(owners))
-    return sprites.Record(1, oam(*entries), palette(), BANKS, padded, screen, raster)
+    return sprites.Record(1, oam(*entries), palette(), BANKS, padded, screen, raster, clipped)
 
 
 def screen_with(pixels: dict) -> bytes:
@@ -77,11 +77,69 @@ def test_poses_are_grouped_by_owner_and_clipped_ones_are_left_out():
     entries = [(100, 1, 0, 50), (100, 1, 0x40, 58), (60, 1, 0, 100), (60, 1, 0, 180), (80, 1, 0, 8)]
     owners = [(2, 0x72, 0), (2, 0x72, 0), (0xFF, 0xFF, 160), (0xFF, 0xFF, 160), (3, 0x6C, 0)]
     found = list(sprites.poses(record(entries, owners), chr_rom(), routines))
-    assert [owner for owner, _ in found] == [("object", 0x72), ("routine", "Draw_Thing"),
+    assert [owner for owner, _, _ in found] == [("object", 0x72), ("routine", "Draw_Thing"),
                                              ("routine", "Draw_Thing")]      # two separate clusters
     pose = found[0][1]
     assert [(s[0], s[1], s[4]) for s in pose] == [(0, 0, 0), (8, 0, 0x40)]
-    assert pose[0][5] == (1, 2, 3)
+    assert pose[0][5] == (1, 2, 3) and found[0][2] == (0, 1)
+    hidden = sprites.poses(record(entries, owners, clipped=bytes([0, 0, 1, 0, 0, 0, 0, 0])), chr_rom(), routines)
+    assert ("object", 0x72) not in [owner for owner, _, _ in hidden]
+
+
+def test_poses_within_one_sprite_of_the_top_are_left_out():
+    routines = sprites.Routines({})
+    for y, expected in ((10, 0), (15, 1)):
+        assert len(list(sprites.poses(record([(y, 1, 0, 50)], [(2, 0x72, 0)]), chr_rom(), routines))) == expected
+
+
+def test_a_pose_drawn_from_another_objects_page_is_set_apart():
+    routines = sprites.Routines({})
+    entries, owners = [(100, 1, 0, 50)], [(2, 0x70, 0)]
+    for page, expected in ((BANKS[2], "object"), (9, "wrong_bank")):
+        found = list(sprites.poses(record(entries, owners), chr_rom(), routines, {0x70: (2, page)}))
+        assert [owner for owner, _, _ in found] == [(expected, 0x70)]
+
+
+def test_bank_requirements_read_the_object_tables():
+    prg = bytearray(5 * 36)
+    prg[1], prg[36 + 2] = 11, 0x80 | 79
+    labels = {f"ObjectGroup0{g}_PatTableSel": 36 * g for g in range(5)}
+    assert sprites.bank_requirements(bytes(prg), labels) == {1: (4, 11), 38: (5, 79)}
+
+
+def test_sheets_use_an_owners_usual_colours_when_a_pose_was_seen_in_them():
+    green, blue = (1, 2, 3), (4, 5, 6)
+
+    def pose(dx, colours):
+        return ((dx, 0, 0, 16, 0, colours),)
+
+    chosen = sprites.choose_colours([[(9, pose(0, blue)), (2, pose(0, green))],
+                                     [(50, pose(1, green))], [(1, pose(2, blue))]])
+    assert [p[0][5] for p in chosen] == [green, green, blue]
+
+
+def test_fragments_are_rare_pieces_of_a_common_pose():
+    def part(dx, dy, tile):
+        return (dx, dy, tile, tile + 16, 0, (1, 2, 3))
+
+    whole = (part(0, 0, 0), part(8, 0, 32), part(0, 16, 64), part(8, 16, 96))
+    top, bottom = (part(0, 0, 0), part(8, 0, 32)), (part(0, 0, 64), part(8, 0, 96))
+    other = (part(0, 0, 640),)
+    assert sprites.fragments([(100, whole), (1, top), (2, bottom), (500, top), (1, other)]) == {1, 2}
+
+
+def test_mirrored_poses_share_a_column_and_sheets_stand_on_a_baseline():
+    data = chr_rom()
+    facing = ((0, 0, 4096, 4112, 0, (1, 2, 3)), (8, 16, 4096, 4112, 0, (1, 2, 3)))
+    mirrored = ((8, 0, 4096, 4112, 0x40, (1, 2, 3)), (0, 16, 4096, 4112, 0x40, (1, 2, 3)))
+    other = ((0, 0, 4096, 4112, 0x80, (1, 2, 3)),)
+    first, second = sprites.facings([mirrored, facing, other], data)
+    assert first == [1, 2] and second == [0, None]
+    tall, short = sprites.draw(facing, data, RGB), sprites.draw(other, data, RGB)
+    page = sprites.sheet([tall, short], [tall, None])
+    assert page.size == (2 * 20 + 4, 2 * 36 + 4)
+    box = page.crop((24, 4, 40, 36)).getbbox()
+    assert box[3] == 32                     # the short pose stands on the row's baseline
 
 
 def test_same_picture_from_another_bank_has_the_same_shape_and_draws_transparent():
@@ -97,11 +155,12 @@ def test_same_picture_from_another_bank_has_the_same_shape_and_draws_transparent
 
 
 def test_log_records_are_parsed_and_truncation_is_refused():
-    body = oam() + palette() + BANKS + b"\x40" + struct.pack("<BBI", 1, 2, 3) * 64
+    body = oam() + palette() + BANKS + b"\x40" + bytes([1]) * 8 + struct.pack("<BBI", 1, 2, 3) * 64
     log = struct.pack("<IB", 7, 0) + body + struct.pack("<IB", 8, 1) + body + bytes(sprites.SCREEN_RGB)
     records = list(sprites.parse(log))
     assert [r.frame for r in records] == [7, 8]
     assert records[0].screen is None and len(records[1].screen) == sprites.SCREEN_RGB
     assert records[0].owners[63] == (1, 2, 3) and records[0].banks == BANKS and records[0].raster == 0x40
+    assert records[0].clipped == bytes([1]) * 8
     with pytest.raises(ValueError, match="Truncated"):
         list(sprites.parse(log[:-1]))

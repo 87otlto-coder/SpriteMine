@@ -30,7 +30,7 @@ from spritemine import inventory, inventory_decode as dec, refasm, sprite_captur
 from spritemine.rom import load_rom  # noqa: E402
 
 BANK = 8192
-RECORD_EVERY, SCREEN_EVERY, DRAG_SPEED = 3, 128, 2
+RECORD_EVERY, SCREEN_EVERY, DRAG_SPEED = 3, 24, 2
 SUIT_SETTLE = 60        # frames from the first record until the suit change has finished
 SUITS = ("small", "big", "fire", "raccoon", "frog", "tanooki", "hammer")
 LAND_LEVEL, WATER_LEVEL = "W101L", "W301L"
@@ -73,6 +73,7 @@ class Worker:
         dec.load_profile(rgb_profile)                     # size check
         self.rgb = rgb_profile.read_bytes()
         self.routines = sprites.Routines(self.assembly.label_offsets)
+        self.needed = sprites.bank_requirements(self.rom.prg, self.assembly.label_offsets)
         self.work, self.exe = work, exe
 
     def settings(self, job: dict) -> dict:
@@ -93,7 +94,8 @@ class Worker:
                     "SM_SPRITES": 1, "SM_SPRITE_EVERY": RECORD_EVERY, "SM_SCREEN_EVERY": SCREEN_EVERY,
                     "SM_OBJECT_LOOP": labels["PRG000_C975"], "SM_OBJECT_LOOP_END": labels["PRG000_C9D2"] + 3,
                     "SM_SLOT": labels["SlotIndexBackup"], "SM_OBJECT_IDS": labels["Level_ObjectID"],
-                    "SM_BANKS": labels["PatTable_BankSel"]}
+                    "SM_BANKS": labels["PatTable_BankSel"],
+                    "SM_HVIS": labels["Objects_SprHVis"], "SM_VVIS": labels["Objects_SprVVis"]}
         if job["objects"] is None:
             settings.update(SM_INPUT=job["script"], SM_SUIT=job["suit"], SM_QUEUE_SUIT=labels["Player_QueueSuit"],
                             SM_SCREEN_EVERY=24)
@@ -111,22 +113,28 @@ class Worker:
             for record in sprites.parse(data):
                 entry["records"] += 1
                 first = first or record.frame
+                counts = sprites.check(record, self.rom.chr, self.rgb)
                 if record.screen is not None:
-                    compared, equal = sprites.verify(record, self.rom.chr, self.rgb)
                     entry["frames_checked"] += 1
-                    entry["pixels_compared"] += compared
-                    entry["pixels_equal"] += equal
+                    entry["pixels_compared"] += sum(c for c, _ in counts.values())
+                    entry["pixels_equal"] += sum(e for _, e in counts.values())
                 # Mario is still changing into the chosen suit at the start of a scripted run.
                 if "suit" in job and record.frame < first + SUIT_SETTLE:
                     continue
-                for owner, pose in sprites.poses(record, self.rom.chr, self.routines):
+                for owner, pose, where in sprites.poses(record, self.rom.chr, self.routines, self.needed):
                     if owner[0] == "routine" and owner[1] == "Player_Draw" and "suit" in job:
                         owner = ("player", SUITS[job["suit"]])
                     key = (owner, sprites.shape(pose, self.rom.chr))
-                    if key in found:
-                        found[key]["seen"] += 1
-                    else:
-                        found[key] = {"sprites": pose, "seen": 1, "run": job["id"], "frame": record.frame}
+                    if key not in found:
+                        found[key] = {"sprites": pose, "seen": 0, "run": job["id"], "frame": record.frame,
+                                      "checked": 0, "wrong": 0, "colours": {}}
+                    found[key]["seen"] += 1
+                    version = tuple(sorted((s[0], s[1], s[5]) for s in pose))
+                    found[key]["colours"].setdefault(version, [0, pose])[0] += 1
+                    compared = sum(counts[i][0] for i in where if i in counts)
+                    wrong = compared - sum(counts[i][1] for i in where if i in counts)
+                    found[key]["checked"] = max(found[key]["checked"], compared)
+                    found[key]["wrong"] += wrong
             entry["log_sha256"] = hashlib.sha256(data).hexdigest()
             log.unlink()            # large, and reproducible from the same inputs
         except (OSError, RuntimeError, ValueError, KeyError, IndexError) as exc:
@@ -150,9 +158,14 @@ def merge(library: dict, found: dict) -> None:
     for key, pose in found.items():
         if key in library:
             library[key]["seen"] += pose["seen"]
+            library[key]["checked"] = max(library[key]["checked"], pose["checked"])
+            library[key]["wrong"] += pose["wrong"]
+            for version, (seen, pictured) in pose["colours"].items():
+                library[key]["colours"].setdefault(version, [0, pictured])[0] += seen
             library[key]["runs"].add(pose["run"])
         else:
-            library[key] = dict(pose, runs={pose["run"]})
+            library[key] = dict(pose, runs={pose["run"]},
+                                colours={v: list(entry) for v, entry in pose["colours"].items()})
 
 
 def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict) -> list[dict]:
@@ -161,26 +174,43 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
     for (owner, _), pose in library.items():
         owners.setdefault(owner, []).append(pose)
     (output / "sheets").mkdir(parents=True)
+    left_out = 0
     catalogue = []
     for owner, found in sorted(owners.items(), key=lambda item: (item[0][0], str(item[0][1]))):
         kind, ident = owner
         found.sort(key=lambda p: (-p["seen"], p["run"], p["frame"]))
-        label = names.get(ident, f"object_{ident:02X}") if kind == "object" else ident
-        stem = f"{kind}_{ident:02X}_{label}" if kind == "object" else f"{kind}_{label}"
-        images = [sprites.draw(p["sprites"], chr_rom, rgb) for p in found]
-        sprites.sheet(images).save(output / "sheets" / f"{stem}.png")
+        numbered = kind in ("object", "wrong_bank")
+        label = names.get(ident, f"object_{ident:02X}") if numbered else ident
+        stem = f"{kind}_{ident:02X}_{label}" if numbered else f"{kind}_{label}"
+        partial = sprites.fragments([(p["seen"], p["sprites"]) for p in found])
+        left_out += len(partial)
+        found = [p for n, p in enumerate(found) if n not in partial]
+        drawn = sprites.choose_colours([list(p["colours"].values()) for p in found])
+        images = [sprites.draw(picture, chr_rom, rgb) for picture in drawn]
+        first, second = sprites.facings([p["sprites"] for p in found], chr_rom)
+        sprites.sheet([images[n] for n in first], [None if n is None else images[n] for n in second]).save(
+            output / "sheets" / f"{stem}.png")
         catalogue.append({
             "owner": kind, "id": ident, "name": label, "sheet": f"sheets/{stem}.png",
             "arrangement": "captured", "palette": "captured", "tiles": "raw",
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
                        "runs": len(p["runs"]),
+                       "screen_pixels_checked": p["checked"], "screen_pixels_wrong": p["wrong"],
+                       "colour_versions": [{"times_seen": n, "colours": [list(s[5]) for s in pictured]}
+                                           for n, pictured in sorted(p["colours"].values(), key=lambda v: -v[0])],
                        "sprites": [{"dx": dx, "dy": dy, "chr_offset_top": top, "chr_offset_bottom": bottom,
                                     "flip_h": bool(a & 0x40), "flip_v": bool(a & 0x80), "behind": bool(a & 0x20),
                                     "colours": list(colours)}
-                                   for dx, dy, top, bottom, a, colours in p["sprites"]]} for p in found]})
-    rows = "".join(
-        f"<h2>{html.escape(c['name'])} <small>{c['owner']}, {len(c['poses'])} poses</small></h2>"
-        f"<img src=\"{html.escape(c['sheet'])}\">" for c in catalogue)
+                                   for dx, dy, top, bottom, a, colours in picture]}
+                      for p, picture in zip(found, drawn)]})
+    def section(c: dict) -> str:
+        what = ("drawn with another object's tiles loaded; unidentified shapes, not this object's art"
+                if c["owner"] == "wrong_bank" else c["owner"])
+        return (f"<h2>{html.escape(c['name'])} <small>{html.escape(what)}, {len(c['poses'])} poses</small></h2>"
+                f"<img src=\"{html.escape(c['sheet'])}\">")
+
+    ordered = sorted(catalogue, key=lambda c: c["owner"] == "wrong_bank")     # glitched ones last
+    rows = "".join(section(c) for c in ordered)
     (output / "index.html").write_text(
         "<!doctype html><meta charset=\"utf-8\"><title>SMB3 sprites (private)</title>"
         "<style>body{font:14px sans-serif;background:#789;color:#fff}img{image-rendering:pixelated;zoom:3}"
@@ -222,7 +252,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         for objects in json.loads(path.read_text("utf-8"))["object_lists"]:
             placed.update(o["id"] for o in objects["objects"])
     captured = {c["id"] for c in catalogue if c["owner"] == "object"}
-    used = {s[half] // 16 for c in catalogue for p in c["poses"] for s in p["sprites"]
+    used = {s[half] // 16 for c in catalogue if c["owner"] != "wrong_bank" for p in c["poses"] for s in p["sprites"]
             for half in ("chr_offset_top", "chr_offset_bottom")}
 
     def total(key):
@@ -241,7 +271,12 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         "object_ids_placed_not_captured": sorted(f"{i:02X} {names.get(i, '')}".strip() for i in placed - captured),
         "routines_captured": sorted(c["name"] for c in catalogue if c["owner"] == "routine"),
         "player_suits_captured": sorted(c["name"] for c in catalogue if c["owner"] == "player"),
-        "poses": sum(len(c["poses"]) for c in catalogue),
+        "poses": sum(len(c["poses"]) for c in catalogue if c["owner"] != "wrong_bank"),
+        "wrong_bank_poses": sum(len(c["poses"]) for c in catalogue if c["owner"] == "wrong_bank"),
+        "fragment_poses_left_out": left_out,
+        "wrong_bank_objects": sorted(c["name"] for c in catalogue if c["owner"] == "wrong_bank"),
+        "poses_compared_with_screen": sum(bool(p["screen_pixels_checked"]) for c in catalogue for p in c["poses"]),
+        "poses_with_wrong_pixels": sum(bool(p["screen_pixels_wrong"]) for c in catalogue for p in c["poses"]),
         "chr_tiles_used": len(used), "chr_tiles_total": len(rom.chr) // 16,
     }
     report.mkdir(parents=True)
