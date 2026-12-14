@@ -174,7 +174,6 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
     for (owner, _), pose in library.items():
         owners.setdefault(owner, []).append(pose)
     (output / "sheets").mkdir(parents=True)
-    left_out = 0
     catalogue = []
     for owner, found in sorted(owners.items(), key=lambda item: (item[0][0], str(item[0][1]))):
         kind, ident = owner
@@ -183,7 +182,6 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         label = names.get(ident, f"object_{ident:02X}") if numbered else ident
         stem = f"{kind}_{ident:02X}_{label}" if numbered else f"{kind}_{label}"
         partial = sprites.fragments([(p["seen"], p["sprites"]) for p in found])
-        left_out += len(partial)
         found = [p for n, p in enumerate(found) if n not in partial]
         drawn = sprites.choose_colours([list(p["colours"].values()) for p in found])
         images = [sprites.draw(picture, chr_rom, rgb) for picture in drawn]
@@ -191,7 +189,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         sprites.sheet([images[n] for n in first], [None if n is None else images[n] for n in second]).save(
             output / "sheets" / f"{stem}.png")
         catalogue.append({
-            "owner": kind, "id": ident, "name": label, "sheet": f"sheets/{stem}.png",
+            "owner": kind, "id": ident, "name": label, "fragments_left_out": len(partial), "sheet": f"sheets/{stem}.png",
             "arrangement": "captured", "palette": "captured", "tiles": "raw",
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
                        "runs": len(p["runs"]),
@@ -273,7 +271,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         "player_suits_captured": sorted(c["name"] for c in catalogue if c["owner"] == "player"),
         "poses": sum(len(c["poses"]) for c in catalogue if c["owner"] != "wrong_bank"),
         "wrong_bank_poses": sum(len(c["poses"]) for c in catalogue if c["owner"] == "wrong_bank"),
-        "fragment_poses_left_out": left_out,
+        "fragment_poses_left_out": sum(c["fragments_left_out"] for c in catalogue),
         "wrong_bank_objects": sorted(c["name"] for c in catalogue if c["owner"] == "wrong_bank"),
         "poses_compared_with_screen": sum(bool(p["screen_pixels_checked"]) for c in catalogue for p in c["poses"]),
         "poses_with_wrong_pixels": sum(bool(p["screen_pixels_wrong"]) for c in catalogue for p in c["poses"]),

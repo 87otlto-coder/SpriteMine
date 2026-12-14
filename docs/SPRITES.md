@@ -59,17 +59,33 @@ limits the run. All outputs are game data and stay private.
 | Measure | Result |
 | --- | --- |
 | Emulator runs | 262, none failed |
-| Frames recorded / checked against the screen | 186,844 / 4,811 |
-| Rebuilt sprite pixels equal to the screen | 1,548,953 / 1,548,953 |
+| Frames recorded / checked against the screen | 183,889 / 23,090 |
+| Rebuilt sprite pixels equal to the screen | 7,539,249 / 7,539,249 |
 | Object ids placed in built level maps | 147 |
 | Of those, captured | 98 |
 | Ids captured that no list places (spawned during play) | 14 |
 | Mario suits captured | 7 of 7, on land and in water |
-| Distinct poses | 3,399 |
-| CHR tiles used by a captured sprite | 1,672 of 8,192 (the total includes background tiles) |
+| Distinct poses | 3,283 |
+| Poses set apart because another object's tiles were loaded | 3 |
+| Partial poses left out by the rare-piece rule | 9 |
+| Listed poses seen on a compared frame | 1,094 (none with a wrong pixel) |
+| CHR tiles used by a captured sprite | 1,666 of 8,192 (the total includes background tiles) |
 
 The pixel check covers the front-most sprite pixels only. Sprites behind the background and,
-in split-screen levels, lines from 161 down are not compared.
+in split-screen levels, lines from 161 down are not compared. Poses never seen on a compared
+frame rest on the same rebuilding method but were not individually checked
+(`screen_pixels_checked` is 0 for them in `catalogue.json`).
+
+A pixel match shows that a pose is what the screen showed. It does not show that the pose is
+complete or meant to look that way; the rules above are what guard against that.
+
+## Looked into
+
+- The upside-down red Goomba is a Goomba knocked away by an ice block.
+- The fourth Rocky Wrench pose is it holding its wrench up, not a misalignment.
+- The blue Boomerang Bro was the coin ship level's sprite palette; the other levels draw it green.
+- One Green Cheep pose is a spiky black fish (seen in a World 7 water level). It matches the
+  screen; what the game calls it has not been verified.
 
 ## Not covered
 
