@@ -10,10 +10,11 @@ import hashlib
 import random
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 WIDTH, PLAYFIELD = 256, 192      # rows below 192 are the status bar
 LEFT = 8                         # leftmost column can be clipped by the PPU
+LEFT_FRINGE = 16                 # the same lag shows on this side when scrolling back to the left
 FRINGE = 240                     # horizontal scrolling updates palette attributes late right of this
 ACCEPT = 0.90                    # below this a frame is "not this level"
 
@@ -79,13 +80,20 @@ def locate(image: Image.Image, data: bytes, samples: int = 160, near=()) -> tupl
     return search(((x, y) for y in range(max_y + 1) for x in range(max_x + 1)), best)
 
 
-def measure(image: Image.Image, frame: dict, ox: int, oy: int) -> dict:
+def measure(image: Image.Image, frame: dict, ox: int, oy: int, skip_cells=()) -> dict:
+    """Count equal playfield pixels. ``skip_cells`` are 16x16 map cells to leave out entirely.
+
+    ``core`` leaves out the right scroll fringe; ``inner`` leaves out both side fringes, for
+    captures that scroll in both directions.
+    """
     width = image.size[0]
     pixels, data = image.tobytes(), frame["data"]
     mask = sprite_mask(frame["oam"]) if frame["oam"] else set()
-    total = same = clear_total = clear_same = core_total = core_same = 0
+    total = same = clear_total = clear_same = core_total = core_same = inner_total = inner_same = 0
     for y in range(PLAYFIELD):
         for x in range(LEFT, WIDTH):
+            if skip_cells and ((x + ox) // 16, (y + oy) // 16) in skip_cells:
+                continue
             a = ((y + oy) * width + x + ox) * 3
             b = (y * WIDTH + x) * 3
             equal = pixels[a:a + 3] == data[b:b + 3]
@@ -97,9 +105,62 @@ def measure(image: Image.Image, frame: dict, ox: int, oy: int) -> dict:
                 if x < FRINGE:
                     core_total += 1
                     core_same += equal
+                if LEFT_FRINGE <= x < FRINGE:
+                    inner_total += 1
+                    inner_same += equal
     return {"pixels": total, "equal": same, "pixels_outside_sprites": clear_total,
             "equal_outside_sprites": clear_same, "core_pixels": core_total, "core_equal": core_same,
+            "inner_pixels": inner_total, "inner_equal": inner_same,
             "sprite_mask": bool(frame["oam"])}
+
+
+def match_near(variants: list, frame: dict, x: int, y: int, slack_x: int = 8, slack_y: int = 4,
+               skip_cells=()) -> tuple[dict, int, int, int]:
+    """Measure a frame whose camera position is already roughly known.
+
+    ``x, y`` come from the emulator's scroll registers, which can be a few pixels ahead of the
+    picture. Every offset within the slack is compared over the whole playfield between the two
+    scroll fringes, so repeating backgrounds cannot pull the match to a wrong position.
+    Returns (measurement, x, y, variant index).
+    """
+    width, height = variants[0].size
+    max_x, max_y = max(0, width - WIDTH), max(0, height - PLAYFIELD)
+    x, y = min(max(x, 0), max_x), min(max(y, 0), max_y)
+    box = (LEFT_FRINGE, 0, FRINGE, PLAYFIELD)
+    picture = Image.frombytes("RGB", (WIDTH, 240), frame["data"]).crop(box)
+    hidden = Image.new("L", (WIDTH, 240), 0)
+    for px, py in (sprite_mask(frame["oam"]) if frame["oam"] else ()):
+        if px < WIDTH and py < 240:
+            hidden.putpixel((px, py), 255)
+    hidden = hidden.crop(box)
+
+    def differing(image, ox, oy):
+        delta = ImageChops.difference(picture, image.crop((ox + box[0], oy, ox + box[2], oy + box[3])))
+        red, green, blue = delta.split()
+        worst = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        worst.paste(0, mask=hidden)
+        for cx, cy in skip_cells:
+            left, top = cx * 16 - ox - box[0], cy * 16 - oy
+            if -16 < left < worst.width and -16 < top < worst.height:
+                worst.paste(0, (left, top, left + 16, top + 16))
+        return worst.width * worst.height - worst.histogram()[0]
+
+    # Nearest offsets first, so that featureless frames stay at the reported position.
+    offsets = sorted(((ox, oy) for ox in range(max(0, x - slack_x), min(max_x, x + slack_x) + 1)
+                      for oy in range(max(0, y - slack_y), min(max_y, y + slack_y) + 1)),
+                     key=lambda o: abs(o[0] - x) + abs(o[1] - y))
+    best = (None, x, y, 0)
+    for index, image in enumerate(variants):
+        for ox, oy in offsets:
+            count = differing(image, ox, oy)
+            if best[0] is None or count < best[0]:
+                best = (count, ox, oy, index)
+            if not count:
+                break
+        if not best[0]:
+            break
+    _, ox, oy, index = best
+    return measure(variants[index], frame, ox, oy, skip_cells), ox, oy, index
 
 
 def compare_folders(variants: list[Image.Image], folders) -> dict:

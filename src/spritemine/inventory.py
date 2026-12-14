@@ -397,7 +397,7 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict[str, str],
         mark_composed_levels(records, json.loads(levels_report.read_text("utf-8")), rom.metadata.rom_sha256)
         decoded["gaps"] = [g for g in decoded["gaps"] if not g.startswith("Level construction")]
         decoded["gaps"].append("Level maps are terrain only; unbuilt level blocks are listed by level_build, "
-                               "and only World 1-1 was compared with captured frames.")
+                               "and tools/m4_levels/native_check.py compares them with the emulator.")
     report = coverage(records, chr_pages, decoded, rom, check)
     provenance = {"rom_sha256": rom.metadata.rom_sha256, "decoder_version": DECODER_VERSION,
                   "tool_git_commit": tool_commit(),

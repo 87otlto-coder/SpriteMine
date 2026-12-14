@@ -44,6 +44,35 @@ To check World 1-1 terrain against the accepted M1 stage recipe:
 python F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main\tools\m4_levels\compare_panorama.py <stage folder>\recipe.json <output folder>\levels\world1\W101L_<offset>_ts1.json
 ```
 
+## Checking every map against the emulator
+
+`tools/m4_levels/native_check.py` checks each built map in a fresh headless MesenCE
+(`--testRunner`), starting from power-on with no save state:
+
+1. A script walks into World 1-1. When the game is about to load it, the script swaps in the
+   layout pointer and tileset of the level to check, and an empty object list, so the game loads
+   that level with its own code and no enemies or items.
+2. The game's tile memory is compared cell by cell with our loader, run with the same random seed.
+3. The script drags the player along a path so the camera sweeps the map, and saves frames,
+   sprite memory and tile memory about every 40 frames.
+4. Each frame is aligned using the scroll registers and compared with the rendered map. Sprite
+   rectangles and cells the player has broken or collected are left out, as are the outer 16
+   screen columns, which lag while scrolling.
+
+This checks the terrain and how it is drawn. It does not check how a player reaches a level,
+where the camera is allowed to go in real play, or enemies and items.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+$fixture = "F:\Dev\ROMMAGE\FIXTURE\SMB3"
+$mesen = (Get-ChildItem "$fixture\EmulatorRuntime\*\Mesen.exe" | Select-Object -First 1).FullName
+python tools\m4_levels\native_check.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_build output folder>\levels "F:\Dev\ROMMAGE\FIXTURE\SMB3\LevelCaptures\$stamp" "F:\Dev\ROMMAGE\REPORTS\SMB3\NativeCheck-$stamp" --mesen $mesen --rgb-profile "$fixture\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin" --fetch-reference
+```
+
+`--mesen` needs a `settings.json` beside `Mesen.exe` with script file access allowed. Use
+`--only W101L W703L` to check named levels and `--jobs` to set how many emulators run at once.
+
 ## Measured result, 2026-12-13
 
 | Measure | Result |
@@ -52,24 +81,34 @@ python F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main\tools\m4_levels\compare_panorama.py
 | Blocks reached from ROM pointer tables | 221, all built |
 | Maps built (one block is used with two tilesets) | 222, of which 4 vertical and 9 with random cells |
 | Blocks not attempted | 151: 102 empty placeholders, 9 copies of built blocks, 40 others |
-| World 1-1 captured frames matched | 60 of 61 unique; one does not show this level |
-| Frame pixels, sprite rectangles excluded, screen columns 8 to 239 | 2,657,280 / 2,657,280 equal |
-| Same, columns 8 to 255 | 2,838,762 / 2,841,600 equal |
-| Part of World 1-1 those frames cover | 330 of 2,816 pixels of width, bottom of the level only |
+| Maps whose tile memory matches the game | 222 of 222 |
+| Cells that differ only by random decoration | 570 of 534,528; no unexplained differences |
+| Frames compared | 7,701 |
+| Frame pixels, screen columns 16 to 239, sprites excluded | 328,596,830 / 329,450,875 equal (99.74%) |
+| Maps where every one of those pixels is equal | 206 of 222, including all 4 vertical maps |
+| Map cells that appeared in a compared frame | 443,640 of 534,528 (83%) |
 | Accepted M1 panorama, static terrain layer | 4,752 / 4,752 cells have the same tile |
 
-All 2,838 differing pixels are in the rightmost 16 screen columns. The likely cause is the NES
-updating palette attributes late while scrolling; that has not been confirmed. The panorama is
-itself a composed artifact, so it is a consistency check and not a second native source. Its enemy
-placement and movement are authored and were not compared.
+The panorama is itself a composed artifact, so it is a consistency check and not a second native
+source. Its enemy placement and movement are authored and were not compared.
+
+### The 16 maps with screen differences
+
+Their tile memory matches, so these are differences in what is on screen.
+
+- **7 airship intro maps** (about 85% equal): the game draws a ground strip across the bottom of
+  the screen at run time. It is not in tile memory, so the maps do not have it.
+- **2 bonus rooms** (`W201_BonusL`, `W405_BonusL`): the scripted player pressed a P-switch, which
+  swaps coins and bricks while it lasts.
+- **7 airship and coin ship maps** (at least 99%): in one frame each, part of the picture is a
+  few pixels out. The cause has not been established.
 
 ## Not verified or not covered
 
-- Only World 1-1 has been compared with emulator frames, and only a small part of it. All other
-  maps, including every tileset other than Plains and all vertical maps, were only looked over by
-  eye on contact sheets (a sample per tileset, first screens).
+- 17% of map cells were never in a compared frame. In locked rooms and short areas the scripted
+  sweep leaves the level early; 30 maps are less than half covered. 449 frames taken after the
+  game had moved to another area, and 109 with the camera outside the map, were not used.
 - Object placement has not been compared with gameplay.
 - Among the 40 other blocks are hammer brother arenas, two-player arenas and bonus layouts, which
   are loaded by paths this tool does not follow yet. The rest are mostly labelled unused.
-- Animated background frames other than the four used for matching, sprites, and map changes made
-  during play (broken blocks, opened doors, switches) are not reconstructed.
+- Sprites, effects drawn at run time and map changes made during play are not reconstructed.
