@@ -80,21 +80,31 @@ def locate(image: Image.Image, data: bytes, samples: int = 160, near=()) -> tupl
     return search(((x, y) for y in range(max_y + 1) for x in range(max_x + 1)), best)
 
 
-def measure(image: Image.Image, frame: dict, ox: int, oy: int, skip_cells=()) -> dict:
+def measure(image: Image.Image, frame: dict, ox: int, oy: int, skip_cells=(), pinned=None) -> dict:
     """Count equal playfield pixels. ``skip_cells`` are 16x16 map cells to leave out entirely.
 
-    ``core`` leaves out the right scroll fringe; ``inner`` leaves out both side fringes, for
+    ``pinned`` is (first, resume, camera y) for a split screen: from screen line ``resume`` down
+    the picture shows the map as if the camera were at ``camera y``, whatever ``oy`` is. Lines
+    from ``first`` up to ``resume`` are drawn while the screen is being switched and are not counted.
+
+    Screen pixels that fall outside the map are not counted. ``core`` leaves out the right scroll
+    fringe; ``inner`` leaves out both side fringes, for
     captures that scroll in both directions.
     """
-    width = image.size[0]
+    width, height = image.size
     pixels, data = image.tobytes(), frame["data"]
     mask = sprite_mask(frame["oam"]) if frame["oam"] else set()
     total = same = clear_total = clear_same = core_total = core_same = inner_total = inner_same = 0
     for y in range(PLAYFIELD):
+        if pinned and pinned[0] <= y < pinned[1]:
+            continue
+        top = pinned[2] if pinned and y >= pinned[1] else oy
         for x in range(LEFT, WIDTH):
-            if skip_cells and ((x + ox) // 16, (y + oy) // 16) in skip_cells:
+            if not (0 <= x + ox < width and 0 <= y + top < height):
                 continue
-            a = ((y + oy) * width + x + ox) * 3
+            if skip_cells and ((x + ox) // 16, (y + top) // 16) in skip_cells:
+                continue
+            a = ((y + top) * width + x + ox) * 3
             b = (y * WIDTH + x) * 3
             equal = pixels[a:a + 3] == data[b:b + 3]
             total += 1
@@ -115,7 +125,7 @@ def measure(image: Image.Image, frame: dict, ox: int, oy: int, skip_cells=()) ->
 
 
 def match_near(variants: list, frame: dict, x: int, y: int, slack_x: int = 8, slack_y: int = 4,
-               skip_cells=()) -> tuple[dict, int, int, int]:
+               skip_cells=(), pinned=None) -> tuple[dict, int, int, int]:
     """Measure a frame whose camera position is already roughly known.
 
     ``x, y`` come from the emulator's scroll registers, which can be a few pixels ahead of the
@@ -124,8 +134,10 @@ def match_near(variants: list, frame: dict, x: int, y: int, slack_x: int = 8, sl
     Returns (measurement, x, y, variant index).
     """
     width, height = variants[0].size
-    max_x, max_y = max(0, width - WIDTH), max(0, height - PLAYFIELD)
-    x, y = min(max(x, 0), max_x), min(max(y, 0), max_y)
+    # The camera can sit a few pixels past an edge of the map; those pixels are not compared.
+    low_x, high_x = 0, max(0, width - FRINGE)
+    low_y, high_y = -slack_y, max(0, height - PLAYFIELD) + slack_y
+    x, y = min(max(x, low_x), high_x), min(max(y, 0), max(0, height - PLAYFIELD))
     box = (LEFT_FRINGE, 0, FRINGE, PLAYFIELD)
     picture = Image.frombytes("RGB", (WIDTH, 240), frame["data"]).crop(box)
     hidden = Image.new("L", (WIDTH, 240), 0)
@@ -135,19 +147,36 @@ def match_near(variants: list, frame: dict, x: int, y: int, slack_x: int = 8, sl
     hidden = hidden.crop(box)
 
     def differing(image, ox, oy):
-        delta = ImageChops.difference(picture, image.crop((ox + box[0], oy, ox + box[2], oy + box[3])))
+        expected = image.crop((ox + box[0], oy, ox + box[2], oy + box[3]))
+        if pinned:
+            _, resume, top = pinned
+            expected.paste(image.crop((ox + box[0], top + resume, ox + box[2], top + box[3])), (0, resume))
+        delta = ImageChops.difference(picture, expected)
         red, green, blue = delta.split()
         worst = ImageChops.lighter(ImageChops.lighter(red, green), blue)
         worst.paste(0, mask=hidden)
-        for cx, cy in skip_cells:
-            left, top = cx * 16 - ox - box[0], cy * 16 - oy
-            if -16 < left < worst.width and -16 < top < worst.height:
-                worst.paste(0, (left, top, left + 16, top + 16))
+        if pinned:
+            worst.paste(0, (0, pinned[0], worst.width, pinned[1]))
+        # Blank whatever hangs over the edge of the map (crop fills it with black).
+        over_right, over_top = ox + box[2] - width, -oy
+        over_bottom = 0 if pinned else oy + PLAYFIELD - height
+        if over_right > 0:
+            worst.paste(0, (worst.width - over_right, 0, worst.width, worst.height))
+        if over_top > 0:
+            worst.paste(0, (0, 0, worst.width, over_top))
+        if over_bottom > 0:
+            worst.paste(0, (0, worst.height - over_bottom, worst.width, worst.height))
+        for first, last, camera in (((0, pinned[0], oy), (pinned[1], PLAYFIELD, pinned[2])) if pinned
+                                    else ((0, PLAYFIELD, oy),)):
+            for cx, cy in skip_cells:
+                left, top = cx * 16 - ox - box[0], cy * 16 - camera
+                if -16 < left < worst.width and first - 16 < top < last:
+                    worst.paste(0, (left, max(top, first), left + 16, min(top + 16, last)))
         return worst.width * worst.height - worst.histogram()[0]
 
     # Nearest offsets first, so that featureless frames stay at the reported position.
-    offsets = sorted(((ox, oy) for ox in range(max(0, x - slack_x), min(max_x, x + slack_x) + 1)
-                      for oy in range(max(0, y - slack_y), min(max_y, y + slack_y) + 1)),
+    offsets = sorted(((ox, oy) for ox in range(max(low_x, x - slack_x), min(high_x, x + slack_x) + 1)
+                      for oy in range(max(low_y, y - slack_y), min(high_y, y + slack_y) + 1)),
                      key=lambda o: abs(o[0] - x) + abs(o[1] - y))
     best = (None, x, y, 0)
     for index, image in enumerate(variants):
@@ -160,7 +189,7 @@ def match_near(variants: list, frame: dict, x: int, y: int, slack_x: int = 8, sl
         if not best[0]:
             break
     _, ox, oy, index = best
-    return measure(variants[index], frame, ox, oy, skip_cells), ox, oy, index
+    return measure(variants[index], frame, ox, oy, skip_cells, pinned), ox, oy, index
 
 
 def compare_folders(variants: list[Image.Image], folders) -> dict:

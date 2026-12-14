@@ -14,6 +14,8 @@ local speed, every = number("SM_SPEED"), number("SM_EVERY")
 local LEVEL_SETUP = number("SM_HOOK")        -- PRG030_893F, after the map chose a level
 local LOADER = number("SM_LOADER")           -- LevelLoad_ByTileset
 local RANDOM = number("SM_RANDOM")           -- RandomN
+local PSWITCH = number("SM_PSWITCH")         -- Level_PSwitchCnt
+local RASTER = number("SM_RASTER")           -- Raster_Effect, the split-screen mode
 local seeded = false
 local waypoints = {}
 for x, y in assert(os.getenv("SM_PATH")):gmatch("(%-?%d+),(%-?%d+)") do
@@ -27,7 +29,7 @@ local function word(a, v) write(a, v); write(a + 1, v >> 8) end
 
 local frame, hooked, target, px, py, captures = 0, nil, 1, nil, nil, 0
 local index = assert(io.open(dir .. "/frames.csv", "wb"))
-index:write("frame,capture,scroll_x,scroll_y\n")
+index:write("frame,capture,scroll_x,scroll_y,raster\n")
 
 local presses = { {200, 6, "start"}, {300, 6, "start"}, {620, 4, "right"},
                   {700, 4, "right"}, {780, 4, "up"}, {860, 6, "a"} }
@@ -64,6 +66,12 @@ emu.addMemoryCallback(function()
     if not hooked then return end
     word(0x65, objects); word(0x7EBB, objects)
 end, emu.callbackType.exec, LOADER)
+
+-- The dragged player can land on a P-switch, which would turn bricks into coins on screen.
+-- Keep its timer at zero so the level stays as loaded.
+emu.addMemoryCallback(function()
+    if hooked then return 0 end
+end, emu.callbackType.write, PSWITCH)
 
 local function save(name, data)
     local f = assert(io.open(dir .. "/" .. name, "wb"))
@@ -130,8 +138,8 @@ emu.addEventCallback(function()
         save(name .. "_screen_rgb.bin", screen())
         save(name .. "_oam.bin", block(emu.memType.nesSpriteRam, 0, 256))
         save(name .. "_mem.bin", block(ram, 0x6000, 0x1950))   -- blocks broken or collected so far
-        index:write(string.format("%d,%s,%d,%d\n", frame, name,
-            read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC)))
+        index:write(string.format("%d,%s,%d,%d,%d\n", frame, name,
+            read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC), read(RASTER)))
     end
     if px ~= nil and target == #waypoints and px == waypoints[target][1] and py == waypoints[target][2] then
         finished_at = finished_at or frame

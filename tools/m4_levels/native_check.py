@@ -33,6 +33,11 @@ HERE = Path(__file__).resolve().parent
 BANK = 8192
 TILE_MEM = 0x1950
 SPEED, EVERY = 3, 40
+# Split-screen mode used for water and for airship intros. Screen lines 161 and 162 show only
+# the backdrop while the game switches, and from line 163 down it shows the bottom of the map,
+# as if the camera were at its lowest position (y 239).
+RASTER_PARTITION = 0x40
+PARTITION = (161, 163, 239)
 
 
 def sweep(width: int, height: int, vertical: bool) -> list[tuple[int, int]]:
@@ -83,7 +88,8 @@ def capture(exe: Path, rom: Path, folder: Path, settings: dict) -> None:
         raise RuntimeError(f"emulator exit {result.returncode}: {state}")
 
 
-def compare_frames(variants: list[Image.Image], folder: Path, initial: list, read_grid) -> dict:
+def compare_frames(variants: list[Image.Image], folder: Path, initial: list, read_grid,
+                   vertical: bool = False) -> dict:
     """Compare every usable capture of one level.
 
     Each capture carries the tile memory of that moment. Cells the player has since changed are
@@ -92,7 +98,7 @@ def compare_frames(variants: list[Image.Image], folder: Path, initial: list, rea
     its vertical scroll is past the 240-line nametable, where the screen does not show map rows.
     """
     totals = dict.fromkeys(("pixels_outside_sprites", "equal_outside_sprites", "inner_pixels", "inner_equal"), 0)
-    frames, poor, covered = 0, [], set()
+    frames, split_frames, poor, covered = 0, 0, [], set()
     skipped = {"left_the_level": 0, "past_the_map_end": 0, "scroll_outside_nametable": 0}
     last_x = max(0, variants[0].size[0] - frame_match.WIDTH)
     cells = len(initial) * len(initial[0])
@@ -117,16 +123,20 @@ def compare_frames(variants: list[Image.Image], folder: Path, initial: list, rea
             frame = {"data": (folder / f"{name}_screen_rgb.bin").read_bytes(),
                      "oam": (folder / f"{name}_oam.bin").read_bytes()}
             y = (scroll_y >> 8) * 240 + (scroll_y & 0xFF)
-            result, ox, oy, variant = frame_match.match_near(variants, frame, scroll_x, y, skip_cells=changed)
+            pinned = PARTITION if int(row["raster"]) == RASTER_PARTITION and not vertical else None
+            split_frames += pinned is not None
+            result, ox, oy, variant = frame_match.match_near(
+                variants, frame, scroll_x, y, skip_cells=changed, pinned=pinned)
             frames += 1
             for key in totals:
                 totals[key] += result[key]
-            covered.update((cx, cy) for cx in range((ox + 16) // 16, (ox + 240) // 16)
-                           for cy in range(oy // 16, (oy + 192) // 16) if (cx, cy) not in changed)
+            covered.update((cx, cy) for cx in range((ox + 16) // 16, min((ox + 240) // 16, len(initial[0])))
+                           for cy in range(max(oy // 16, 0), min((oy + 192) // 16, len(initial)))
+                           if (cx, cy) not in changed)
             if result["inner_equal"] < result["inner_pixels"]:
                 poor.append({"capture": name, "x": ox, "y": oy, "variant": variant,
                              "differing": result["inner_pixels"] - result["inner_equal"]})
-    return {"frames": frames, "frames_not_used": skipped, **totals, "frames_with_differences": len(poor),
+    return {"frames": frames, "split_screen_frames": split_frames, "frames_not_used": skipped, **totals, "frames_with_differences": len(poor),
             "worst_frames": sorted(poor, key=lambda p: -p["differing"])[:5],
             "cells_changed": len(altered), "cells_seen": len(covered), "cells_total": cells}
 
@@ -162,7 +172,8 @@ class Checker:
         settings = {"SM_LAYOUT": 0xA000 + offset % BANK, "SM_OBJECTS": empty_object_list(rom.prg),
                     "SM_TILESET": tileset, "SM_WORLD": max((level["world"] or 1) - 1, 0),
                     "SM_HOOK": labels["PRG030_893F"], "SM_LOADER": labels["LevelLoad_ByTileset"],
-                    "SM_RANDOM": labels["RandomN"], "SM_SPEED": SPEED, "SM_EVERY": EVERY,
+                    "SM_RANDOM": labels["RandomN"], "SM_PSWITCH": labels["Level_PSwitchCnt"],
+                    "SM_RASTER": labels["Raster_Effect"], "SM_SPEED": SPEED, "SM_EVERY": EVERY,
                     "SM_PATH": ";".join(f"{x},{y}" for x, y in sweep(columns * 16, rows * 16, level["vertical"]))}
         try:
             capture(self.exe, self.work / "replay.nes", folder, settings)
@@ -194,7 +205,8 @@ class Checker:
             variants = [renderer.image(shown, tileset, first[:2] + (page, page + 1)) for page in halves]
             entry["frames"] = compare_frames(
                 variants, folder, native,
-                lambda data: grid_from_tile_mem(data, level["vertical"], rows, columns, bases))
+                lambda data: grid_from_tile_mem(data, level["vertical"], rows, columns, bases),
+                level["vertical"])
         except (OSError, RuntimeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
             entry["error"] = str(exc)
         return entry
@@ -257,6 +269,7 @@ def check(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, e
         "tile_cells_differing_unexplained": total("tile_memory", "unexplained"),
         "cells_changed_by_the_player": total("frames", "cells_changed"),
         "frames": total("frames", "frames"),
+        "split_screen_frames": total("frames", "split_screen_frames"),
         "frames_not_used": {key: sum(r["frames"]["frames_not_used"][key] for r in done)
                             for key in ("left_the_level", "past_the_map_end", "scroll_outside_nametable")},
         "pixels_compared_columns_16_to_239_outside_sprites": total("frames", "inner_pixels"),
