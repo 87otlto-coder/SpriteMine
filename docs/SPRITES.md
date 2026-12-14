@@ -1,0 +1,65 @@
+# SMB3 sprite capture
+
+`tools/m4_sprites/sprite_run.py` builds a private library of SMB3 sprites by running the game in
+headless MesenCE and rebuilding what it draws from the ROM's own tiles.
+
+## What a run does
+
+- Every built level map is loaded with its own object list (the loading method is described in
+  [LEVELS.md](LEVELS.md)) and the camera is dragged across it, so its enemies and items appear.
+- World 1-1 and World 3-1 are also played by script with each of Mario's seven suits.
+- Every third frame it records sprite memory, palettes, the game's sprite bank numbers, the
+  split-screen mode, and which object slot or game routine wrote each hardware sprite.
+- Each sprite is rebuilt from CHR ROM tiles. On sampled frames the rebuilt pixels are compared
+  with the emulator's screen.
+- Sprites written by one object in one frame form a **pose**. Poses that look the same are stored
+  once. Poses touching the screen edges are skipped, because the game clips objects there.
+
+Labels: arrangement and palette are `captured`, tile bytes are `raw` CHR ROM offsets. A pose is
+what the game drew for one owner in one frame. It is **not** claimed to be a complete character,
+an animation frame in order, or a full set of an enemy's states.
+
+## Run it
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+$env:PYTHONPATH = "F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main\src"
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+$fixture = "F:\Dev\ROMMAGE\FIXTURE\SMB3"
+$mesen = (Get-ChildItem "$fixture\EmulatorRuntime\*\Mesen.exe" | Select-Object -First 1).FullName
+python tools\m4_sprites\sprite_run.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_build output folder>\levels "F:\Dev\ROMMAGE\FIXTURE\SMB3\SpriteCaptures\$stamp" "F:\Dev\ROMMAGE\OUTPUT\SMB3\Sprites-$stamp" "F:\Dev\ROMMAGE\REPORTS\SMB3\Sprites-$stamp" --mesen $mesen --rgb-profile "$fixture\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin" --fetch-reference
+```
+
+Open `index.html` in the output folder to browse the sheets; `catalogue.json` lists every pose
+with its CHR offsets, colours and the run and frame where it was first seen. `--only W101L player`
+limits the run. All outputs are game data and stay private.
+
+## Measured result, 2026-12-14
+
+| Measure | Result |
+| --- | --- |
+| Emulator runs | 262, none failed |
+| Frames recorded / checked against the screen | 186,844 / 4,811 |
+| Rebuilt sprite pixels equal to the screen | 1,548,953 / 1,548,953 |
+| Object ids placed in built level maps | 147 |
+| Of those, captured | 98 |
+| Ids captured that no list places (spawned during play) | 14 |
+| Mario suits captured | 7 of 7, on land and in water |
+| Distinct poses | 3,399 |
+| CHR tiles used by a captured sprite | 1,672 of 8,192 (the total includes background tiles) |
+
+The pixel check covers the front-most sprite pixels only. Sprites behind the background and,
+in split-screen levels, lines from 161 down are not compared.
+
+## Not covered
+
+- 49 placed object ids were not captured. Many are cannon fire, event and controller entries,
+  which may draw nothing of their own (not verified); the list, which also includes Hammer Bro,
+  some platforms and fire jets, is in the report's `sprites.json`.
+- Only states that happen by themselves are seen. Stomped, kicked, dying and most hit states of
+  enemies are not triggered. Mario's climbing, sliding, shoe, statue and death poses are not
+  scripted, or not confirmed to have been reached.
+- The pose count is inflated by objects with moving parts, such as Chain Chomp's chain or rotating
+  hazards, where each relative position is a separate pose.
+- World map sprites are only those the runs happened to pass.
+- Animation order and timing are not exported yet.

@@ -14,6 +14,8 @@ Jason approved broadening headless extraction toward all SMB3 assets instead of 
 
 `spritemine.inventory` accounts for every ROM byte, byte-verifies all non-fill PRG bytes against the pinned disassembly and reports measured coverage: 89.60% of PRG data bytes have a class (part of it by keyword guess), 63.07% are parsed by a decoder (31.15% before level maps were counted) and no metasprites are reconstructed. Details, commands and gaps: [INVENTORY.md](INVENTORY.md). `spritemine.level_build` builds terrain maps for all 221 level blocks that the ROM pointer tables reach; all 222 maps have tile memory identical to the game in MesenCE and match it pixel for pixel over the frames compared. See [LEVELS.md](LEVELS.md).
 
+`tools/m4_sprites` captures sprites from MesenCE and rebuilds them from CHR ROM: 98 of the 147 object ids placed in built maps, plus all seven Mario suits, with every compared sprite pixel matching the screen. Poses are not claimed to be complete characters. Details and gaps: [SPRITES.md](SPRITES.md).
+
 ## CURRENT PRIORITY — M3 unified asset library and composition (PR #40 merged 2026-12-13; implementation continues)
 
 M1 is owner-accepted (merged). M2 creative audio catalog is owner-accepted (merged through PR #39); its technical closure still needs a native Windows GME DLL smoke test, which is **headless, CLI only, with no GUI** (see the [catalog runbook](audio/SMB3_AUDIO_CATALOG.md)). The first M3 deliverable, the unified private asset library (PR #40), is merged into `main`. The sections below are dated history.
