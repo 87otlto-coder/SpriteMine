@@ -214,3 +214,28 @@ def test_native_check_sweeps_the_whole_map_and_finds_an_empty_object_list():
     assert tool.empty_object_list(bytes(prg)) == 0xC005
     with pytest.raises(ValueError):
         tool.empty_object_list(bytes(8 * BANK))
+
+
+def test_split_screen_bottom_is_compared_with_the_lowest_camera_position():
+    image = scene(420, 432)
+    first, resume, camera = 161, 163, 239
+    data = bytearray(frame_at(image, 100, 3))
+    bottom = frame_at(image, 100, camera)
+    data[resume * 256 * 3:192 * 256 * 3] = bottom[resume * 256 * 3:192 * 256 * 3]
+    data[first * 256 * 3:resume * 256 * 3] = bytes((resume - first) * 256 * 3)     # switching lines
+    frame = {"data": bytes(data), "oam": None}
+    result, x, y, _ = frame_match.match_near([image], frame, 101, 4, pinned=(first, resume, camera))
+    assert (x, y) == (100, 3) and result["inner_equal"] == result["inner_pixels"] > 0
+    plain = frame_match.measure(image, frame, 100, 3)
+    assert plain["inner_equal"] < plain["inner_pixels"]
+
+
+def test_camera_slightly_past_the_map_is_matched_without_counting_outside_pixels():
+    image = scene(420, 216)
+    data = bytearray(frame_at(image, 165, 0))              # one pixel past the last full screen
+    result, x, y, _ = frame_match.match_near([image], {"data": bytes(data), "oam": None}, 166, 0)
+    assert (x, y) == (165, 0) and result["inner_equal"] == result["inner_pixels"] > 0
+    above = frame_at(image, 40, 0)
+    shifted = bytes(256 * 3) + above[:239 * 256 * 3]       # camera one line above the map
+    result, x, y, _ = frame_match.match_near([image], {"data": shifted, "oam": None}, 40, 0)
+    assert (x, y) == (40, -1) and result["inner_equal"] == result["inner_pixels"] > 0
