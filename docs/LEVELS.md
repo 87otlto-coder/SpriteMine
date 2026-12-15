@@ -426,3 +426,10 @@ persisted. Now, on frames where an enemy is near an edge and the capture has few
 routine produces with the camera centred on it (both ways), the full picture from the routine replaces the captured sprites
 of that slot (805 enemy-frames in this run, counted per enemy in the report as `frames_swapped_for_the_full_picture`).
 Authored: the position is the game's, the picture is complete where the real screen would have cut it.
+
+**Coins and bricks at the end of the Mario replay panorama.** After the card is taken the game swaps the animated background
+page (`PatTable_BankSel+1`) for the course clear screen's page (page 94 here, from frame 3820), which holds other tiles, so
+the terrain drawn with it showed a placeholder texture for the last 134 frames of the loop. On those frames the replay now
+uses the page the game's own rule gives, `PT2_Anim[(Counter_1 & $18) >> 3]`, with `Counter_1` from the capture's RAM log, so
+bricks and coins keep animating normally until the loop resets (the report lists `terrain_page_overrides`). The course clear
+screen itself (black background, text) is not part of the panorama.

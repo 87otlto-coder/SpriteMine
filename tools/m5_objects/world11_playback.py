@@ -80,6 +80,7 @@ class Terrain:
                     data = (capture / f"{record['capture']}_mem.bin").read_bytes()
                     self.snapshots.append((int(record["frame"]), self.grid(data)))
         self.cache: dict = {}
+        self.override: dict = {}     # frame -> second background page to use instead of the one recorded
 
     def grid(self, memory: bytes):
         if len(memory) != TILE_MEM:
@@ -88,7 +89,8 @@ class Terrain:
 
     def at(self, frame: int, banks: bytes) -> Image.Image:
         index = max(i for i, (f, _) in enumerate(self.snapshots) if f <= frame - TERRAIN_LAG)
-        pages = (banks[0], banks[0] + 1, banks[1], banks[1] + 1)
+        second = self.override.get(frame, banks[1])
+        pages = (banks[0], banks[0] + 1, second, second + 1)
         key = (index, pages)
         if key not in self.cache:
             shown = dict(self.level, grid=self.snapshots[index][1])
@@ -319,6 +321,18 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
                    if first <= r.frame <= last and r.frame in by_frame]
         picked = records[::step]
         by_record = {r.frame: r for r in records}
+        # The game swaps the animated background page for the level clear screen (card, black fade). That page holds
+        # other tiles, so coins and bricks showed a placeholder picture at the end. On those frames use the page the
+        # game's own rule gives, PT2_Anim[(Counter_1 & $18) >> 3], with Counter_1 from the capture's RAM log.
+        anim = [worker.rom.prg[worker.assembly.label_offsets["PT2_Anim"] + i] for i in range(4)]
+        odd = [r.frame for r in records if r.banks[1] not in anim]
+        if odd:
+            import enemy_check
+            ram = enemy_check.read_ram_log(capture / "ram.bin")
+            counter = worker.assembly.labels["Counter_1"]
+            for f in odd:
+                if f in ram:
+                    terrain.override[f] = anim[(ram[f][counter] & 0x18) >> 3]
         size = terrain.at(records[0].frame, records[0].banks).size
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
@@ -413,7 +427,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
         summary = {
             "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(), "view": view,
-            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites, "authored_puffs": len(puffs), "persisting_enemies": layers.report if layers else None,
+            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites, "authored_puffs": len(puffs), "terrain_page_overrides": {"frames": len(terrain.override), "first": min(terrain.override, default=None), "pages": sorted(set(terrain.override.values()))}, "persisting_enemies": layers.report if layers else None,
             "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
                        "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
                        "movement": ("simulated by the game's own object routines run on the 6502 (enemy_check.py); Mario, scroll, "
