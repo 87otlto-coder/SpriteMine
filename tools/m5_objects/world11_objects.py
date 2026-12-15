@@ -43,6 +43,9 @@ LEVEL = "W101L"
 # full so that Mario survives; it changes no object, and objects spawn by scroll position alone.
 SCRIPT = "60:;2400:hop+star"
 TILE = oc.TILE
+PLANTS = (160, 164, 166)      # piranha plants (green, fire, venus fire trap): they grow out of a pipe
+WALKERS = (108, 109, 114)     # green and red Koopa, Goomba: spawn in the air or on the floor and settle
+CARD = 65                     # end-of-level card: a roulette of power-up faces
 
 
 def library_poses(catalogue: list, chr_rom: bytes) -> dict:
@@ -57,6 +60,31 @@ def library_poses(catalogue: list, chr_rom: bytes) -> dict:
                              tuple(s["colours"])) for s in pose["sprites"])
             found.setdefault((entry["id"], sprites.shape(picture, chr_rom)), (picture, entry["name"], number))
     return found
+
+
+def roulette(output: Path, terrain: Image.Image, faces: list, x: int, y: int, anchor: tuple, chr_rom: bytes,
+             rgb: bytes) -> dict:
+    """An animation of the end card cycling through its library poses on the terrain around it.
+
+    The library holds one pose per face; ``faces`` is in the order the game showed them, each held
+    8 game frames (the step lengths in the library's ``animations`` for the card).
+    """
+    area = (x - 32, y - 40, x + 48, y + 40)
+    frames = []
+    for pose in faces:
+        picture = tuple((s["dx"], s["dy"], s["chr_offset_top"], s["chr_offset_bottom"],
+                         (0x40 if s["flip_h"] else 0) | (0x80 if s["flip_v"] else 0) | (0x20 if s["behind"] else 0),
+                         tuple(s["colours"])) for s in pose["sprites"])
+        base = terrain.crop(area)
+        base.alpha_composite(sprites.draw(picture, chr_rom, rgb), (x + anchor[0] - area[0], y + anchor[1] - area[1]))
+        frames.append(base)
+    gif, apng = output / "roulette.gif", output / "roulette.png"
+    sprites.save_animation(frames, [round(8 * 1000 / sprites.FRAME_RATE)] * len(frames), gif, apng)
+    strip = Image.new("RGBA", (frames[0].width * len(frames), frames[0].height))
+    for n, frame in enumerate(frames):
+        strip.paste(frame, (n * frame.width, 0))
+    strip.save(output / "roulette_strip.png")
+    return {"faces": len(frames), "game_frames_per_face": 8, "files": ["roulette.gif", "roulette.png", "roulette_strip.png"]}
 
 
 def capture_run(worker: sprite_run.Worker, level_json: Path, level: dict, work: Path) -> Path:
@@ -144,6 +172,17 @@ def run(rom_path: Path, levels: Path, library: Path, work: Path, output: Path, r
         dx, dy = offsets.get(ident, (0, 0))
         x, y = entry["x"] * TILE + dx, entry["y"] * TILE + dy
         found = result["pairs"][number - 1]
+        placed = "spawn position"
+        behind_pipe = False
+        points = oc.track(rows, found[0]) if found else []
+        if ident in WALKERS and points:
+            settled = oc.resting_position(points)
+            if settled:
+                y, placed = settled[1], "where the game left it after it settled (most common y)"
+        elif ident in PLANTS and points:
+            top = oc.raised_y(points)
+            if top is not None:
+                y, placed, behind_pipe = top, "fully out of its pipe (smallest y), drawn behind the pipe", True
         info = chosen.get(ident)
         status = "observed" if found else "not observed"
         entry_out = {"number": number, "id": ident, "name": names.get(ident, entry["name"]),
@@ -168,10 +207,24 @@ def run(rom_path: Path, levels: Path, library: Path, work: Path, output: Path, r
             image = sprites.draw(picture, worker.rom.chr, rgb)
             ax, ay = info["anchor"]
             # The anchor is the sprites' top left corner relative to the object position.
-            scene.alpha_composite(image, (max(0, x + ax), max(0, y + ay)))
-            boxes.alpha_composite(image, (max(0, x + ax), max(0, y + ay)))
+            for canvas in (scene, boxes):
+                canvas.alpha_composite(image, (max(0, x + ax), max(0, y + ay)))
+                if behind_pipe:
+                    # The pipe is terrain: put its cells (two columns from the pipe's top row down) back on top.
+                    left, top = (entry["x"]) * TILE, entry["y"] * TILE
+                    canvas.paste(terrain.crop((left, top, left + 2 * TILE, terrain.height)), (left, top))
             image.resize((image.width * 3, image.height * 3), Image.NEAREST).save(crops / f"{number:02d}.png")
             entry_out["drawn_at"] = {"x": x + ax, "y": y + ay}
+            entry_out["placed_at"] = placed
+            if ident == CARD:
+                owner = next(c for c in catalogue if c["owner"] == "object" and c["id"] == CARD)
+                # Faces in the order the game showed them: the first appearance of each pose in the library's
+                # longest recorded sequence for the card.
+                order = list(dict.fromkeys(step["pose"] for step in owner["animations"][0]["steps"])) \
+                    if owner["animations"] else list(range(len(owner["poses"])))
+                faces = [owner["poses"][n] for n in order]
+                entry_out["roulette"] = roulette(output, terrain, faces, x, y, (ax, ay), worker.rom.chr, rgb)
+                entry_out["roulette"]["library_pose_order"] = order
         colour = (0, 255, 0, 255) if found else (255, 0, 0, 255)
         marks.rectangle([x, y, x + TILE - 1, y + TILE - 1], outline=colour)
         marks.text((x + 2, y - 10), str(number), fill=(255, 255, 255, 255))
@@ -216,10 +269,13 @@ def write_page(output: Path, summary: dict, entries: list) -> None:
         spawn = (f"frame {first['frame']}, offset {first['dx_from_tile_corner']},{first['dy_from_tile_corner']} px"
                  if first else "not seen in this run")
         pose = ("<img src=\"poses/%02d.png\">" % e["number"]) if e["pose"] else "no pose captured"
-        source = e["pose"]["source"] if e["pose"] else "-"
+        source = (e["pose"]["source"] + "; placed: " + e.get("placed_at", "")) if e["pose"] else "-"
         rows.append(f"<tr><td>{e['number']}</td><td>{html.escape(e['name'])} ({e['id']})</td>"
                     f"<td>{e['tile_x']}, {e['tile_y']}</td><td>{e['status']}</td><td>{html.escape(spawn)}</td>"
                     f"<td>{pose}</td><td>{html.escape(source)}</td></tr>")
+    card = next((e for e in entries if e.get("roulette")), None)
+    show = ("<h2>End card roulette (library poses, 8 game frames each, in order)</h2>"
+            "<img src=\"roulette.gif\" style=\"zoom:3\"> <img src=\"roulette_strip.png\" style=\"zoom:3\">") if card else ""
     (output / "index.html").write_text(
         "<!doctype html><meta charset=\"utf-8\"><title>World 1-1 objects (private)</title>"
         "<style>body{font:14px sans-serif;background:#789;color:#fff}img{image-rendering:pixelated}"
@@ -236,7 +292,7 @@ def write_page(output: Path, summary: dict, entries: list) -> None:
         "<h2>Objects drawn</h2><div class=\"wide\"><img src=\"world11_objects.png\"></div>"
         "<h2>Decoded positions (green: seen spawning, red: not seen)</h2>"
         "<div class=\"wide\"><img src=\"world11_objects_boxes.png\"></div>"
-        "<h2>Entries</h2><table><tr><th>#</th><th>Object</th><th>Tile x, y</th><th>Status</th><th>First spawn in game</th>"
+        + show + "<h2>Entries</h2><table><tr><th>#</th><th>Object</th><th>Tile x, y</th><th>Status</th><th>First spawn in game</th>"
         "<th>Pose</th><th>Pose source</th></tr>" + "".join(rows) + "</table>", encoding="utf-8")
 
 

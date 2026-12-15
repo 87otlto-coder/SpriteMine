@@ -161,6 +161,7 @@ How the page is labelled:
   `captured`.
 - Pose and colours: `captured`, from the sprite library. The pose is the one seen most often in
   normal state, not a complete set of the object's poses.
+- Where an object is drawn is not always its spawn position (the table on the page says which was used): Goombas and Koopas are drawn where the game left them after they settled (the most common y in normal state; the first red Koopa spawns in the air and lands on its block), and piranha plants are drawn fully out of their pipe (their smallest y) with the pipe's terrain cells drawn over them. The end card is a roulette: the page shows its faces as an animation in the order the game showed them (`roulette.gif`, 8 game frames per face), and the large image shows one face.
 - Sprite offset (where the sprites sit relative to the object's position): `captured`, the most
   common value in the run. For objects that stood still it comes from those frames; objects that
   were always moving (Goombas, Koopas, Paragoombas) use frames in motion, where it can be off by

@@ -60,3 +60,15 @@ def test_stationary_needs_same_position_either_side():
 def test_mode_anchor():
     assert oc.mode_anchor([]) is None
     assert oc.mode_anchor([(1, 2), (1, 2), (3, 4)]) == ((1, 2), 2)
+
+
+def test_resting_position_and_raised_y():
+    rows = oc.parse_rows(log(row(1, "2:109:576:352"), row(2, "2:109:578:360"), row(3, "2:109:581:368"),
+                             row(4, "2:109:590:368"), row(5, "2:109:593:368"), row(6, "6:109:595:352")))
+    inst = oc.instances(rows)[0]
+    points = oc.track(rows, inst)
+    assert len(points) == 6
+    assert oc.resting_position(points) == (581, 368)      # first normal frame at the common y
+    assert oc.raised_y(points) == 352
+    assert oc.resting_position([(1, 0, 0, 1)]) is None
+    assert oc.raised_y([]) is None

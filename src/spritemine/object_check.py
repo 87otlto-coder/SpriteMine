@@ -136,3 +136,34 @@ def mode_anchor(samples: list[tuple[int, int]]) -> tuple[tuple[int, int], int] |
         return None
     (value, count), = Counter(samples).most_common(1)
     return value, count
+
+
+def track(rows: list[Row], inst: Instance) -> list[tuple[int, int, int, int]]:
+    """(frame, x, y, state) of one instance on each frame it was in use."""
+    out = []
+    for row in rows:
+        if inst.first_frame <= row.frame <= inst.last_frame:
+            state, ident, x, y = row.slots[inst.slot]
+            if state and ident == inst.ident:
+                out.append((row.frame, x, y, state))
+    return out
+
+
+def resting_position(points: list[tuple[int, int, int, int]]) -> tuple[int, int] | None:
+    """Where an object that falls and then walks stood: the most common y in normal state.
+
+    Returns (x, y) taken on the first normal-state frame with that y, so x is not the spawn column
+    after a long walk. None when the object was never in normal state.
+    """
+    normal = [p for p in points if p[3] == 2]
+    if not normal:
+        return None
+    y = Counter(p[2] for p in normal).most_common(1)[0][0]
+    first = next(p for p in normal if p[2] == y)
+    return first[1], y
+
+
+def raised_y(points: list[tuple[int, int, int, int]]) -> int | None:
+    """The smallest y (highest point) an object reached in normal state: a plant fully out of its pipe."""
+    normal = [p[2] for p in points if p[3] == 2]
+    return min(normal) if normal else None
