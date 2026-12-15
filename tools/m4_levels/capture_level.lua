@@ -42,6 +42,7 @@ local function write(a, v) emu.write(a, v & 0xFF, ram) end
 local function word(a, v) write(a, v); write(a + 1, v >> 8) end
 
 local frame, hooked, target, px, py, captures = 0, nil, 1, nil, nil, 0
+local ram_log
 local index = assert(io.open(dir .. "/frames.csv", "wb"))
 index:write("frame,capture,scroll_x,scroll_y,raster\n")
 
@@ -315,9 +316,20 @@ if os.getenv("SM_OBJLOG") then
     end, emu.eventType.endFrame)
 end
 
+-- Optional RAM log (SM_RAMLOG=1): the 2 KiB of CPU RAM at the end of every frame from the level load, so
+-- that one frame of the game's own object code can be rerun from any recorded state.
+if os.getenv("SM_RAMLOG") then
+    ram_log = assert(io.open(dir .. "/ram.bin", "wb"))
+    emu.addEventCallback(function()
+        if not hooked then return end
+        ram_log:write(string.pack("<I4", frame), block(ram, 0, 0x800))
+    end, emu.eventType.endFrame)
+end
+
 local function finish(reason)
     index:close()
     if object_log then object_log:close() end
+    if ram_log then ram_log:close() end
     if sprite_log then sprite_log:close() end
     if slot_log then slot_log:close() end
     if player_log then player_log:close() end
@@ -358,6 +370,7 @@ emu.addEventCallback(function()
     if not hooked then return end
     if frame == hooked + 90 then
         save("tile_mem.bin", block(ram, 0x6000, 0x1950))
+        if ram_log then save("sram.bin", block(ram, 0x6000, 0x2000)) end     -- all of WRAM: tile attribute table, spawn flags
         save("loaded.txt", string.format("tileset=%d width=%d vertical=%d\n",
             read(0x70A), read(0x22), read(0x3EF)))
     end
@@ -367,6 +380,7 @@ emu.addEventCallback(function()
         save(name .. "_screen_rgb.bin", screen())
         save(name .. "_oam.bin", block(emu.memType.nesSpriteRam, 0, 256))
         save(name .. "_mem.bin", block(ram, 0x6000, 0x1950))   -- blocks broken or collected so far
+        if ram_log then save(name .. "_sram.bin", block(ram, 0x6000, 0x2000)) end
         index:write(string.format("%d,%s,%d,%d,%d\n", frame, name,
             read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC), read(RASTER)))
     end

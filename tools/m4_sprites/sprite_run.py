@@ -170,6 +170,8 @@ class Worker:
         elif job["objects"] is None or job.get("script"):
             settings.update(SM_INPUT=job["script"], SM_SUIT=job["suit"], SM_QUEUE_SUIT=labels["Player_QueueSuit"],
                             SM_SCREEN_EVERY=24, SM_SPRITE_EVERY=1)
+        if job.get("ram_log"):
+            settings["SM_RAMLOG"] = 1
         if job.get("hop_empty") is not None:
             settings["SM_HOP_EMPTY"] = job["hop_empty"]
         if job.get("object_log"):
