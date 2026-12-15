@@ -23,7 +23,10 @@ NOT_AN_OBJECT = 0xFF
 SPRITES_PER_LINE = 8
 HEIGHT = 16             # sprites are 8x16
 SCREEN_RGB = 256 * 240 * 3
-PLAYFIELD = 192
+# Lines of the screen compared. The status bar starts at line 192 in normal frames but was seen
+# 12 lines higher in a frame where the game changed scroll (a dying enemy fell into it), so the
+# last 16 playfield lines are not compared.
+PLAYFIELD = 176
 # In the split-screen modes (water, airship intros, and the water line of World 3-2) the game
 # swaps the sprite banks from about this screen line down to hide what falls into the water.
 RASTER_PARTITION, RASTER_WATERLINE, PARTITION_LINE = 0x40, 0xA0, 161
@@ -41,6 +44,7 @@ class Record:
     raster: int = 0       # the game's split-screen mode
     clipped: bytes = bytes(8)   # per object slot, nonzero if sprites are missing: 1 the game marked part
     #                             of it off screen, 2 a later sprite was written over one of its entries
+    states: bytes = bytes(8)    # per object slot: Objects_State (2 normal, 3 shelled, 5 kicked, 6 killed, ...)
 
 
 def parse(data: bytes):
@@ -56,9 +60,10 @@ def parse(data: bytes):
 
     while at < len(data):
         frame, with_screen = struct.unpack("<IB", take(5))
-        oam, palette, banks, raster, clipped = take(256), take(32), take(6), take(1)[0], take(8)
+        oam, palette, banks, raster = take(256), take(32), take(6), take(1)[0]
+        clipped, states = take(8), take(8)
         owners = list(struct.iter_unpack("<BBI", take(64 * 6)))
-        yield Record(frame, oam, palette, banks, owners, take(SCREEN_RGB) if with_screen else None, raster, clipped)
+        yield Record(frame, oam, palette, banks, owners, take(SCREEN_RGB) if with_screen else None, raster, clipped, states)
 
 
 def chr_offset(banks: bytes, address: int, size: int) -> int:
@@ -330,6 +335,14 @@ def sheet(images: list, mirrored: list | None = None, columns: int = 8, gap: int
     With ``mirrored`` (same length, None where there is no mirror image) each row of poses is
     followed by the row of their mirror images.
     """
+    return sheet_layout(images, mirrored, columns, gap)[0]
+
+
+def sheet_layout(images: list, mirrored: list | None = None, columns: int = 8, gap: int = 4):
+    """``sheet`` plus where each picture went: (sheet, rects of images, rects of mirrored).
+
+    A rect is (x, y, width, height) of the picture itself inside the sheet, or None.
+    """
     every = images + [i for i in mirrored or [] if i]
     width, height = max(i.width for i in every), max(i.height for i in every)
     columns = min(columns, len(images))
@@ -340,9 +353,81 @@ def sheet(images: list, mirrored: list | None = None, columns: int = 8, gap: int
             lines.append(mirrored[at:at + columns])
     rows = len(lines)
     out = Image.new("RGBA", (columns * (width + gap) + gap, rows * (height + gap) + gap), (0, 0, 0, 0))
+    rects = {}
     for row, line in enumerate(lines):
         for column, image in enumerate(line):
             if image:
-                out.paste(image, (gap + column * (width + gap) + (width - image.width) // 2,
-                                  gap + row * (height + gap) + height - image.height))
+                at = (gap + column * (width + gap) + (width - image.width) // 2,
+                      gap + row * (height + gap) + height - image.height)
+                out.paste(image, at)
+                rects[id(image)] = (*at, image.width, image.height)
+    return (out, [rects.get(id(i)) for i in images],
+            [rects.get(id(i)) if i else None for i in mirrored] if mirrored else [])
+
+
+FRAME_RATE = 60.0988    # NES frames per second (NTSC)
+
+
+def segments(frames: list, spacing: int = 1) -> list[dict]:
+    """Run-length encode what each owner drew over time.
+
+    ``frames`` is a list of (frame number, {key: (shape, state)}) in order, one entry per
+    recorded frame; a key is one drawn thing (an object slot, or a routine's n-th pose). A segment
+    is a stretch of recorded frames in which a key kept the same shape and state; ``frames`` in it
+    counts game frames, so a segment seen on records ``spacing`` apart still gets its full length.
+    """
+    live: dict = {}
+    done: list = []
+
+    def close(seg: dict) -> None:
+        done.append({"key": seg["key"], "shape": seg["shape"], "state": seg["state"], "start": seg["start"],
+                     "frames": seg["last"] - seg["start"] + spacing})
+
+    for frame, present in frames:
+        for key in list(live):
+            seg = live[key]
+            if key not in present or present[key] != (seg["shape"], seg["state"]) or frame - seg["last"] > spacing:
+                close(live.pop(key))
+        for key, (shape, state) in present.items():
+            if key in live:
+                live[key]["last"] = frame
+            else:
+                live[key] = {"key": key, "shape": shape, "state": state, "start": frame, "last": frame}
+    for seg in live.values():
+        close(seg)
+    return sorted(done, key=lambda s: (s["start"], str(s["key"])))
+
+
+def animation_frames(images: list, steps: list[tuple[int, int]]):
+    """Equal-size RGBA frames and their durations in milliseconds.
+
+    ``steps`` are (index into images, game frames held). Pictures stand on a common baseline,
+    centred, so a moving anchor is not reproduced: only the sequence and its timing are.
+    """
+    used = [images[n] for n, _ in steps]
+    width, height = max(i.width for i in used), max(i.height for i in used)
+    frames, durations = [], []
+    for n, held in steps:
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        canvas.paste(images[n], ((width - images[n].width) // 2, height - images[n].height))
+        frames.append(canvas)
+        durations.append(round(held * 1000 / FRAME_RATE))
+    return frames, durations
+
+
+def gif_delays(durations: list[int]) -> list[int]:
+    """Milliseconds in whole centiseconds, rounded on the running total so timing does not drift."""
+    out, total = [], 0
+    for ms in durations:
+        total += ms
+        centis = round(total / 10) - sum(out) // 10
+        out.append(max(centis, 1) * 10)
     return out
+
+
+def save_animation(frames: list, durations: list[int], gif_path, apng_path) -> None:
+    """Write the same sequence as a GIF (centisecond delays) and an APNG (millisecond delays)."""
+    frames[0].save(apng_path, format="PNG", save_all=True, append_images=frames[1:], duration=durations,
+                   loop=0, disposal=1, blend=0)
+    frames[0].save(gif_path, format="GIF", save_all=True, append_images=frames[1:],
+                   duration=gif_delays(durations), loop=0, disposal=2)

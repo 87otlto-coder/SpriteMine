@@ -34,6 +34,21 @@ RECORD_EVERY, SCREEN_EVERY, DRAG_SPEED = 3, 24, 2
 SUIT_SETTLE = 60        # frames from the first record until the suit change has finished
 SUITS = ("small", "big", "fire", "raccoon", "frog", "tanooki", "hammer")
 LAND_LEVEL, WATER_LEVEL = "W101L", "W301L"
+# Staged runs put chosen objects on World 1-1's first screen through an object list written into
+# spare RAM, so the game's own spawn code and draw routines run for them. They show what an
+# object draws, not where the game places it.
+STAGE_LIST_ADDRESS = 0x7800    # above World 1-1's tile memory, which ends below 0x7300
+STAGE_BATCHES = ((0x81, 0x53, 0xD5, 0xB6, 0x2E, 0x08),)
+STAGE_SCRIPT = "600:"
+# Enemies that can be stomped, kicked or killed. Each is staged six times; one stays as it is and the
+# others are put into Objects_State 3, 5, 6, 7 and 8 once they have spawned, so the game's own code for
+# those states draws them. The state is forced, not reached by play, and recorded as such.
+FORCED_STATES = (3, 5, 6, 7, 8)
+STATE_OBJECTS = (114, 115, 116, 108, 109, 110, 111, 128, 112, 113, 63, 124, 122, 123, 126, 85, 134, 130,
+                 135, 129, 64, 173, 51)
+STATE_SCRIPT, FORCE_AFTER = "260:", 60
+STATE_NAMES = {0: "empty", 1: "init", 2: "normal", 3: "shelled", 4: "held", 5: "kicked", 6: "killed",
+               7: "squashed", 8: "poof death"}
 # Stand, walk, turn, run and skid, jump, duck, attack, then a long run and repeated jumps to fly.
 LAND_SCRIPT = ("40:;50:right;40:left;30:;70:right+b;20:left;30:;20:a;40:;30:right+a;40:;40:down;30:;"
                "10:b;20:;10:b;20:;30:down+b;60:;150:right+b;"
@@ -54,6 +69,17 @@ def jobs_for(levels: Path, only: list[str]) -> list[dict]:
             continue
         for n, objects in enumerate(level["object_lists"]):
             found.append({"id": f"{path.stem}_o{n}", "level": path, "objects": objects["prg_offset"]})
+    if (not only or "stage" in only) and LAND_LEVEL in scripted:
+        for n, batch in enumerate(STAGE_BATCHES):
+            found.append({"id": f"stage_{n}", "level": scripted[LAND_LEVEL], "objects": None,
+                          "stage": ";".join(f"{ident},{4 + 2 * k},20" for k, ident in enumerate(batch))})
+    if (not only or "states" in only) and LAND_LEVEL in scripted:
+        for ident in STATE_OBJECTS:
+            copies = len(FORCED_STATES) + 1
+            found.append({"id": f"states_{ident:02X}", "level": scripted[LAND_LEVEL], "objects": None,
+                          "stage": ";".join(f"{ident},{3 + 2 * k},20" for k in range(copies)),
+                          "force": f"{ident}:{','.join(map(str, FORCED_STATES))}:{FORCE_AFTER}",
+                          "script": STATE_SCRIPT})
     if not only or "player" in only:
         for name, script, scene in ((LAND_LEVEL, LAND_SCRIPT, "land"), (WATER_LEVEL, WATER_SCRIPT, "water")):
             if name in scripted:
@@ -84,6 +110,10 @@ class Worker:
             raise ValueError("Object loop not where the reference says it is")
         objects = (native_check.empty_object_list(self.rom.prg) if job["objects"] is None
                    else 0xC000 + job["objects"] - 6 * BANK)
+        if job.get("stage"):
+            if 0x6000 + len(level["tiles"][0]) // 16 * 432 > STAGE_LIST_ADDRESS:
+                raise ValueError("The staged object list would overwrite tile memory")
+            objects = STAGE_LIST_ADDRESS
         path = native_check.sweep(len(level["tiles"][0]) * 16, len(level["tiles"]) * 16, level["vertical"])
         settings = {"SM_LAYOUT": 0xA000 + level["prg_offset"] % BANK, "SM_OBJECTS": objects,
                     "SM_TILESET": level["tileset"], "SM_WORLD": max((level["world"] or 1) - 1, 0),
@@ -95,16 +125,25 @@ class Worker:
                     "SM_OBJECT_LOOP": labels["PRG000_C975"], "SM_OBJECT_LOOP_END": labels["PRG000_C9D2"] + 3,
                     "SM_SLOT": labels["SlotIndexBackup"], "SM_OBJECT_IDS": labels["Level_ObjectID"],
                     "SM_BANKS": labels["PatTable_BankSel"],
-                    "SM_HVIS": labels["Objects_SprHVis"], "SM_VVIS": labels["Objects_SprVVis"]}
-        if job["objects"] is None:
+                    "SM_HVIS": labels["Objects_SprHVis"], "SM_VVIS": labels["Objects_SprVVis"],
+                    "SM_AUTOSCROLL": labels["Level_AScrlConfig"],
+                    "SM_OBJECT_STATE": labels["Objects_State"], "SM_OBJECT_FRAME": labels["Objects_Frame"]}
+        if job.get("stage"):
+            settings.update(SM_STAGE=job["stage"], SM_INPUT=job.get("script", STAGE_SCRIPT), SM_SUIT=0,
+                            SM_QUEUE_SUIT=labels["Player_QueueSuit"], SM_SPRITE_EVERY=1)
+            if job.get("force"):
+                settings["SM_FORCE"] = job["force"]
+        elif job["objects"] is None:
             settings.update(SM_INPUT=job["script"], SM_SUIT=job["suit"], SM_QUEUE_SUIT=labels["Player_QueueSuit"],
-                            SM_SCREEN_EVERY=24)
+                            SM_SCREEN_EVERY=24, SM_SPRITE_EVERY=1)
         return settings
 
     def run(self, job: dict) -> dict:
         folder = self.work / job["id"]
         entry = {"run": job["id"], "records": 0, "frames_checked": 0, "pixels_compared": 0, "pixels_equal": 0}
         found: dict = {}
+        timeline: list = []
+        every_frame = bool(job.get("stage")) or job["objects"] is None
         try:
             native_check.capture(self.exe, self.work / "replay.nes", folder, self.settings(job))
             log = folder / "sprites.bin"
@@ -121,25 +160,34 @@ class Worker:
                 # Mario is still changing into the chosen suit at the start of a scripted run.
                 if "suit" in job and record.frame < first + SUIT_SETTLE:
                     continue
+                present: dict = {}
                 for owner, pose, where in sprites.poses(record, self.rom.chr, self.routines, self.needed):
                     if owner[0] == "routine" and owner[1] == "Player_Draw" and "suit" in job:
                         owner = ("player", SUITS[job["suit"]])
                     key = (owner, sprites.shape(pose, self.rom.chr))
+                    slot = record.owners[where[0]][0]
+                    state = record.states[slot] if slot < 8 else None
+                    present[(owner, slot if slot < 8 else sum(1 for k in present if k[0] == owner))] = (key[1], state)
                     if key not in found:
                         found[key] = {"sprites": pose, "seen": 0, "run": job["id"], "frame": record.frame,
-                                      "checked": 0, "wrong": 0, "colours": {}}
+                                      "checked": 0, "wrong": 0, "colours": {}, "states": {}, "shape": key[1]}
                     found[key]["seen"] += 1
+                    if state is not None:
+                        found[key]["states"][state] = found[key]["states"].get(state, 0) + 1
                     version = tuple(sorted((s[0], s[1], s[5]) for s in pose))
                     found[key]["colours"].setdefault(version, [0, pose])[0] += 1
                     compared = sum(counts[i][0] for i in where if i in counts)
                     wrong = compared - sum(counts[i][1] for i in where if i in counts)
                     found[key]["checked"] = max(found[key]["checked"], compared)
                     found[key]["wrong"] += wrong
+                if every_frame:
+                    timeline.append((record.frame, present))
             entry["log_sha256"] = hashlib.sha256(data).hexdigest()
             log.unlink()            # large, and reproducible from the same inputs
         except (OSError, RuntimeError, ValueError, KeyError, IndexError) as exc:
             entry["error"] = str(exc)
-        return {"entry": entry, "found": found}
+        spans = [dict(s, run=job["id"]) for s in sprites.segments(timeline)] if every_frame else []
+        return {"entry": entry, "found": found, "segments": spans}
 
 
 _worker: Worker | None = None
@@ -160,20 +208,65 @@ def merge(library: dict, found: dict) -> None:
             library[key]["seen"] += pose["seen"]
             library[key]["checked"] = max(library[key]["checked"], pose["checked"])
             library[key]["wrong"] += pose["wrong"]
+            for state, count in pose["states"].items():
+                library[key]["states"][state] = library[key]["states"].get(state, 0) + count
             for version, (seen, pictured) in pose["colours"].items():
                 library[key]["colours"].setdefault(version, [0, pictured])[0] += seen
             library[key]["runs"].add(pose["run"])
         else:
-            library[key] = dict(pose, runs={pose["run"]},
+            library[key] = dict(pose, runs={pose["run"]}, states=dict(pose["states"]),
                                 colours={v: list(entry) for v, entry in pose["colours"].items()})
 
 
-def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict) -> list[dict]:
+def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 600, keep: int = 3) -> list[dict]:
+    """Stretches of one owner's drawing that the emulator recorded frame by frame, best first.
+
+    A sequence is consecutive segments of one object slot (or routine) in one run, each a pose in
+    ``found``. It is a captured stretch of play with real timing, not the game's own animation
+    table, and may begin or end partway through a cycle.
+    """
+    index = {p["shape"]: n for n, p in enumerate(found)}
+    out = []
+    for (who, run, slot), spans in chains.items():
+        if who != owner:
+            continue
+        steps, at, begun = [], None, None
+        for span in sorted(spans, key=lambda s: s["start"]) + [None]:
+            if span is not None and span["shape"] in index and (at is None or span["start"] == at):
+                begun = span["start"] if begun is None else begun
+                steps.append({"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"]})
+                at = span["start"] + span["frames"]
+                continue
+            if len({s["pose"] for s in steps}) > 1:
+                total, cut = 0, []
+                for step in steps:
+                    if total >= longest:
+                        break
+                    cut.append(step)
+                    total += step["frames"]
+                out.append({"run": run, "slot": slot, "first_frame": begun, "frames": total, "steps": cut})
+            steps, at, begun = [], None, None
+            if span is not None and span["shape"] in index:
+                begun, at = span["start"], span["start"] + span["frames"]
+                steps.append({"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"]})
+    out.sort(key=lambda s: (-len({x["pose"] for x in s["steps"]}), -s["frames"], s["run"]))
+    for sequence in out[:keep]:
+        for step in sequence["steps"]:
+            step["object_state"] = STATE_NAMES.get(step["object_state"], step["object_state"])
+    return out[:keep]
+
+
+def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict,
+                  spans: list | None = None) -> list[dict]:
     """One sheet of poses per owner, a catalogue and an index page."""
     owners: dict = {}
     for (owner, _), pose in library.items():
         owners.setdefault(owner, []).append(pose)
     (output / "sheets").mkdir(parents=True)
+    (output / "animations").mkdir()
+    chains: dict = {}
+    for span in spans or []:
+        chains.setdefault((span["key"][0], span["run"], span["key"][1]), []).append(span)
     catalogue = []
     for owner, found in sorted(owners.items(), key=lambda item: (item[0][0], str(item[0][1]))):
         kind, ident = owner
@@ -186,13 +279,25 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         drawn = sprites.choose_colours([list(p["colours"].values()) for p in found])
         images = [sprites.draw(picture, chr_rom, rgb) for picture in drawn]
         first, second = sprites.facings([p["sprites"] for p in found], chr_rom)
-        sprites.sheet([images[n] for n in first], [None if n is None else images[n] for n in second]).save(
-            output / "sheets" / f"{stem}.png")
+        picture, upper, lower = sprites.sheet_layout([images[n] for n in first],
+                                                     [None if n is None else images[n] for n in second])
+        picture.save(output / "sheets" / f"{stem}.png")
+        rects = {n: r for n, r in zip(first, upper)} | {n: r for n, r in zip(second, lower) if n is not None}
+        sequences = animation_sequences(owner, found, chains)
+        files = None
+        if sequences:
+            best = sequences[0]
+            frames, durations = sprites.animation_frames(images, [(s["pose"], s["frames"]) for s in best["steps"]])
+            sprites.save_animation(frames, durations, output / "animations" / f"{stem}.gif",
+                                   output / "animations" / f"{stem}.png")
+            files = {"gif": f"animations/{stem}.gif", "apng": f"animations/{stem}.png"}
         catalogue.append({
             "owner": kind, "id": ident, "name": label, "fragments_left_out": len(partial), "sheet": f"sheets/{stem}.png",
             "arrangement": "captured", "palette": "captured", "tiles": "raw",
+            "animation_files": files, "animations": sequences,
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
-                       "runs": len(p["runs"]),
+                       "runs": len(p["runs"]), "sheet_rect": rects.get(n),
+                       "object_states": {STATE_NAMES.get(s, str(s)): c for s, c in sorted(p["states"].items())},
                        "screen_pixels_checked": p["checked"], "screen_pixels_wrong": p["wrong"],
                        "colour_versions": [{"times_seen": n, "colours": [list(s[5]) for s in pictured]}
                                            for n, pictured in sorted(p["colours"].values(), key=lambda v: -v[0])],
@@ -200,7 +305,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
                                     "flip_h": bool(a & 0x40), "flip_v": bool(a & 0x80), "behind": bool(a & 0x20),
                                     "colours": list(colours)}
                                    for dx, dy, top, bottom, a, colours in picture]}
-                      for p, picture in zip(found, drawn)]})
+                      for n, (p, picture) in enumerate(zip(found, drawn))]})
     def section(c: dict) -> str:
         what = ("drawn with another object's tiles loaded; unidentified shapes, not this object's art"
                 if c["owner"] == "wrong_bank" else c["owner"])
@@ -230,12 +335,13 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
     work.mkdir(parents=True)
     (work / "replay.nes").write_bytes(rom.image)
     library: dict = {}
-    entries = []
+    entries, spans = [], []
     with ProcessPoolExecutor(max_workers=jobs, initializer=_start,
                              initargs=(rom_path, work, files, exe, rgb_profile)) as pool:
         for result in pool.map(_run, todo):
             entries.append(result["entry"])
             merge(library, result["found"])
+            spans += result["segments"]
             print(json.dumps({k: result["entry"][k] for k in ("run", "error") if k in result["entry"]}
                              | {"poses": len(result["found"])}), flush=True)
 
@@ -243,7 +349,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
     names = {value: name[4:] for name, value in sorted(assembly.constants.items(), reverse=True)
              if name.startswith("OBJ_") and 0 <= value <= 0xD6}
     output.mkdir(parents=True)
-    catalogue = write_library(library, output, rom.chr, rgb_profile.read_bytes(), names)
+    catalogue = write_library(library, output, rom.chr, rgb_profile.read_bytes(), names, spans)
 
     placed: set = set()
     for path in levels.glob("world*/*.json"):

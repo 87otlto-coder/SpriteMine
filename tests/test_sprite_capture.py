@@ -2,6 +2,7 @@
 import struct
 
 import pytest
+from PIL import Image
 
 from spritemine import sprite_capture as sprites
 
@@ -155,12 +156,48 @@ def test_same_picture_from_another_bank_has_the_same_shape_and_draws_transparent
 
 
 def test_log_records_are_parsed_and_truncation_is_refused():
-    body = oam() + palette() + BANKS + b"\x40" + bytes([1]) * 8 + struct.pack("<BBI", 1, 2, 3) * 64
+    body = oam() + palette() + BANKS + b"\x40" + bytes([1]) * 8 + bytes([6]) * 8 + struct.pack("<BBI", 1, 2, 3) * 64
     log = struct.pack("<IB", 7, 0) + body + struct.pack("<IB", 8, 1) + body + bytes(sprites.SCREEN_RGB)
     records = list(sprites.parse(log))
     assert [r.frame for r in records] == [7, 8]
+    assert records[0].clipped == bytes([1]) * 8 and records[0].states == bytes([6]) * 8
     assert records[0].screen is None and len(records[1].screen) == sprites.SCREEN_RGB
     assert records[0].owners[63] == (1, 2, 3) and records[0].banks == BANKS and records[0].raster == 0x40
     assert records[0].clipped == bytes([1]) * 8
     with pytest.raises(ValueError, match="Truncated"):
         list(sprites.parse(log[:-1]))
+
+
+def test_segments_count_game_frames_between_changes():
+    frames = [(10, {"a": ("x", 2), "b": ("p", 2)}), (11, {"a": ("x", 2), "b": ("p", 2)}),
+              (12, {"a": ("y", 2)}), (13, {"a": ("y", 6)}), (15, {"a": ("y", 6)})]
+    found = sprites.segments(frames)
+    assert [(s["key"], s["shape"], s["state"], s["start"], s["frames"]) for s in found] == [
+        ("a", "x", 2, 10, 2), ("b", "p", 2, 10, 2), ("a", "y", 2, 12, 1), ("a", "y", 6, 13, 1), ("a", "y", 6, 15, 1)]
+    # records three frames apart: a segment's length is padded by the spacing
+    spaced = sprites.segments([(3, {"a": ("x", 2)}), (6, {"a": ("x", 2)}), (9, {"a": ("y", 2)})], spacing=3)
+    assert [(s["shape"], s["frames"]) for s in spaced] == [("x", 6), ("y", 3)]
+
+
+def test_animation_frames_keep_timing_and_a_common_baseline():
+    small, large = Image.new("RGBA", (8, 16), (255, 0, 0, 255)), Image.new("RGBA", (16, 16), (0, 255, 0, 255))
+    frames, durations = sprites.animation_frames([small, large], [(0, 3), (1, 6)])
+    assert [f.size for f in frames] == [(16, 16), (16, 16)]
+    assert frames[0].getpixel((4, 15)) == (255, 0, 0, 255) and frames[0].getpixel((0, 15)) == (0, 0, 0, 0)
+    assert durations == [round(3 * 1000 / sprites.FRAME_RATE), round(6 * 1000 / sprites.FRAME_RATE)]
+    assert sum(sprites.gif_delays([50, 83, 33])) == 170     # 166 ms is 17 whole centiseconds
+
+
+def test_animations_are_written_as_gif_and_apng(tmp_path):
+    a, b = Image.new("RGBA", (8, 16), (255, 0, 0, 255)), Image.new("RGBA", (8, 16), (0, 0, 255, 255))
+    frames, durations = sprites.animation_frames([a, b], [(0, 4), (1, 4)])
+    sprites.save_animation(frames, durations, tmp_path / "a.gif", tmp_path / "a.png")
+    with Image.open(tmp_path / "a.gif") as gif, Image.open(tmp_path / "a.png") as png:
+        assert gif.n_frames == png.n_frames == 2 and png.is_animated
+
+
+def test_sheet_layout_reports_where_each_picture_went():
+    a, b = Image.new("RGBA", (8, 16), (1, 1, 1, 255)), Image.new("RGBA", (16, 16), (2, 2, 2, 255))
+    picture, rects, mirrored = sprites.sheet_layout([a, b], [None, a.copy()], columns=2, gap=4)
+    assert rects[1] == (4 + 16 + 4, 4, 16, 16) and rects[0] == (4 + 4, 4, 8, 16)
+    assert mirrored == [None, (28, 24, 8, 16)] and picture.getpixel((rects[1][0], rects[1][1])) == (2, 2, 2, 255)
