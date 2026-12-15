@@ -215,3 +215,54 @@ with every sprite):
 Not covered: the status bar; tile changes between snapshots; the 8-sprites-per-line limit is not applied
 in the panorama; the panorama shows an object only while it was on screen, because that is when the game
 drew it.
+
+## Enemy movement in World 1-1 (decoded by running the game's code)
+
+Status: **decoded for the nine World 1-1 object types, with one open item (animation frame of the piranha plants).**
+
+Method. The enemies' movement is code in the ROM, so it is not re-typed. `tools/m5_objects/enemy_check.py` runs the
+game's own object loop body (the per-slot timers, then `Object_DoStateAction`, which jumps into the object group's
+`ObjNorm_*` routine and the shared `Object_Move`) on `spritemine.cpu6502`. The inputs are the 2 KiB of CPU RAM and the
+8 KiB of WRAM (tile memory and attribute table) the emulator recorded in one scripted run of World 1-1
+(`SM_RAMLOG`). Two tests are made, over the frames in which an object is in normal state:
+
+1. One-frame step: load frame t, run one frame of the object loop, compare with the RAM of frame t + 1.
+2. Free-run rollout: from an object's first frame, carry its own simulated fields forward and replay only the world
+   (Mario, scroll, other objects, tiles) from the capture; a divergence is counted once and the state resynchronised.
+
+Routines read in the reference disassembly: `ObjInit_GroundTroop`, `ObjNorm_GroundTroop` (Goomba, green Koopa,
+hopping ParaTroopa), `ObjNorm_RedTroopa`, `ObjNorm_ParaGoomba`, `ObjInit_GreenPiranha`/`ObjNorm_Piranha` (green
+piranha, fire piranha, Venus fire trap), `ObjNorm_EndLevelCard`. In short: ground troops walk at X velocity +/-8 (4.4
+fixed point, so half a pixel a frame) facing the way they were flipped, and turn at a wall; the red Koopa uses its own
+routine; the hopper sets Y velocity to -$30 on each landing; plants keep an original Y and move between it and a
+limit by timers and Mario's distance.
+
+Result, one run (this run, 2,611 frames of RAM; Mario under star power, so enemy deaths are caused by Mario):
+
+| Object | Frames tested | One-frame step: position exact | Rollouts | Label |
+| --- | --- | --- | --- | --- |
+| Goomba | 587 | 587 | 4, all frames exact | decoded |
+| Paragoomba | 108 | 108 | 1, all exact | decoded |
+| Green Koopa | 149 | 149 | 1, all exact | decoded |
+| Red Koopa | 221 | 221 | 2, all exact | decoded |
+| ParaTroopa, hopping | 283 | 283 | 3, all exact | decoded |
+| Green piranha | 246 | 246 | 1, all exact | position decoded; animation frame unverified (95 of 246 frames differ in `Objects_Frame`) |
+| Fire piranha | 245 | 245 | 1, all exact | position decoded; frame field differs on 22 frames |
+| Venus fire trap | 91 | 91 | 1, all exact | position decoded; frame field differs on 16 frames |
+| End level card | 1,079 | 1,079 | 1, all exact | decoded |
+
+Limits, stated plainly:
+
+- "Decoded" here means the ROM's own routine reproduces the emulator's positions, velocities, flip, state, timers and
+  variables for every tested frame; it does not mean a hand-written rule set. The code is not copied: it runs from the
+  user's ROM.
+- Only what the run exercised is tested: no water, no wind, no object attribute that World 1-1 never shows, and one
+  frame (the first frame of some hoppers' and green Koopa's rollouts) could not be run because the page registers in
+  RAM were mid-change (counted as `frames_skipped_cpu_error`).
+- What a movement depends on in Mario is replayed from the capture; a different Mario gives different enemy movement.
+  The deaths (stomps, star kills) are events from Mario, counted as `state_changed_by_event`, not tested.
+- The piranha animation frame is set partly by drawing code; positions match, the frame byte does not on some
+  frames. Not resolved.
+
+Run (private output, not committed): `python tools\m5_objects\enemy_check.py <rom zip> <levels> <work> <report> --mesen
+<Mesen.exe> --rgb-profile <bin> --fetch-reference`; `--capture <w101_natural>` reuses a capture that holds `ram.bin`.
