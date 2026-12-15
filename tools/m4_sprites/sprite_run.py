@@ -354,7 +354,12 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
                   spans: list | None = None, pf_names: dict | None = None) -> tuple[list[dict], dict]:
     """One sheet of poses per owner, a catalogue and an index page."""
     owners: dict = {}
+    wrong_bank: dict = {}
     for (owner, _), pose in library.items():
+        if owner[0] == "wrong_bank":
+            # Drawn from another object's tiles: shapes that belong to no object. Counted, not shown.
+            wrong_bank[owner[1]] = wrong_bank.get(owner[1], 0) + 1
+            continue
         owners.setdefault(owner, []).append(pose)
     (output / "sheets").mkdir(parents=True)
     (output / "animations").mkdir()
@@ -363,7 +368,9 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         chains.setdefault((span["key"][0], span["run"], span["key"][1]), []).append(span)
     catalogue = []
     pf_names = pf_names or {}
-    not_shown = {"unconfirmed_single_sightings": 0, "routine_poses": 0, "routines": []}
+    not_shown = {"unconfirmed_single_sightings": 0, "routine_poses": 0, "routines": [],
+                 "wrong_bank_poses": sum(wrong_bank.values()),
+                 "wrong_bank_drawn_for": sorted(names.get(i, f"object_{i:02X}") for i in wrong_bank)}
     groups = []
     for owner, found in sorted(owners.items(), key=lambda item: (item[0][0], str(item[0][1]))):
         if owner[0] == "routine" and str(owner[1]).startswith(NOT_SHOWN_ROUTINES):
@@ -380,7 +387,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
     for owner, found, tag in groups:
         kind, ident = owner
         found.sort(key=lambda p: (-p["seen"], p["run"], p["frame"]))
-        numbered = kind in ("object", "wrong_bank")
+        numbered = kind == "object"
         label = names.get(ident, f"object_{ident:02X}") if numbered else ident
         stem = f"{kind}_{ident:02X}_{label}" if numbered else f"{kind}_{label}"
         if tag:
@@ -420,13 +427,10 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
                                    for dx, dy, top, bottom, a, colours in picture]}
                       for n, (p, picture) in enumerate(zip(found, drawn))]})
     def section(c: dict) -> str:
-        what = ("drawn with another object's tiles loaded; unidentified shapes, not this object's art"
-                if c["owner"] == "wrong_bank" else c["owner"])
-        return (f"<h2>{html.escape(c['name'])} <small>{html.escape(what)}, {len(c['poses'])} poses</small></h2>"
+        return (f"<h2>{html.escape(c['name'])} <small>{html.escape(c['owner'])}, {len(c['poses'])} poses</small></h2>"
                 f"<img src=\"{html.escape(c['sheet'])}\">")
 
-    ordered = sorted(catalogue, key=lambda c: c["owner"] == "wrong_bank")     # glitched ones last
-    rows = "".join(section(c) for c in ordered)
+    rows = "".join(section(c) for c in catalogue)
     (output / "index.html").write_text(
         "<!doctype html><meta charset=\"utf-8\"><title>SMB3 sprites (private)</title>"
         "<style>body{font:14px sans-serif;background:#789;color:#fff}img{image-rendering:pixelated;zoom:3}"
@@ -474,7 +478,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         for objects in json.loads(path.read_text("utf-8"))["object_lists"]:
             placed.update(o["id"] for o in objects["objects"])
     captured = {c["id"] for c in catalogue if c["owner"] == "object"}
-    used = {s[half] // 16 for c in catalogue if c["owner"] != "wrong_bank" for p in c["poses"] for s in p["sprites"]
+    used = {s[half] // 16 for c in catalogue for p in c["poses"] for s in p["sprites"]
             for half in ("chr_offset_top", "chr_offset_bottom")}
 
     def total(key):
@@ -494,11 +498,9 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         "uncaptured_object_evidence": [account(files, i, names.get(i), i in alive) for i in sorted(placed - captured)],
         "routines_captured": sorted(c["name"] for c in catalogue if c["owner"] == "routine"),
         "player_suits_captured": sorted(c["name"] for c in catalogue if c["owner"] == "player"),
-        "poses": sum(len(c["poses"]) for c in catalogue if c["owner"] != "wrong_bank"),
+        "poses": sum(len(c["poses"]) for c in catalogue),
         "poses_not_shown": not_shown,
-        "wrong_bank_poses": sum(len(c["poses"]) for c in catalogue if c["owner"] == "wrong_bank"),
         "fragment_poses_left_out": sum(c["fragments_left_out"] for c in catalogue),
-        "wrong_bank_objects": sorted(c["name"] for c in catalogue if c["owner"] == "wrong_bank"),
         "poses_compared_with_screen": sum(bool(p["screen_pixels_checked"]) for c in catalogue for p in c["poses"]),
         "poses_with_wrong_pixels": sum(bool(p["screen_pixels_wrong"]) for c in catalogue for p in c["poses"]),
         "chr_tiles_used": len(used), "chr_tiles_total": len(rom.chr) // 16,
