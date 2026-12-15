@@ -304,7 +304,7 @@ Results (one-frame steps, then free-run rollouts with no resynchronisation):
 | Green piranha, fire piranha | 330, 341 | all | exact | position decoded; animation frame byte differs on 94 and 31 frames |
 | Venus fire trap | 614 | 614 | 2, exact | position decoded; animation frame byte differs on 109 frames |
 
-Stomps and other kills (the object leaving normal state) are 15 events across the types; they are Mario's doing and
+Stomps and other kills (the object leaving normal state) are 16 events across the types; they are Mario's doing and
 are not part of what is tested.
 
 The one real discrepancy: a Goomba in slot 4, frames 1846 and 1868. The emulator moved it 0.5 px; the simulation
