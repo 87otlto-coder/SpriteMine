@@ -16,6 +16,14 @@ local LOADER = number("SM_LOADER")           -- LevelLoad_ByTileset
 local RANDOM = number("SM_RANDOM")           -- RandomN
 local PSWITCH = number("SM_PSWITCH")         -- Level_PSwitchCnt
 local RASTER = number("SM_RASTER")           -- Raster_Effect, the split-screen mode
+-- SM_STAGE="id,column,row;..." writes an object list into spare RAM (see SM_OBJECTS) for staged runs.
+local stage = {0}
+for id, x, y in (os.getenv("SM_STAGE") or ""):gmatch("(%d+),(%d+),(%d+)") do
+    stage[#stage + 1] = tonumber(id); stage[#stage + 1] = tonumber(x); stage[#stage + 1] = tonumber(y)
+end
+stage[#stage + 1] = 0xFF
+local STATE_BASE, IDS_BASE = tonumber(os.getenv("SM_OBJECT_STATE")), tonumber(os.getenv("SM_OBJECT_IDS"))
+local AUTOSCROLL = tonumber(os.getenv("SM_AUTOSCROLL"))  -- Level_AScrlConfig; cleared so the drag can sweep
 local seeded = false
 -- Scripted play (SM_INPUT="frames:key+key;...") replaces the drag; SM_SUIT picks Mario's suit.
 local script, suit, queue_suit = {}, nil, nil
@@ -66,6 +74,27 @@ emu.addMemoryCallback(function()
     write(0x70A, tileset); write(0x727, world)      -- Level_Tileset, World_Num
 end, emu.callbackType.exec, LEVEL_SETUP)
 
+-- SM_FORCE="object id:state,state,...:frames after load": once the staged copies of that object have
+-- spawned, write each of those states into one copy (the game then runs its own code for the state).
+local force_id, force_states, force_at = (os.getenv("SM_FORCE") or ""):match("^(%d+):([%d,]+):(%d+)$")
+if os.getenv("SM_STAGE") then
+    emu.addEventCallback(function()
+        if not hooked then return end
+        for i, byte in ipairs(stage) do write(objects + i - 1, byte) end
+        if force_id and frame == hooked + 90 + tonumber(force_at) then
+            local states = {}
+            for s in force_states:gmatch("%d+") do states[#states + 1] = tonumber(s) end
+            local n = 0
+            for slot = 0, 7 do
+                if read(STATE_BASE + slot) == 2 and read(IDS_BASE + slot) == tonumber(force_id) then
+                    n = n + 1
+                    if n > 1 and states[n - 1] then write(STATE_BASE + slot, states[n - 1]) end
+                end
+            end
+        end
+    end, emu.eventType.startFrame)
+end
+
 -- Some decorations are placed at random, so record the generator state the loader starts with.
 emu.addMemoryCallback(function()
     if seeded or not hooked then return end
@@ -113,7 +142,7 @@ end
 
 -- Optional sprite log (SM_SPRITES=1): every SM_SPRITE_EVERY frames, record the hardware sprites on
 -- screen, their palettes and banks, and which game routine or object slot wrote each one.
-local sprite_log, sprite_every, screen_every
+local sprite_log, sprite_every, screen_every, slot_log
 if os.getenv("SM_SPRITES") then
     sprite_log = assert(io.open(dir .. "/sprites.bin", "wb"))
     sprite_every, screen_every = number("SM_SPRITE_EVERY"), number("SM_SCREEN_EVERY")
@@ -121,6 +150,21 @@ if os.getenv("SM_SPRITES") then
     local SLOT, IDS = number("SM_SLOT"), number("SM_OBJECT_IDS")
     local BANKS = number("SM_BANKS")             -- PatTable_BankSel
     local HIDE_X, HIDE_Y = number("SM_HVIS"), number("SM_VVIS")  -- Objects_SprHVis, Objects_SprVVis
+    -- Object slots (state, id, animation frame) every 6 frames: shows which objects the game ran,
+    -- including ones that draw nothing.
+    local STATE, FRAMES = number("SM_OBJECT_STATE"), number("SM_OBJECT_FRAME")
+    slot_log = assert(io.open(dir .. "/slots.csv", "wb"))
+    slot_log:write("frame,state0-7,id0-7,frame0-7\n")
+    emu.addEventCallback(function()
+        if not hooked or frame <= hooked + 90 or (frame - hooked) % 6 ~= 0 then return end
+        local row = { frame }
+        for _, base in ipairs({ STATE, IDS, FRAMES }) do
+            local cells = {}
+            for i = 0, 7 do cells[#cells + 1] = string.format("%02X", read(base + i)) end
+            row[#row + 1] = table.concat(cells, " ")
+        end
+        slot_log:write(table.concat(row, ","), "\n")
+    end, emu.eventType.endFrame)
     local in_loop = false
     emu.addMemoryCallback(function() in_loop = true end, emu.callbackType.exec, LOOP)
     emu.addMemoryCallback(function() in_loop = false end, emu.callbackType.exec, LOOP_END)
@@ -160,7 +204,10 @@ if os.getenv("SM_SPRITES") then
             clipped[#clipped + 1] = string.char(off_screen | (damaged[i] and 2 or 0))
         end
         wrote, damaged = {}, {}
-        shown = { owners = table.concat(t), banks = table.concat(banks), clipped = table.concat(clipped) }
+        local states = {}
+        for i = 0, 7 do states[#states + 1] = string.char(read(STATE + i)) end
+        shown = { owners = table.concat(t), banks = table.concat(banks), clipped = table.concat(clipped),
+                  states = table.concat(states) }
     end, emu.callbackType.write, 0x4014)
 
     emu.addEventCallback(function()
@@ -169,7 +216,7 @@ if os.getenv("SM_SPRITES") then
         if (frame - hooked) % sprite_every ~= 0 and not with_screen then return end
         sprite_log:write(string.pack("<I4B", frame, with_screen and 1 or 0),
             block(emu.memType.nesSpriteRam, 0, 256), block(emu.memType.nesPaletteRam, 0, 32),
-            shown.banks, string.char(read(RASTER)), shown.clipped, shown.owners)
+            shown.banks, string.char(read(RASTER)), shown.clipped, shown.states, shown.owners)
         if with_screen then sprite_log:write(screen()) end
     end, emu.eventType.endFrame)
 end
@@ -177,6 +224,7 @@ end
 local function finish(reason)
     index:close()
     if sprite_log then sprite_log:close() end
+    if slot_log then slot_log:close() end
     save("done.txt", reason .. " frames=" .. frame .. " captures=" .. captures .. "\n")
     emu.stop(0)
 end
@@ -204,6 +252,7 @@ emu.addEventCallback(function()
     write(0xBD, 0); write(0xCF, 0)                  -- no velocity
     write(0x552, 100)                               -- flashing invincibility
     write(0x3EE, 1)                                 -- free vertical scroll
+    if AUTOSCROLL then write(AUTOSCROLL, 0) end
 end, emu.eventType.startFrame)
 
 local finished_at = nil
