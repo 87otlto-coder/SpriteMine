@@ -308,10 +308,14 @@ Stomps and other kills (the object leaving normal state) are 16 events across th
 are not part of what is tested.
 
 The one real discrepancy: a Goomba in slot 4, frames 1846 and 1868. The emulator moved it 0.5 px; the simulation
-moved it a full pixel (`Objects_X`, `Objects_XVelFrac` and `Objects_Var7` differ). On frame 1846 the object in slot 5
-(id 30, a block-bounce object) went from normal to empty. Working hypothesis, not tested: a bounce object or
-`Object_HitByTailOrBouncer` (which the simulation does not run) touches the Goomba on that frame. Unresolved; the
-Goomba is labelled decoded for walking, with this interaction open.
+moved it a full pixel (`Objects_X`, `Objects_XVelFrac` and `Objects_Var7` differ). On frame 1846 the object in slot 5 (id 30, `OBJ_POWERUP_SUPERLEAF`, correcting an earlier note that called it a
+block-bounce object) went from normal to empty: Mario picked up the Super Leaf, and from then the Goomba stays still
+for the length of the power-up transformation. Working hypothesis, not yet tested: the transformation sets
+`Player_HaltGame` during the frame, in player code that runs before the object loop, so the RAM taken from the end
+of the previous frame does not have it yet and the simulated Goomba still walks on the pickup frame. If so this is
+a limit of the check's starting state, not of the Goomba routine, and the objects' `Player_HaltGame` branches would
+account for the frozen Goomba. Jason also suggested a block bounce from kicking the turtle; the data points to the
+leaf instead. The Goomba is labelled decoded for walking, with this pickup frame open.
 
 What is still not covered: the movie gives no screen frames, sprite capture or tile snapshots beyond WRAM every 30
 frames, so the animated panorama is not rebuilt from this run.
