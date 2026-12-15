@@ -55,6 +55,11 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
     game = make_game()
     m, L = game.m, labels
+    # A Hammer Bro (and the other Bros) in a treasure-box battle room only stays if the game was entered from the map
+    # through that battle: ObjInit_HammerBro compares Map_EnterViaID with BattleEnemy_ByEnterID and otherwise removes it.
+    for name, enter in (("OBJ_HAMMERBRO", 3), ("OBJ_BOOMERANGBRO", 4), ("OBJ_HEAVYBRO", 5), ("OBJ_FIREBRO", 6)):
+        if L.get(name) == entry["id"]:
+            m.write(L["Map_EnterViaID"], enter)
     ex, ey = entry["x"] * 16, entry["y"] * 16
     state = {"slot": None, "snap": None}
     stomped: list = []
@@ -326,6 +331,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                        "colours from Setup_PalData"},
             "camera_speed": "0.5 px per frame, Mario parked at the screen's left edge",
             "decoded_entries": len(entries), "entries_with_an_instance": len(found),
+            "entries_beyond_level_width": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if entries[n]["x"] * 16 >= width],
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
                            "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"),

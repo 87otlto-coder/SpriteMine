@@ -544,30 +544,33 @@ ran without an error (one name, W504_EndL, is shared by two levels, and the tool
 Terrain colours are the game's own; terrain was compared with the emulator only for 1-5, so for these levels it is looked at, not
 verified. Mario, enemy-made objects and generators are not shown.
 
-| World | Levels run | Entries | Spawned | Not enemies | Blocked (Hammer Bro) | Unexplained |
+| World | Levels run | Entries | Spawned | Not enemies | Beyond level width | Unexplained |
 |---|---|---|---|---|---|---|
-| 2 | 20 | 154 | 125 | 26 | 3 | 0 |
-| 3 | 35 | 223 | 174 | 40 | 8 | 1 |
-| 4 | 20 | 182 | 154 | 24 | 1 | 3 |
-| 5 | 29 | 250 | 200 | 34 | 6 | 10 |
-| 6 | 29 | 235 | 213 | 12 | 4 | 6 |
-| 7 | 28 | 249 | 210 | 17 | 2 | 20 |
+| 2 | 20 | 154 | 128 | 26 | 0 | 0 |
+| 3 | 35 | 223 | 182 | 40 | 0 | 1 |
+| 4 | 20 | 182 | 155 | 24 | 0 | 3 |
+| 5 | 29 | 250 | 206 | 34 | 1 | 9 |
+| 6 | 29 | 235 | 217 | 12 | 0 | 6 |
+| 7 | 28 | 249 | 212 | 17 | 13 | 7 |
 | 8 | 20 | 266 | 160 | 103 | 0 | 3 |
-| Total | 181 | 1559 | 1236 | 256 | 24 | 43 |
+| Total | 181 | 1559 | 1260 | 256 | 14 | 29 |
 
 Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench holes), controllers (auto-scroll, pipe-way, bonus) and
-scene objects (treasure boxes, Toad and the King). "Blocked" are Hammer Bros: in W2HBA the slot that should hold the Hammer
-Bro is filled with object id 0 at its position, so the object list entry is turned into something else; not
-understood yet. "Unexplained" are real enemy entries that never appeared, not diagnosed: 165 of 181 levels have none. What is
-left: the end cards of 5-7, 7-7 and 7-9, 7-7's Paragoombas, some piranha plants and Venus fire traps, three Podoboo entries,
-a Dry Bones, and single entries of Spiny, Goomba in shoe, Piledriver, Boo stretch and Nipper.
+scene objects (treasure boxes, Toad and the King). "Beyond level width" are entries placed past the level's last screen (the
+end cards of 5-7, 7-7 and 7-9, and 7-7's Paragoombas): the game spawns by scrolling and the camera cannot scroll that far,
+so they never appear in the real game either, as far as the data shows (the decoded level width, from the game's loader, is
+what they exceed). "Unexplained" are real enemy entries that never appeared, not diagnosed: 169 of 181 levels have none. What is
+left: some piranha plants and Venus fire traps, three Podoboo entries, a Dry Bones, and single entries of Spiny, Goomba in shoe,
+Piledriver, Boo stretch, Nipper, Big Green Piranha, Fire Jet and Spike.
 
 Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the two single-disc
 kinds (now every Roto-Disc kind); Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is
-matched by its column only; and the four vertically scrolling levels (4-F2 bonus, 5-2 underground, the 7-1 and 7-6 mazes)
-needed a vertical camera. For these the rebuild sets `Level_7Vertical` and `Level_VertScrollH` so the game spawns by the
-vertical scroll (`Level_ObjectsSpawnByScrollV`), and the camera goes down to each enemy and follows it; the panorama is then
-a tall picture 256 pixels wide. This moved 26 of their 30 entries from missing to spawned (the table above is from the full run
-before this fix, adjusted for those four levels, which were re-run on their own). The loop of 5-2 underground is 2400 frames
-because its cycles do not divide a shorter loop (seam possible). Unexplained went 91 to 78 to 41 to 43 (two of the vertical
-levels' entries still do not appear and are counted there). The 1,236 spawned entries have only been counted, not watched.
+matched by its column only; the four vertically scrolling levels (4-F2 bonus, 5-2 underground, the 7-1 and 7-6 mazes) needed a
+vertical camera (the rebuild sets `Level_7Vertical` and `Level_VertScrollH` so the game spawns by the vertical scroll, and the
+camera goes down to each enemy and follows it; the panorama is a tall picture 256 pixels wide); and the Hammer Bros (and the
+Boomerang, Heavy and Fire Bros) were removed by the game because `ObjInit_HammerBro` checks `Map_EnterViaID` against
+`BattleEnemy_ByEnterID` (the object only stays when the room was entered through that battle), so the rebuild now sets
+that value for the Bro being traced (3 Hammer, 4 Boomerang, 5 Heavy, 6 Fire). Unexplained went 91, 78, 41, 29. The loop of 5-2
+underground is 2400 frames because its cycles do not divide a shorter loop (seam possible). The 1,260 spawned entries have
+only been counted, not watched; the Hammer Bro rooms were looked at in stills and the pink sky of W2HBA was not compared
+with the emulator.
