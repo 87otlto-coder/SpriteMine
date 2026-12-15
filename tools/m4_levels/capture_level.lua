@@ -45,7 +45,7 @@ local frame, hooked, target, px, py, captures = 0, nil, 1, nil, nil, 0
 local index = assert(io.open(dir .. "/frames.csv", "wb"))
 index:write("frame,capture,scroll_x,scroll_y,raster\n")
 
--- Reactive keys in a script step: "auto" runs right and jumps when a live object is 12 to 48
+-- Reactive keys in a script step: "hop" runs and jumps on a fixed rhythm, "auto" runs right and jumps when a live object is 12 to 48
 -- pixels ahead (so it stomps instead of walking into it), "firing" taps B, and "star" keeps the
 -- star timer full. They only press buttons or hold the game's own star counter; every object and
 -- Mario state is then reached by the game's code.
@@ -53,9 +53,39 @@ index:write("frame,capture,scroll_x,scroll_y,raster\n")
 -- scripted scene can begin next to the thing it needs (a slope, a vine). Position only.
 local start_x, start_y = (os.getenv("SM_START") or ""):match("^(%d+),(%d+)$")
 local jump_left = 0
+local hop_empty, pit_hold = tonumber(os.getenv("SM_HOP_EMPTY")), 0
+local last_x, stalled = nil, 0
 local function react(keys, names, at)
     if names.firing and at % 10 < 3 then keys.b = true end
     if names.star then write(0x553, 0xFF) end
+    -- "hop": run right holding B and press A for 14 of every 24 frames, so Mario jumps again as soon as he lands.
+    -- With SM_HOP_EMPTY (the tile id of open sky), a pit within six tiles ahead (bottom row empty) stops the
+    -- hopping so that Mario runs up on the ground, and a long jump is held for 40 frames from the last tile before
+    -- it. The tile ids are the decoded map's, read from the game's tile memory.
+    if names.hop then
+        keys.right, keys.b = true, true
+        if at % 24 < 14 then keys.a = true end
+        if hop_empty then
+            local x = read(0x75) * 256 + read(0x90)
+            local near = nil
+            for dx = 0, 96, 8 do
+                local col = (x + dx) // 16
+                if read(0x6000 + (col // 16) * 0x1B0 + 26 * 16 + col % 16) == hop_empty then near = dx; break end
+            end
+            if near then
+                keys.a = false
+                if near <= 24 and read(0xD8) == 0 and pit_hold == 0 then pit_hold = 40 end
+            end
+            -- Blocked by a wall, a pipe or a stair for 4 frames: jump.
+            stalled = (x == last_x) and stalled + 1 or 0
+            last_x = x
+            -- A must be let go for a frame before it can start a jump, so the frame that starts a hold presses nothing.
+            local fresh = false
+            if stalled >= 4 and pit_hold == 0 and read(0xD8) == 0 then pit_hold = 26; fresh = true; stalled = 0 end
+            if fresh then keys.a = false
+            elseif pit_hold > 0 then keys.a = true; pit_hold = pit_hold - 1 end
+        end
+    end
     if not names.auto then return end
     keys.right = true
     if jump_left > 0 then
@@ -265,8 +295,29 @@ if os.getenv("SM_SPRITES") then
     end, emu.eventType.endFrame)
 end
 
+-- Optional object log (SM_OBJLOG=1): every frame, the camera and each object slot's state, id and
+-- position, so that where the game itself places objects can be compared with the decoded lists.
+local object_log
+if os.getenv("SM_OBJLOG") then
+    local STATE, IDS = number("SM_OBJECT_STATE"), number("SM_OBJECT_IDS")
+    local OX, OXH, OY, OYH = number("SM_OBJ_X"), number("SM_OBJ_XHI"), number("SM_OBJ_Y"), number("SM_OBJ_YHI")
+    object_log = assert(io.open(dir .. "/objects.csv", "wb"))
+    object_log:write("frame,camera_x,camera_y,mario_x,mario_y,slots(state:id:x:y)x8\n")
+    emu.addEventCallback(function()
+        if not hooked then return end     -- from the load itself, so spawn positions are not missed
+        local row = { frame, read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC),
+                      read(0x75) * 256 + read(0x90), read(0x87) * 256 + read(0xA2) }
+        for i = 0, 7 do
+            row[#row + 1] = string.format("%d:%d:%d:%d", read(STATE + i), read(IDS + i),
+                read(OXH + i) * 256 + read(OX + i), read(OYH + i) * 256 + read(OY + i))
+        end
+        object_log:write(table.concat(row, ","), "\n")
+    end, emu.eventType.endFrame)
+end
+
 local function finish(reason)
     index:close()
+    if object_log then object_log:close() end
     if sprite_log then sprite_log:close() end
     if slot_log then slot_log:close() end
     if player_log then player_log:close() end

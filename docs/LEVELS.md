@@ -114,3 +114,67 @@ a wrong map:
 - Among the 40 other blocks are hammer brother arenas, two-player arenas and bonus layouts, which
   are loaded by paths this tool does not follow yet. The rest are mostly labelled unused.
 - Sprites, effects drawn at run time and map changes made during play are not reconstructed.
+
+## Objects in World 1-1 (`tools/m5_objects/world11_objects.py`)
+
+The level builder reads each map's object list from the ROM: an id and a tile column and row per
+object. This tool checks that list for World 1-1 against the game and draws it on the terrain.
+
+One headless MesenCE run plays World 1-1 from power-on with ordinary keys (`hop+star` in
+`capture_level.lua`): run right holding B, press A for 14 of every 24 frames, hold a long jump
+before a pit read from the decoded map's bottom row, jump when blocked for 4 frames. The `star` key
+only keeps Mario's star timer full so that he survives; no object, object state or position is
+written, and objects appear by scroll position alone. The level, its object list and its tileset are
+the ones the game loads itself. Every frame the run logs each object slot (state, id, position) and
+the hardware sprites with the slot that wrote each one.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+$env:PYTHONPATH = "F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main\src"
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+$fixture = "F:\Dev\ROMMAGE\FIXTURE\SMB3"
+$mesen = (Get-ChildItem "$fixture\EmulatorRuntime\*\Mesen.exe" | Select-Object -First 1).FullName
+python tools\m5_objects\world11_objects.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_build output folder>\levels <sprite library folder> "$fixture\ObjectCaptures\$stamp" "F:\Dev\ROMMAGE\OUTPUT\SMB3\Objects-$stamp" "F:\Dev\ROMMAGE\REPORTS\SMB3\Objects-$stamp" --mesen $mesen --rgb-profile "$fixture\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin" --fetch-reference
+```
+
+Open `index.html` in the output folder. The sprite library folder is a `sprite_run.py` output
+(it holds `catalogue.json`).
+
+### What is compared, and the result of 2026-12-15
+
+| Measure | Result |
+| --- | --- |
+| Entries in World 1-1's decoded object list | 15 |
+| Entries whose object the game placed in an object slot during the run | 15 of 15 |
+| Placed exactly on the tile corner (column x 16, row x 16) | 12 of 15; the 3 piranha plants are 8 pixels right of it, centred on their pipes |
+| Object instances the game created that match no list entry | 3, all `BOUNCEDOWNUP` (the bounce of a block Mario hit), which the game makes itself |
+| Entries drawn with a pose from the sprite library | 15 of 15 |
+| How far the camera got | camera left edge reached x = 2,560 of the 2,816-pixel map, so the last screen was shown |
+
+Each entry was seen once: no object was respawned. The match requires the same id within 32 pixels
+of the tile corner; every match was in fact exact apart from the piranha centring.
+
+How the page is labelled:
+
+- Terrain: decoded, equal to the game's tile memory (above).
+- Object id and tile position: decoded from the ROM's list; the game placing the object there is
+  `captured`.
+- Pose and colours: `captured`, from the sprite library. The pose is the one seen most often in
+  normal state, not a complete set of the object's poses.
+- Where an object is drawn is not always its spawn position (the table on the page says which was used): Goombas and Koopas are drawn where the game left them after they settled (the most common y in normal state; the first red Koopa spawns in the air and lands on its block), and piranha plants are drawn fully out of their pipe (their smallest y) with the pipe's terrain cells drawn over them. The end card is a roulette: the page shows its faces as an animation in the order the game showed them (`roulette.gif`, 8 game frames per face), and the large image shows one face.
+- Sprite offset (where the sprites sit relative to the object's position): `captured`, the most
+  common value in the run. For objects that stood still it comes from those frames; objects that
+  were always moving (Goombas, Koopas, Paragoombas) use frames in motion, where it can be off by
+  the distance the object moves in a frame. The page names which was used.
+
+### Not verified
+
+- Only normal-state spawns were compared. Movement, patrol limits, projectiles, and objects made
+  during play (block bounces, coins, power-ups) are not drawn or checked.
+- One play-through: spawn order and positions were not compared with a human play-through, and
+  objects were not compared pixel for pixel with the screen (the sprite library's own screen
+  comparisons are in [SPRITES.md](SPRITES.md)).
+- The result covers World 1-1 only. Other levels may use other object-list flags, and object
+  lists that use the second lead byte or vertical levels are not covered.
+- The `star` key changes Mario's survival, so what happens to enemies he touches is not play as a
+  person would play it.
