@@ -481,3 +481,11 @@ code). Not shown: anything Mario does, anything the enemies create (fire, micro 
 Podoboos waiting in the lava, enemies still entering at the camera's edge and the boss were spawned but not drawn inside the
 view yet. For these levels each enemy's life now starts at the first frame where all of it is drawn well inside the view
 (between 40 and 208 px across), so every enemy is on screen from the first frame. The World 1-1 panorama is unchanged.
+
+**Dry Bones collapse and get up; stacked view (castle).** A Dry Bones does not die when stomped: the game's hit code
+(`ObjHit_DryBones`) only sets `Objects_Var5` to 9 and stops it, and its own routine then crumbles it, holds the pile, rebuilds
+it and has it face Mario again. With no Mario in the panorama, an authored stomp (the same two writes the game's hit code
+makes, at the 60th frame of its life, once) lets that code show the collapse; the standing up and the walk back toward where
+it came from (it faces the parked Mario) are the game's. The lava animates by the background pages (checked in the stills).
+Every frame of the castle GIF differs from the one before it (measured); because the panorama is 2,560 px wide, a viewer
+that scales it down shows little movement, so `--stack N` also writes the same frames cut into N strips laid one under another.

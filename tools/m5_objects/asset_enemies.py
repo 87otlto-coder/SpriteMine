@@ -37,6 +37,8 @@ from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
 CARD_SKIP = 30           # frames of a new card (empty box, half drawn) left out of its loop
+DRY_BONES = 63           # OBJ_DRYBONES
+STOMPS = (60,)      # life frames at which an authored stomp collapses a Dry Bones (it then stands up by itself)
 POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
@@ -49,6 +51,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
     m, L = game.m, labels
     ex, ey = entry["x"] * 16, entry["y"] * 16
     state = {"slot": None, "snap": None}
+    stomped: list = []
     # A Roto-Disc is placed at its pivot but the object is the disc, which starts a radius away from it
     reach = (96, 96) if entry["id"] in (90, 91) else (16, 32)
 
@@ -58,6 +61,12 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
         else:
             for i in range(256):
                 m.write(L["Sprite_RAM"] + i, 0xF8 if i % 4 == 0 else 0)
+            if slot == state["slot"] and entry["id"] == DRY_BONES and len(frames) in STOMPS:
+                # Authored: the stomp Mario would give. This is what the game's own hit code does to Dry Bones (it does not
+                # die: Var5 = 9 and it stops); crumbling, reassembling and standing up again are then the game's routine.
+                m.write(L["Objects_Var5"] + slot, 9)
+                m.write(L["Objects_XVel"] + slot, 0)
+                stomped.append(len(frames))
 
     def after(slot: int):
         st, ident = m.read(L["Objects_State"] + slot), m.read(L["Level_ObjectID"] + slot)
@@ -102,11 +111,11 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
     if not frames:
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
-            "removed_by_game": natural}
+            "removed_by_game": natural, "authored_stomps_at_life_frame": stomped}
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int, level_name: str = w11.LEVEL) -> dict:
+        rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -202,6 +211,20 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         head = render(0)
         head.save(gif, format="GIF", save_all=True, append_images=(render(g) for g in indexes[1:]),
                   duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
+        stacked = None
+        if stack > 1:
+            # The panorama is very wide, so a viewer scales it down until little is seen to move: the same frames cut into
+            # `stack` strips laid one under another (every part of the level is shown; nothing is added).
+            def strips(g: int) -> Image.Image:
+                full = render(g).convert("RGB")
+                w = -(-full.width // stack)
+                out = Image.new("RGB", (w, full.height * stack))
+                for n in range(stack):
+                    out.paste(full.crop((n * w, 0, min(full.width, (n + 1) * w), full.height)), (0, n * full.height))
+                return out.quantize(palette=quant, dither=Image.Dither.NONE)
+            stacked = output / f"{level_name}_enemies_panorama_stacked.gif"
+            strips(0).save(stacked, format="GIF", save_all=True, append_images=(strips(g) for g in indexes[1:]),
+                           duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
         for g in (0, total // 3):
             render(g).convert("RGB").save(output / f"still_{g:04d}.png")
         names = {v: k[4:] for k, v in sorted(worker.assembly.constants.items(), reverse=True)
@@ -221,7 +244,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "loop_frames": total,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
                         "panorama; the game has no such respawn. Movement before that is the game's",
-            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "gif_bytes": gif.stat().st_size}
+            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "stacked_gif": stacked.name if stacked else None, "gif_bytes": gif.stat().st_size}
         (report / "asset_enemies.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
         return summary
     finally:
@@ -238,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--seed-from", type=Path, help="Capture folder with seed.txt (the run's random decorations)")
     p.add_argument("--every", type=int, default=2)
+    p.add_argument("--stack", type=int, default=0, help="Also write the panorama cut into this many strips laid one under another")
     p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
@@ -245,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
