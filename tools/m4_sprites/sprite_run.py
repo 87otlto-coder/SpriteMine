@@ -48,6 +48,12 @@ STAGE_SCRIPT = "600:"
 FORCED_STATES = (3, 5, 6, 7, 8)
 STATE_OBJECTS = (114, 115, 116, 108, 109, 110, 111, 128, 112, 113, 63, 124, 122, 123, 126, 85, 134, 130,
                  135, 129, 64, 173, 51)
+# Several score popups can be on screen at once and share one routine, so their sprites cannot be told
+# apart into one popup per pose; they are not shown as poses.
+NOT_SHOWN_ROUTINES = ("Score_",)
+# A pose seen this few times and never compared with the screen is more likely a transition frame
+# (an object half drawn between two poses) than a pose, so it is counted and not shown.
+SINGLE_SIGHTING = 2
 STATE_SCRIPT, FORCE_AFTER = "260:", 60
 STATE_NAMES = {0: "empty", 1: "init", 2: "normal", 3: "shelled", 4: "held", 5: "kicked", 6: "killed",
                7: "squashed", 8: "poof death"}
@@ -296,7 +302,7 @@ def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 
 
 
 def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict,
-                  spans: list | None = None) -> list[dict]:
+                  spans: list | None = None) -> tuple[list[dict], dict]:
     """One sheet of poses per owner, a catalogue and an index page."""
     owners: dict = {}
     for (owner, _), pose in library.items():
@@ -307,11 +313,18 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
     for span in spans or []:
         chains.setdefault((span["key"][0], span["run"], span["key"][1]), []).append(span)
     catalogue = []
-    forced_only = 0
+    not_shown = {"forced_state_poses": 0, "unconfirmed_single_sightings": 0, "routine_poses": 0, "routines": []}
     groups = []
     for owner, found in sorted(owners.items(), key=lambda item: (item[0][0], str(item[0][1]))):
+        if owner[0] == "routine" and str(owner[1]).startswith(NOT_SHOWN_ROUTINES):
+            not_shown["routine_poses"] += len(found)
+            not_shown["routines"].append(owner[1])
+            continue
         kept = [p for p in found if not only_forced(p)]
-        forced_only += len(found) - len(kept)
+        not_shown["forced_state_poses"] += len(found) - len(kept)
+        single = [p for p in kept if p["seen"] <= SINGLE_SIGHTING and not p["checked"]]
+        kept = [p for p in kept if p not in single]
+        not_shown["unconfirmed_single_sightings"] += len(single)
         sets = tile_sets(kept, chr_rom)
         for number, group in enumerate(sets, 1):
             groups.append((owner, group, f" (tile set {number} of {len(sets)})" if len(sets) > 1 else ""))
@@ -371,7 +384,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         "small{font-weight:normal}</style><h1>SMB3 sprites captured by owner</h1>"
         "<p>A pose is what the game drew for one object or routine in one frame. It is not claimed to be "
         "a complete character.</p>" + rows, encoding="utf-8")
-    return catalogue
+    return catalogue, not_shown
 
 
 def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, files: dict, exe: Path,
@@ -400,7 +413,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
     names = {value: name[4:] for name, value in sorted(assembly.constants.items(), reverse=True)
              if name.startswith("OBJ_") and 0 <= value <= 0xD6}
     output.mkdir(parents=True)
-    catalogue = write_library(library, output, rom.chr, rgb_profile.read_bytes(), names, spans)
+    catalogue, not_shown = write_library(library, output, rom.chr, rgb_profile.read_bytes(), names, spans)
 
     placed: set = set()
     for path in levels.glob("world*/*.json"):
@@ -427,7 +440,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         "routines_captured": sorted(c["name"] for c in catalogue if c["owner"] == "routine"),
         "player_suits_captured": sorted(c["name"] for c in catalogue if c["owner"] == "player"),
         "poses": sum(len(c["poses"]) for c in catalogue if c["owner"] != "wrong_bank"),
-        "forced_state_poses_not_shown": forced_only,
+        "poses_not_shown": not_shown,
         "wrong_bank_poses": sum(len(c["poses"]) for c in catalogue if c["owner"] == "wrong_bank"),
         "fragment_poses_left_out": sum(c["fragments_left_out"] for c in catalogue),
         "wrong_bank_objects": sorted(c["name"] for c in catalogue if c["owner"] == "wrong_bank"),
