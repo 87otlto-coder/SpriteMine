@@ -38,7 +38,9 @@ LAND_LEVEL, WATER_LEVEL = "W101L", "W301L"
 # spare RAM, so the game's own spawn code and draw routines run for them. They show what an
 # object draws, not where the game places it.
 STAGE_LIST_ADDRESS = 0x7800    # above World 1-1's tile memory, which ends below 0x7300
-STAGE_BATCHES = ((0x81, 0x53, 0xD5, 0xB6, 0x2E, 0x08),)
+# One object per run: each one asks the game for its own sprite tile bank, and two in one run would
+# overwrite each other's.
+STAGE_BATCHES = ((0x81,), (0x53,), (0xD5,), (0xB6,), (0x2E,), (0x08,))
 STAGE_SCRIPT = "600:"
 # Enemies that can be stomped, kicked or killed. Each is staged six times; one stays as it is and the
 # others are put into Objects_State 3, 5, 6, 7 and 8 once they have spawned, so the game's own code for
@@ -170,10 +172,13 @@ class Worker:
                     present[(owner, slot if slot < 8 else sum(1 for k in present if k[0] == owner))] = (key[1], state)
                     if key not in found:
                         found[key] = {"sprites": pose, "seen": 0, "run": job["id"], "frame": record.frame,
-                                      "checked": 0, "wrong": 0, "colours": {}, "states": {}, "shape": key[1]}
+                                      "checked": 0, "wrong": 0, "colours": {}, "states": {}, "forced": {},
+                                      "shape": key[1]}
                     found[key]["seen"] += 1
                     if state is not None:
                         found[key]["states"][state] = found[key]["states"].get(state, 0) + 1
+                        if job.get("force") and state in FORCED_STATES:
+                            found[key]["forced"][state] = found[key]["forced"].get(state, 0) + 1
                     version = tuple(sorted((s[0], s[1], s[5]) for s in pose))
                     found[key]["colours"].setdefault(version, [0, pose])[0] += 1
                     compared = sum(counts[i][0] for i in where if i in counts)
@@ -210,12 +215,21 @@ def merge(library: dict, found: dict) -> None:
             library[key]["wrong"] += pose["wrong"]
             for state, count in pose["states"].items():
                 library[key]["states"][state] = library[key]["states"].get(state, 0) + count
+            for state, count in pose["forced"].items():
+                library[key]["forced"][state] = library[key]["forced"].get(state, 0) + count
             for version, (seen, pictured) in pose["colours"].items():
                 library[key]["colours"].setdefault(version, [0, pictured])[0] += seen
             library[key]["runs"].add(pose["run"])
         else:
             library[key] = dict(pose, runs={pose["run"]}, states=dict(pose["states"]),
+                                forced=dict(pose["forced"]),
                                 colours={v: list(entry) for v, entry in pose["colours"].items()})
+
+
+def step_of(span: dict, run: str, index: dict) -> dict:
+    forced = run.startswith("states_") and span["state"] in FORCED_STATES
+    return {"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"],
+            "forced_state": forced}
 
 
 def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 600, keep: int = 3) -> list[dict]:
@@ -234,7 +248,7 @@ def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 
         for span in sorted(spans, key=lambda s: s["start"]) + [None]:
             if span is not None and span["shape"] in index and (at is None or span["start"] == at):
                 begun = span["start"] if begun is None else begun
-                steps.append({"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"]})
+                steps.append(step_of(span, run, index))
                 at = span["start"] + span["frames"]
                 continue
             if len({s["pose"] for s in steps}) > 1:
@@ -244,12 +258,14 @@ def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 
                         break
                     cut.append(step)
                     total += step["frames"]
-                out.append({"run": run, "slot": slot, "first_frame": begun, "frames": total, "steps": cut})
+                out.append({"run": run, "slot": slot, "first_frame": begun, "frames": total, "steps": cut,
+                            "includes_forced_state": any(s["forced_state"] for s in cut)})
             steps, at, begun = [], None, None
             if span is not None and span["shape"] in index:
                 begun, at = span["start"], span["start"] + span["frames"]
-                steps.append({"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"]})
-    out.sort(key=lambda s: (-len({x["pose"] for x in s["steps"]}), -s["frames"], s["run"]))
+                steps.append(step_of(span, run, index))
+    out.sort(key=lambda s: (s["includes_forced_state"], -len({x["pose"] for x in s["steps"]}), -s["frames"],
+                            s["run"]))
     for sequence in out[:keep]:
         for step in sequence["steps"]:
             step["object_state"] = STATE_NAMES.get(step["object_state"], step["object_state"])
@@ -298,6 +314,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
                        "runs": len(p["runs"]), "sheet_rect": rects.get(n),
                        "object_states": {STATE_NAMES.get(s, str(s)): c for s, c in sorted(p["states"].items())},
+                       "object_states_forced": {STATE_NAMES[s]: c for s, c in sorted(p["forced"].items())},
                        "screen_pixels_checked": p["checked"], "screen_pixels_wrong": p["wrong"],
                        "colour_versions": [{"times_seen": n, "colours": [list(s[5]) for s in pictured]}
                                            for n, pictured in sorted(p["colours"].values(), key=lambda v: -v[0])],
