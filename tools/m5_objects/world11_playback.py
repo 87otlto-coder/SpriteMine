@@ -3,27 +3,35 @@
 Input is the capture folder written by ``world11_objects.py`` (a scripted normal-play run in headless
 MesenCE). For every recorded frame it draws
 
-* the decoded terrain (the level builder's map image) cropped at the camera the game had on that frame;
-* every hardware sprite the game had in sprite memory on that frame, rebuilt from CHR ROM tiles with
-  the palettes of that frame, first sprite in memory on top, eight per line, behind-background flag
-  honoured. That includes Mario and run-time effects as well as enemies.
+* the decoded terrain, drawn with the background pattern pages the game had on that frame (this is
+  what animates the question blocks) and the tile memory of the latest snapshot at or before the frame
+  (the capture saves tile memory every 150 frames, so blocks Mario hit show up to 150 frames late);
+* the hardware sprites the game had in sprite memory on that frame, rebuilt from CHR ROM tiles with
+  that frame's palettes, first sprite in memory on top, behind-background flag honoured.
+
+Views: ``camera`` is the game's 256-pixel window scrolling over the map; ``panorama`` is the whole
+map with a fixed camera, so enemies are seen moving across the level. ``--hide-mario`` leaves out the
+sprites drawn by the player routine; the panorama draws only sprites owned by object slots (enemies,
+items, plants, block bounces), so Mario, score popups and other effects are not in it.
 
 Movement is **captured from one scripted run**. Nothing here is a decoded movement rule: each object's
-position and pose on each frame is what the game drew in that run. Enemies that were stomped, hit or
-killed by the run's star power show that.
+position and pose on each frame is what the game's own code produced in that run. It still depends on
+what Mario did in the run: stomped or star-killed enemies, and plants that hide when he stands near.
 
-On the frames where the capture also saved the emulator's screen (every 24th), the rebuilt picture is
-compared with it, so the accuracy of the replay is measured rather than assumed.
+On the frames where the capture also saved the emulator's screen (every 24th), the camera view is
+rebuilt and compared with it, so the accuracy is measured rather than assumed.
 
 Everything written is game data and stays private.
 """
 from __future__ import annotations
 
 import argparse
-import html
+import csv
 import json
+import shutil
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -32,40 +40,79 @@ sys.path.insert(0, str(HERE.parent / "m4_levels"))
 sys.path.insert(0, str(HERE.parent / "m4_sprites"))
 sys.path.insert(0, str(HERE))
 
+import native_check  # noqa: E402
 import sprite_run  # noqa: E402
 import world11_objects as w11  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
 
 from spritemine import inventory, object_check as oc, sprite_capture as sp  # noqa: E402
 
 VIEW_H = 192            # playfield lines; the status bar below them is not rebuilt
 COMPARE_H = sp.COMPARE_PLAYFIELD
 LEFT, RIGHT = 16, 240   # columns compared: the outer 16 lag while the game scrolls
+ROWS, TILE_MEM = 27, native_check.TILE_MEM
 
 
-def render(record, chr_rom: bytes, rgb: bytes, base: Image.Image) -> tuple[Image.Image, set]:
-    """The camera view with the frame's sprites drawn on it. Also the set of (x, y) covered by sprites."""
+class Terrain:
+    """The decoded map drawn for a frame: tile snapshot and background pattern pages."""
+
+    def __init__(self, checker, level: dict, capture: Path, rows: list):
+        self.checker, self.level = checker, level
+        self.columns = len(level["tiles"][0])
+        self.snapshots = [(-1, self.grid((capture / "tile_mem.bin").read_bytes()))]
+        with (capture / "frames.csv").open(newline="") as handle:
+            for record in csv.DictReader(handle):
+                data = (capture / f"{record['capture']}_mem.bin").read_bytes()
+                self.snapshots.append((int(record["frame"]), self.grid(data)))
+        self.cache: dict = {}
+
+    def grid(self, memory: bytes):
+        if len(memory) != TILE_MEM:
+            raise ValueError("short tile memory dump")
+        return native_check.grid_from_tile_mem(memory, False, ROWS, self.columns, None)
+
+    def at(self, frame: int, banks: bytes) -> Image.Image:
+        index = max(i for i, (f, _) in enumerate(self.snapshots) if f <= frame)
+        pages = (banks[0], banks[0] + 1, banks[1], banks[1] + 1)
+        key = (index, pages)
+        if key not in self.cache:
+            shown = dict(self.level, grid=self.snapshots[index][1])
+            self.cache[key] = self.checker.renderer.image(shown, self.level["tileset"], pages).convert("RGBA")
+        return self.cache[key]
+
+
+def won_pixels(record, chr_rom: bytes, keep, limit_lines: bool) -> dict:
+    """(x, line) -> (colour index, attributes) of the sprite pixel that wins, as on the hardware."""
     won: dict = {}
     on_line = [0] * 512
     for i in sp.visible(record.oam):
+        if not keep(record, i):
+            continue
         y, tile, attributes, x = record.oam[4 * i:4 * i + 4]
         rows = sp.sprite_pixels(sp._tiles(chr_rom, sp.tile_offsets(record.banks, tile, len(chr_rom))), attributes)
         for r, row in enumerate(rows):
             line = y + 1 + r
             on_line[line] += 1
-            if on_line[line] > sp.SPRITES_PER_LINE or line >= VIEW_H:
+            if line >= VIEW_H or (limit_lines and on_line[line] > sp.SPRITES_PER_LINE):
                 continue
             for c, value in enumerate(row):
                 if value and 0 <= x + c < 256:
                     won.setdefault((x + c, line), (value, attributes))
-    image = base.copy()
-    pixels, backdrop = image.load(), tuple(rgb[(record.palette[0] & 0x3F) * 3:(record.palette[0] & 0x3F) * 3 + 3])
-    for (x, y), (value, attributes) in won.items():
-        if attributes & 0x20 and pixels[x, y][:3] != backdrop:
+    return won
+
+
+def draw(image: Image.Image, record, won: dict, rgb: bytes, origin: tuple[int, int]) -> None:
+    """Paint winning sprite pixels onto ``image``; ``origin`` is where screen (0, 0) lies on it."""
+    pixels = image.load()
+    backdrop = tuple(rgb[(record.palette[0] & 0x3F) * 3:(record.palette[0] & 0x3F) * 3 + 3])
+    for (x, line), (value, attributes) in won.items():
+        dest = (x + origin[0], line + origin[1])
+        if dest[0] >= image.width or dest[1] >= image.height:
+            continue
+        if attributes & 0x20 and pixels[dest][:3] != backdrop:
             continue                                    # behind the background
         colour = record.palette[16 + 4 * (attributes & 3) + value] & 0x3F
-        pixels[x, y] = (*rgb[colour * 3:colour * 3 + 3], 255)
-    return image, set(won)
+        pixels[dest] = (*rgb[colour * 3:colour * 3 + 3], 255)
 
 
 def compare(rendered: Image.Image, screen: bytes, covered: set) -> dict:
@@ -91,90 +138,201 @@ def play_range(rows: list, after_end: int = 180) -> tuple[int, int]:
     return rows[0].frame, rows[min(far + after_end, len(rows) - 1)].frame
 
 
+def clamp(row, terrain_size: tuple[int, int]) -> tuple[int, int]:
+    """Camera of a frame. ``row`` must be the previous frame's log row: the picture on screen was drawn
+    from the scroll registers the game had latched before the frame's own update (measured: one frame
+    behind)."""
+    return (max(0, min(row.camera_x, terrain_size[0] - 256)), max(0, min(row.camera_y, terrain_size[1] - VIEW_H)))
+
+
+def tracks(rows: list, poses: dict, names: dict, first: int, last: int) -> list[dict]:
+    """One track per object instance: what the game did with it, frame by frame."""
+    out = []
+    for inst in oc.instances([r for r in rows if first <= r.frame <= last]):
+        points = oc.track(rows, inst)
+        out.append({"slot": inst.slot, "id": inst.ident, "name": names.get(inst.ident, str(inst.ident)),
+                    "first_frame": inst.first_frame, "last_frame": inst.last_frame,
+                    "frames": [[f, x, y, s, poses.get((f, inst.slot))] for f, x, y, s in points]})
+    return out
+
+
+def trail_image(terrain: Image.Image, found: list[dict]) -> Image.Image:
+    """The map with each object's path: a line through its positions, a dot where it first appeared."""
+    image = terrain.copy()
+    marks = ImageDraw.Draw(image)
+    palette = [(255, 0, 0), (255, 255, 0), (255, 0, 255), (0, 255, 255), (255, 128, 0), (0, 0, 255)]
+    for n, track in enumerate(found):
+        spots = [(x + 8, y + 8) for _, x, y, state, _ in track["frames"] if state == 2]
+        if len(spots) > 1:
+            marks.line(spots, fill=palette[n % len(palette)] + (255,), width=1)
+        if spots:
+            marks.ellipse([spots[0][0] - 3, spots[0][1] - 3, spots[0][0] + 3, spots[0][1] + 3],
+                          outline=(255, 255, 255, 255))
+    return image
+
+
+class Lazy:
+    """A sequence of frames drawn only when saving reaches them (a full-map frame is 3.6 MB, and Pillow's PNG writer
+    needs a sequence with a length, not a generator)."""
+
+    def __init__(self, count: int, make):
+        self.count, self.make = count, make
+
+    def __len__(self) -> int:
+        return self.count
+
+    def __iter__(self):
+        return (self.make(n) for n in range(self.count))
+
+
 def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int) -> dict:
+        rgb_profile: Path, step: int, view: str, hide_mario: bool) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
-    worker = sprite_run.Worker(rom_path, output.parent / "_unused", files, Path(sys.executable), rgb_profile)
-    rgb = rgb_profile.read_bytes()
-    level_json = next(p for p in sorted(levels.glob("world*/*.json"))
-                      if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
-    terrain = Image.open(level_json.with_suffix(".png")).convert("RGBA")
-    rows = oc.parse_rows((capture / "objects.csv").read_text())
-    by_frame = {r.frame: r for r in rows}
-    first, last = play_range(rows)
-    known = w11.library_poses(json.loads((library / "catalogue.json").read_text("utf-8")), worker.rom.chr)
-    names = {value: name[4:] for name, value in sorted(worker.assembly.constants.items(), reverse=True)
-             if name.startswith("OBJ_") and 0 <= value <= 0xD6}
-    output.mkdir(parents=True)
-    report.mkdir(parents=True)
+    scratch = Path(tempfile.mkdtemp(prefix="playback-"))
+    try:
+        checker = native_check.Checker(rom_path, scratch, files, Path(sys.executable), rgb_profile)
+        worker = sprite_run.Worker(rom_path, scratch, files, Path(sys.executable), rgb_profile)
+        rgb = rgb_profile.read_bytes()
+        level_json = next(p for p in sorted(levels.glob("world*/*.json"))
+                          if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
+        level = json.loads(level_json.read_text("utf-8"))
+        rows = oc.parse_rows((capture / "objects.csv").read_text())
+        by_frame = {r.frame: r for r in rows}
+        scrolled = {f + 1: r for f, r in by_frame.items()}      # the row whose scroll the screen shows
+        first, last = play_range(rows)
+        terrain = Terrain(checker, level, capture, rows)
+        catalogue = json.loads((library / "catalogue.json").read_text("utf-8"))
+        known = w11.library_poses(catalogue, worker.rom.chr)
+        names = {value: name[4:] for name, value in sorted(worker.assembly.constants.items(), reverse=True)
+                 if name.startswith("OBJ_") and 0 <= value <= 0xD6}
+        routines = worker.routines
 
-    frames, delays, data = [], [], []
-    totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
-    compared = 0
-    recorded = 0
-    for record in sp.parse((capture / "sprites.bin").read_bytes()):
-        row = by_frame.get(record.frame)
-        if row is None or not first <= record.frame <= last:
-            continue
-        recorded += 1
-        cx = max(0, min(row.camera_x, terrain.width - 256))
-        cy = max(0, min(row.camera_y, terrain.height - VIEW_H))
-        base = terrain.crop((cx, cy, cx + 256, cy + VIEW_H))
-        image, covered = render(record, worker.rom.chr, rgb, base)
-        if record.screen is not None:
-            result = compare(image, record.screen, covered)
-            for k, v in result.items():
+        def is_mario(record, i):
+            slot, _, where = record.owners[i]
+            return slot == sp.NOT_AN_OBJECT and routines.at(where) == "Player_Draw"
+
+        if view == "panorama":
+            def keep(record, i):
+                return record.owners[i][0] < 8             # sprites owned by an object slot only
+        elif hide_mario:
+            def keep(record, i):
+                return not is_mario(record, i)
+        else:
+            def keep(record, i):
+                return True
+
+        records = [r for r in sp.parse((capture / "sprites.bin").read_bytes())
+                   if first <= r.frame <= last and r.frame in by_frame]
+        picked = records[::step]
+        size = terrain.at(records[0].frame, records[0].banks).size
+        quant = Image.new("P", (1, 1))
+        quant.putpalette(list(rgb[:192]) + [0] * 576)
+
+        totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
+        compared = 0
+        poses: dict = {}
+        data = []
+
+        def frame_image(record):
+            row = by_frame[record.frame]
+            base = terrain.at(record.frame, record.banks)
+            cx, cy = clamp(scrolled.get(record.frame, row), size)
+            if view == "panorama":
+                image = base.copy()
+                draw(image, record, won_pixels(record, worker.rom.chr, keep, False), rgb, (cx, cy))
+            else:
+                image = base.crop((cx, cy, cx + 256, cy + VIEW_H))
+                draw(image, record, won_pixels(record, worker.rom.chr, keep, True), rgb, (0, 0))
+            return image.convert("RGB").quantize(palette=quant, dither=Image.Dither.NONE)
+
+        # Accuracy: the camera view with every sprite, on the frames that have the emulator's screen.
+        for record in records:
+            if record.screen is None:
+                continue
+            row = by_frame[record.frame]
+            cx, cy = clamp(scrolled.get(record.frame, row), size)
+            image = terrain.at(record.frame, record.banks).crop((cx, cy, cx + 256, cy + VIEW_H))
+            won = won_pixels(record, worker.rom.chr, lambda r, i: True, True)
+            draw(image, record, won, rgb, (0, 0))
+            for k, v in compare(image, record.screen, set(won)).items():
                 totals[k] += v
             compared += 1
-        objects = []
-        for owner, pose, entries in sp.poses(record, worker.rom.chr, worker.routines, worker.needed):
-            if owner[0] != "object":
-                continue
-            slot = record.owners[entries[0]][0]
-            state, ident, x, y = row.slots[slot]
-            library_pose = known.get((owner[1], sp.shape(pose, worker.rom.chr)))
-            objects.append({"slot": slot, "id": owner[1], "name": names.get(owner[1], str(owner[1])),
-                            "state": state, "x": x, "y": y,
-                            "library_pose": library_pose[2] if library_pose else None})
-        data.append({"frame": record.frame, "camera_x": row.camera_x, "camera_y": row.camera_y,
-                     "mario_x": row.mario_x, "mario_y": row.mario_y, "objects": objects})
-        if (recorded - 1) % step == 0:
-            frames.append(image.convert("RGB"))
-            delays.append(round(step * 1000 / sp.FRAME_RATE))
-    gif, apng = output / "world11_playback.gif", output / "world11_playback.png"
-    frames[0].save(apng, format="PNG", save_all=True, append_images=frames[1:], duration=delays, loop=0)
-    frames[0].save(gif, format="GIF", save_all=True, append_images=frames[1:],
-                   duration=sp.gif_delays(delays), loop=0, optimize=False)
-    (output / "frames.json").write_text(json.dumps(data, separators=(",", ":")), "utf-8")
-    sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
-    summary = {
-        "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
-        "labels": {"terrain": "decoded (level builder map, fixed background palette)",
-                   "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
-                   "movement": "captured from one scripted run, not decoded movement rules"},
-        "first_frame": first, "last_frame": last, "frames_rebuilt": recorded,
-        "frames_in_animation": len(frames), "every_nth_frame": step,
-        "frames_compared_with_screen": compared,
-        "pixels_compared": sprite_total + terrain_total,
-        "sprite_pixels_compared": sprite_total, "sprite_pixels_equal": totals["sprite_equal"],
-        "terrain_pixels_compared": terrain_total, "terrain_pixels_equal": totals["terrain_equal"],
-        "gif_bytes": gif.stat().st_size, "apng_bytes": apng.stat().st_size,
-    }
-    (report / "world11_playback.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
+
+        for record in records:
+            row = by_frame[record.frame]
+            objects = []
+            for owner, pose, entries in sp.poses(record, worker.rom.chr, routines, worker.needed):
+                if owner[0] != "object":
+                    continue
+                slot = record.owners[entries[0]][0]
+                state, ident, x, y = row.slots[slot]
+                library_pose = known.get((owner[1], sp.shape(pose, worker.rom.chr)))
+                number = library_pose[2] if library_pose else None
+                poses[(record.frame, slot)] = number
+                objects.append({"slot": slot, "id": owner[1], "name": names.get(owner[1], str(owner[1])),
+                                "state": state, "x": x, "y": y, "library_pose": number})
+            data.append({"frame": record.frame, "camera_x": row.camera_x, "camera_y": row.camera_y,
+                         "mario_x": row.mario_x, "mario_y": row.mario_y, "objects": objects})
+
+        output.mkdir(parents=True)
+        report.mkdir(parents=True)
+        delay = round(step * 1000 / sp.FRAME_RATE)
+        delays = [delay] * len(picked)
+        stem = f"world11_{view}" + ("_no_mario" if hide_mario and view == "camera" else "")
+        gif, apng = output / f"{stem}.gif", output / f"{stem}.png"
+        frames = (frame_image(r) for r in picked)
+        head = next(frames)
+        head.save(gif, format="GIF", save_all=True, append_images=frames, duration=sp.gif_delays(delays),
+                  loop=0, optimize=False)
+        rest = Lazy(len(picked) - 1, lambda n: frame_image(picked[n + 1]).convert("RGB"))
+        frame_image(picked[0]).convert("RGB").save(apng, format="PNG", save_all=True, append_images=rest,
+                                                   duration=delays, loop=0)
+        (output / "frames.json").write_text(json.dumps(data, separators=(",", ":")), "utf-8")
+        found = tracks(rows, poses, names, first, last)
+        (output / "tracks.json").write_text(json.dumps(found, separators=(",", ":")), "utf-8")
+        trail_image(terrain.at(records[0].frame, records[0].banks), found).save(output / "enemy_tracks.png")
+        sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
+        summary = {
+            "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(), "view": view,
+            "hide_mario": hide_mario or view == "panorama",
+            "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
+                       "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
+                       "movement": "captured from one scripted run, not decoded movement rules"},
+            "first_frame": first, "last_frame": last, "frames_rebuilt": len(records),
+            "frames_in_animation": len(picked), "every_nth_frame": step,
+            "terrain_variants_rendered": len(terrain.cache), "tile_memory_snapshots": len(terrain.snapshots),
+            "object_tracks": len(found),
+            "frames_compared_with_screen": compared, "pixels_compared": sprite_total + terrain_total,
+            "sprite_pixels_compared": sprite_total, "sprite_pixels_equal": totals["sprite_equal"],
+            "terrain_pixels_compared": terrain_total, "terrain_pixels_equal": totals["terrain_equal"],
+            "gif_bytes": gif.stat().st_size, "apng_bytes": apng.stat().st_size,
+        }
+        (report / f"{stem}.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
+        write_page(output, stem, summary, view)
+        return summary
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def write_page(output: Path, stem: str, s: dict, view: str) -> None:
     (output / "index.html").write_text(
         "<!doctype html><meta charset=\"utf-8\"><title>World 1-1 playback (private)</title>"
-        "<style>body{font:14px sans-serif;background:#789;color:#fff}img{image-rendering:pixelated;zoom:3}</style>"
-        "<h1>SMB3 World 1-1: replay of one scripted run</h1>"
-        "<p><b>Labels.</b> Terrain: decoded from the ROM, drawn with a fixed background palette (animated tiles, "
-        "broken blocks and collected coins are not shown). Sprites: captured from the game on every frame, including "
-        "Mario and effects. <b>Movement is captured from one scripted run (with star power), not decoded movement "
-        "rules.</b></p>"
-        f"<p>{recorded} frames from {first} to {last}. Compared with {compared} emulator screens: "
-        f"{totals['sprite_equal']}/{sprite_total} sprite pixels and {totals['terrain_equal']}/{terrain_total} "
-        "terrain pixels equal.</p><img src=\"world11_playback.gif\">", encoding="utf-8")
-    return summary
+        "<style>body{font:14px sans-serif;background:#789;color:#fff}img{image-rendering:pixelated}"
+        ".wide{overflow-x:auto;background:#000}.wide img{display:block}</style>"
+        f"<h1>SMB3 World 1-1: replay of one scripted run ({view})</h1>"
+        "<p><b>Labels.</b> Terrain: decoded from the ROM, drawn with the background pattern pages the game had on each "
+        "frame (animated question blocks) and tile memory snapshots every 150 frames (blocks Mario hit appear up to 150 "
+        "frames late). Sprites: captured from the game on every frame. <b>Movement is captured from one scripted run "
+        "(with star power), not decoded movement rules.</b> Mario and effects are not in the panorama.</p>"
+        f"<p>{s['frames_rebuilt']} frames from {s['first_frame']} to {s['last_frame']}, every {s['every_nth_frame']} "
+        f"shown. The camera view compared with {s['frames_compared_with_screen']} emulator screens: "
+        f"{s['sprite_pixels_equal']}/{s['sprite_pixels_compared']} sprite pixels and "
+        f"{s['terrain_pixels_equal']}/{s['terrain_pixels_compared']} terrain pixels equal.</p>"
+        f"<div class=\"wide\"><img src=\"{stem}.gif\"></div>"
+        "<h2>Paths of every object the game created (line: positions in normal state; ring: first position)</h2>"
+        "<div class=\"wide\"><img src=\"enemy_tracks.png\"></div>", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -186,14 +344,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("output", type=Path, help="New private directory")
     p.add_argument("report", type=Path, help="New private directory")
     p.add_argument("--rgb-profile", type=Path, required=True)
-    p.add_argument("--every", type=int, default=1, help="Keep every Nth frame in the animation (default all)")
+    p.add_argument("--view", choices=("camera", "panorama"), default="panorama")
+    p.add_argument("--hide-mario", action="store_true", help="Camera view: leave out the player routine's sprites")
+    p.add_argument("--every", type=int, default=2, help="Keep every Nth frame in the animation (default 2)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.capture, a.output, a.report, files, a.rgb_profile, a.every)
+        summary = run(a.rom, a.levels, a.library, a.capture, a.output, a.report, files, a.rgb_profile, a.every,
+                      a.view, a.hide_mario)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"world11_playback: {exc}", file=sys.stderr)
         return 2

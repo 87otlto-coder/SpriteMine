@@ -179,25 +179,39 @@ How the page is labelled:
 - The `star` key changes Mario's survival, so what happens to enemies he touches is not play as a
   person would play it.
 
-### Animated replay prototype (`tools/m5_objects/world11_playback.py`)
+### Animated replay (`tools/m5_objects/world11_playback.py`)
 
-Replays the run captured above as an animation (`world11_playback.gif`, `.png` as APNG, and
-`frames.json`). No emulator is needed: it reads the capture folder. Each frame is the decoded terrain
-cropped at the game's camera on that frame, with every hardware sprite the game had in sprite memory
-on that frame drawn over it from CHR ROM tiles and that frame's palettes (first sprite on top, eight
-per line, behind-background flag honoured). That includes Mario and effects. `frames.json` lists per
-frame the camera, Mario, and each object slot's id, state, position and library pose number.
+Replays the run captured above as an animation. No emulator is needed: it reads the capture folder.
+`--view panorama` (default) shows the whole map with a fixed camera and only the sprites owned by
+object slots (enemies, plants, items, block bounces), so Mario, score popups and other effects are
+left out; `--view camera` is the scrolling 256-pixel window, and `--hide-mario` leaves out the player
+routine's sprites. Outputs: a GIF and an APNG, `frames.json` (per frame: camera, Mario, each object's
+id, state, position and library pose number), `tracks.json` (one track per object instance), and
+`enemy_tracks.png` (each object's path on the map).
 
-**Movement is captured from one scripted run (with star power), not decoded movement rules.**
+How a frame is built:
 
-Measured against the emulator's screen on 70 saved frames (columns 16 to 239, lines 0 to 175):
+- Terrain: the decoded map drawn with the background pattern pages the game had on that frame, which
+  is what animates the question blocks and coins, and the tile memory of the latest snapshot at or
+  before the frame. The capture saves tile memory every 150 frames, so a block Mario hit appears up
+  to 150 frames late.
+- Sprites: every hardware sprite the game had in sprite memory, rebuilt from CHR ROM tiles with that
+  frame's palettes, first sprite on top, behind-background flag honoured.
+- Camera: the picture on screen is drawn from the scroll registers latched before the frame's own
+  update, so a frame uses the previous frame's camera (found by measurement: one frame behind).
+
+**Movement is what the game's own code did in one scripted run (with star power).** It is not authored
+and not a decoded rule, but it depends on what Mario did: stomped or star-killed enemies, and plants that
+hide when he stands near their pipe. A different key sequence gives different movement.
+
+Measured against the emulator's screen on 70 saved frames (columns 16 to 239, lines 0 to 175, camera view
+with every sprite):
 
 | Pixels | Equal |
 | --- | --- |
-| Covered by a sprite: 33,464 | 32,528 (97.2%) |
-| Terrain: 2,726,216 | 2,572,979 (94.4%) |
+| Covered by a sprite: 33,464 | 33,464 (100%) |
+| Terrain: 2,726,216 | 2,725,632 (99.98%) |
 
-The terrain differences seen so far are the question blocks, which the game animates and the
-decoded map draws in one state, and blocks Mario hit. The status bar (below line 192) is not rebuilt.
-Not decoded: any rule that says where an enemy walks, turns or jumps; all movement shown is what
-the game did in this run, so it changes if the keys change.
+Not covered: the status bar; tile changes between snapshots; the 8-sprites-per-line limit is not applied
+in the panorama; the panorama shows an object only while it was on screen, because that is when the game
+drew it.
