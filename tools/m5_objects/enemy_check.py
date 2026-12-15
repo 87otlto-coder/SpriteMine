@@ -177,30 +177,6 @@ def finish(live: dict) -> dict:
             "frames_skipped_cpu_error": live.get("cpu_errors", 0)}
 
 
-def replay_movie(worker: sprite_run.Worker, movie: Path, work: Path) -> Path:
-    """Replay an unpacked MesenCE movie (Input.txt and SaveState.mss) and log RAM for the checks."""
-    import os
-    import subprocess
-    labels = {**worker.assembly.constants, **worker.assembly.labels}
-    work.mkdir(parents=True)
-    (work / "replay.nes").write_bytes(worker.rom.image)
-    folder = work / "movie_run"
-    folder.mkdir()
-    env = dict(os.environ, SM_DIR=str(folder), SM_MOVIE=str(movie), SM_EVERY=30,
-               SM_OBJ_STATE=labels["Objects_State"], SM_OBJ_IDS=labels["Level_ObjectID"],
-               SM_OBJ_X=labels["Objects_X"], SM_OBJ_XHI=labels["Objects_XHi"],
-               SM_OBJ_Y=labels["Objects_Y"], SM_OBJ_YHI=labels["Objects_YHi"])
-    env = {k: str(v) for k, v in env.items()}
-    command = [str(worker.exe), "--testRunner", "--timeout=120", "--doNotSaveSettings",
-               str(HERE / "movie_replay.lua"), str(work / "replay.nes")]
-    result = subprocess.run(command, env=env, cwd=str(Path(worker.exe).parent), capture_output=True, timeout=200,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    done = folder / "done.txt"
-    if result.returncode or not done.is_file():
-        raise RuntimeError(f"movie replay failed (exit {result.returncode})")
-    return folder
-
-
 def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe: Path, rgb_profile: Path,
         capture: Path | None, star: bool = True, movie: Path | None = None) -> dict:
     if report.exists():
@@ -212,7 +188,11 @@ def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe
     if capture is None and movie is not None:
         if work.exists():
             raise FileExistsError(f"Refusing to overwrite: {work}")
-        capture = replay_movie(worker, movie, work)
+        work.mkdir(parents=True)
+        (work / "replay.nes").write_bytes(worker.rom.image)
+        level_json = next(p for p in sorted(levels.glob("world*/*.json"))
+                          if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
+        capture = w11.movie_capture(worker, level_json, json.loads(level_json.read_text("utf-8")), work, movie)
     if capture is None:
         if work.exists():
             raise FileExistsError(f"Refusing to overwrite: {work}")

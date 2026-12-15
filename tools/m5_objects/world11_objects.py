@@ -96,6 +96,14 @@ def capture_run(worker: sprite_run.Worker, level_json: Path, level: dict, work: 
     return work / job["id"]
 
 
+def movie_capture(worker: sprite_run.Worker, level_json: Path, level: dict, work: Path, movie: Path) -> Path:
+    """Replay a human run (unpacked MesenCE movie) with the same logs as ``capture_run``; Mario is not scripted."""
+    job = {"id": "w101_movie", "level": level_json, "objects": level["object_lists"][0]["prg_offset"],
+           "script": "1:", "suit": 0, "object_log": True, "ram_log": True, "movie": str(movie)}
+    native_check.capture(worker.exe, work / "replay.nes", work / job["id"], worker.settings(job))
+    return work / job["id"]
+
+
 def measure(worker: sprite_run.Worker, folder: Path, rows: list) -> dict:
     """Poses and sprite-to-position offsets of objects seen standing still in their normal state."""
     by_frame = {r.frame: r for r in rows}

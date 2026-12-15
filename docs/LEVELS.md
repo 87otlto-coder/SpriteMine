@@ -318,5 +318,10 @@ the timers skipped, as the game does), the Goomba is exact on all 922 frames in 
 exact. The star run is unchanged. The Goomba is therefore decoded; the earlier discrepancy was a limit of the check's
 starting state, not of the routine. Jason's block-bounce guess was not it: the data pointed to the leaf.
 
-What is still not covered: the movie gives no screen frames, sprite capture or tile snapshots beyond WRAM every 30
-frames, so the animated panorama is not rebuilt from this run.
+The replay now runs inside `capture_level.lua` (`SM_MOVIE`), so it writes the same logs as a scripted run: sprites,
+screens every 24 frames, WRAM every 150 frames. `world11_objects.movie_capture` drives it.
+
+Animated panorama of the human run: `world11_playback.py --view panorama --drive sim_positions.json` on that capture.
+3,282 frames rebuilt (581 to 3953, every second frame in the GIF), enemy positions from the game's routines (largest
+shift from the capture 0 px), poses captured, terrain decoded. Camera view check against 137 emulator screens: 80,874
+of 81,018 sprite pixels and 5,316,470 of 5,320,070 terrain pixels equal. Mario is not drawn.

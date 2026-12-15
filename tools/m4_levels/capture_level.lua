@@ -31,6 +31,23 @@ for count, keys in (os.getenv("SM_INPUT") or ""):gmatch("(%d+):([^;]*)") do
     script[#script + 1] = { tonumber(count), keys }
 end
 if #script > 0 then suit, queue_suit = number("SM_SUIT"), number("SM_QUEUE_SUIT") end
+-- SM_MOVIE=<folder with Input.txt and SaveState.mss, i.e. an unpacked MesenCE movie>: load that savestate (from a
+-- CPU exec callback, the only place Mesen allows it) and feed the logged buttons instead of the script, so a
+-- human run is replayed with all the usual logs. The headless runner has no movie command.
+local movie_dir = os.getenv("SM_MOVIE")
+local movie_inputs, movie_state, movie_polls, movie_loaded = {}, nil, 0, false
+if movie_dir then
+    local handle = assert(io.open(movie_dir .. "/SaveState.mss", "rb")); movie_state = handle:read("a"); handle:close()
+    local names = { "up", "down", "left", "right", "start", "select", "b", "a" }
+    for line in io.lines(movie_dir .. "/Input.txt") do
+        local p1 = line:match("^|..|(........)|")
+        if p1 then
+            local pressed = {}
+            for i = 1, 8 do if p1:sub(i, i) ~= "." then pressed[names[i]] = true end end
+            movie_inputs[#movie_inputs + 1] = pressed
+        end
+    end
+end
 local waypoints = {}
 for x, y in assert(os.getenv("SM_PATH")):gmatch("(%-?%d+),(%-?%d+)") do
     waypoints[#waypoints + 1] = { tonumber(x), tonumber(y) }
@@ -106,7 +123,23 @@ end
 
 local presses = { {200, 6, "start"}, {300, 6, "start"}, {620, 4, "right"},
                   {700, 4, "right"}, {780, 4, "up"}, {860, 6, "a"} }
+local movie_handle
+if movie_dir then
+    movie_handle = emu.addMemoryCallback(function()
+        if movie_loaded or frame < 10 then return end
+        movie_loaded = true
+        assert(emu.loadSavestate(movie_state))
+        emu.removeMemoryCallback(movie_handle, emu.callbackType.exec, 0x8000, 0xFFFF)
+    end, emu.callbackType.exec, 0x8000, 0xFFFF)
+end
 emu.addEventCallback(function()
+    if movie_dir then
+        if movie_loaded then
+            movie_polls = movie_polls + 1
+            emu.setInput(movie_inputs[movie_polls] or {}, 0)
+        end
+        return
+    end
     local keys = emu.getInput(0)
     for name in pairs(keys) do keys[name] = false end
     for _, p in ipairs(presses) do
@@ -384,7 +417,7 @@ emu.addEventCallback(function()
         index:write(string.format("%d,%s,%d,%d,%d\n", frame, name,
             read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC), read(RASTER)))
     end
-    if finished_script then finish("path complete") end
+    if finished_script or (movie_dir and movie_polls >= #movie_inputs) then finish("path complete") end
     if px ~= nil and target == #waypoints and px == waypoints[target][1] and py == waypoints[target][2] then
         finished_at = finished_at or frame
         if frame >= finished_at + 2 * every then finish("path complete") end

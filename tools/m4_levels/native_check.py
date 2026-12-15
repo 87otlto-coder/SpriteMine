@@ -78,9 +78,9 @@ def compare_grids(built: list, native: list, skip) -> dict:
 def capture(exe: Path, rom: Path, folder: Path, settings: dict) -> None:
     folder.mkdir(parents=True)
     env = dict(os.environ, SM_DIR=str(folder), **{k: str(v) for k, v in settings.items()})
-    command = [str(exe), "--testRunner", "--timeout=90", "--doNotSaveSettings",
+    command = [str(exe), "--testRunner", "--timeout=180", "--doNotSaveSettings",
                str(HERE / "capture_level.lua"), str(rom)]
-    result = subprocess.run(command, env=env, cwd=str(exe.parent), capture_output=True, timeout=120,
+    result = subprocess.run(command, env=env, cwd=str(exe.parent), capture_output=True, timeout=240,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     done = folder / "done.txt"
     if result.returncode or not done.is_file() or not done.read_text().startswith("path complete"):
