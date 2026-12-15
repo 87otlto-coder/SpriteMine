@@ -36,6 +36,7 @@ from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as 
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
+SLACK = 250              # extra frames recorded when the first ones may be trimmed away
 CARD_SKIP = 30           # frames of a new card (empty box, half drawn) left out of its loop
 DRY_BONES = 63           # OBJ_DRYBONES
 STOMPS = (60,)      # life frames at which an authored stomp collapses a Dry Bones (it then stands up by itself)
@@ -77,7 +78,8 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
         if slot == state["slot"]:
             state["snap"] = (st, ident, x, y,
                              bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
-                             bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)))
+                             bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)),
+                             m.read(L["Objects_Var5"] + slot))
 
     cx = max(0, ex - 300)
     frames: list = []
@@ -94,10 +96,10 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
         if snap is None or snap[0] != 2 or snap[1] != entry["id"]:
             natural = True
             break
-        frames.append({"camera_x": cx, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5]})
+        frames.append({"camera_x": cx, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5], "var5": snap[6]})
         target = max(0, min(width - 256, snap[2] - 128))
         cx += max(-1, min(1, target - cx))          # the camera follows at up to a pixel a frame
-        if len(frames) >= MAX_LIFE:
+        if len(frames) >= MAX_LIFE + (SLACK if trim else 0):
             break
     # Other levels only (the World 1-1 panorama stays as approved): leave out the frames before the enemy is drawn well inside
     # the view. An object the game has spawned but not drawn yet (a Podoboo waiting in the lava), or one still entering at the
@@ -108,10 +110,19 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
             return bool(xs) and 40 <= min(xs) and max(xs) <= 208
         lead = next((i for i, f in enumerate(frames) if inside(f)), 0)
         frames = frames[lead:]
+    turned = None
+    if trim and entry["id"] == DRY_BONES and stomped:
+        # A Dry Bones that has stood up again walks back (it faces the parked Mario); the loop ends where it is back at its
+        # starting spot, and the loop's restart is the one authored turn to face its first way again.
+        up = next((i for i, f in enumerate(frames) if i and frames[i - 1]["var5"] and not f["var5"]), None)
+        if up is not None:
+            back = next((i for i in range(up, len(frames)) if frames[i]["x"] <= frames[0]["x"]), None)
+            if back is not None:
+                frames, turned = frames[:back], back
     if not frames:
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
-            "removed_by_game": natural, "authored_stomps_at_life_frame": stomped}
+            "removed_by_game": natural, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
@@ -165,7 +176,15 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         palette = make_game().palette
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
+        smooth = level_name != w11.LEVEL      # other levels: a plain loop of each enemy, no respawn puff
         total = PERIOD
+        if smooth:
+            from math import lcm
+            closed = [len(i["frames"]) for i in lives if i["id"] == DRY_BONES and i["loop_closed_by_walking_back"]]
+            total = lcm(*closed) if closed and lcm(*closed) <= 900 else MAX_LIFE
+            for i in lives:                    # every other enemy is cut to the common loop length (or repeats if shorter)
+                if not (i["id"] == DRY_BONES and i["loop_closed_by_walking_back"]):
+                    i["frames"] = i["frames"][:total]
         poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
 
@@ -188,6 +207,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 frames, n = inst["frames"], len(inst["frames"])
                 if inst["id"] == card_id:                      # a roulette card: its own loop, no respawn needed
                     f = frames[CARD_SKIP + g % (n - CARD_SKIP)]   # the first frames are the card still settling
+                elif smooth:
+                    f = frames[g % n]
                 elif g < n:
                     f = frames[g]
                 elif not inst["removed_by_game"] and n <= g < n + POOF_FRAMES:

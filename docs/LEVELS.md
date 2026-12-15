@@ -489,3 +489,9 @@ makes, at the 60th frame of its life, once) lets that code show the collapse; th
 it came from (it faces the parked Mario) are the game's. The lava animates by the background pages (checked in the stills).
 Every frame of the castle GIF differs from the one before it (measured); because the panorama is 2,560 px wide, a viewer
 that scales it down shows little movement, so `--stack N` also writes the same frames cut into N strips laid one under another.
+
+**Seamless loops for other levels (castle, underground).** The respawn puff looked jarring in these levels, so for levels
+other than 1-1 (unchanged) there is no puff and every enemy simply loops. A Dry Bones loops by itself: after the authored
+stomp it collapses, stands up and walks back, and its loop ends where it is back at its starting spot, so its restart only
+turns it to face its first way again (one authored turn). The loop length is the Dry Bones' (327 frames in the castle); the
+other enemies are cut to that length and restart together, so a Podoboo or disc may jump at the restart.
