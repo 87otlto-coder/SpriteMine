@@ -79,7 +79,7 @@ class Rebuild:
         self.poke("PAGE_A000", a000)
         self.poke("PAGE_C000", c000)
 
-    def frame(self, row) -> None:
+    def frame(self, row, hooks=(None, None)) -> None:
         """One frame of the game's object code with the camera and Mario where the run had them."""
         m = self.m
         cx, cy = row.camera_x, row.camera_y
@@ -103,7 +103,7 @@ class Rebuild:
         m.x = 7
         m.call(self.labels["Level_SpawnObjsAndBounce"])
         self.pages(5, self.c000)
-        self.stepper.step()
+        self.stepper.step(*hooks)
 
     def objects(self) -> list[tuple]:
         L = self.labels

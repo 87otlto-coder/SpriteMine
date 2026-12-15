@@ -360,3 +360,14 @@ Things found while building it, each needed to get the game's code to behave: th
 the tileset's own bank mapped (else every tile is solid), the level object code runs with bank 0 at `$C000`,
 `Level_VertScroll` must be set for sprites to be on screen, and Mario's position must be valid on the spawn frame (a
 Goomba faces him when it spawns).
+
+### Two panoramas of 1-1 (enemy scene and Mario replay)
+
+- `tools/m5_objects/asset_enemies.py`: the enemy scene. Each of the 15 decoded objects is spawned by the game's own
+  spawn code as a camera scrolls along the level at half a pixel a frame with Mario parked at the left edge, then moved and
+  drawn by its own routine on the 6502 with nothing touching it (no stomps, no kills). All 15 entries spawned. Each
+  enemy's life is looped from its own start over the decoded terrain. The enemies' own fire from the plants is not shown.
+- `world11_playback.py --view panorama --all-sprites`: the Mario replay panorama, from the human run, with Mario, the
+  Super Leaf, the kicked shell and every other captured sprite. This is captured, not rebuilt from assets.
+- `asset_rebuild.py` (the earlier rebuild that follows the run with the enemies left alone) is kept as the measurement of
+  how far the game's routines alone match the run.

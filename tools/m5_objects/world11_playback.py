@@ -214,7 +214,8 @@ class Lazy:
 
 
 def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int, view: str, hide_mario: bool, drive: Path | None = None) -> dict:
+        rgb_profile: Path, step: int, view: str, hide_mario: bool, drive: Path | None = None,
+        all_sprites: bool = False) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -243,7 +244,10 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             slot, _, where = record.owners[i]
             return slot == sp.NOT_AN_OBJECT and routines.at(where) == "Player_Draw"
 
-        if view == "panorama":
+        if view == "panorama" and all_sprites:
+            def keep(record, i):
+                return True                                # Mario, effects and every object, as captured
+        elif view == "panorama":
             def keep(record, i):
                 return record.owners[i][0] < 8             # sprites owned by an object slot only
         elif hide_mario:
@@ -312,7 +316,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
         delays = [delay] * len(picked)
-        stem = f"world11_{view}" + ("_no_mario" if hide_mario and view == "camera" else "")
+        stem = f"world11_{view}" + ("_mario" if all_sprites and view == "panorama" else "") + ("_no_mario" if hide_mario and view == "camera" else "")
         gif, apng = output / f"{stem}.gif", output / f"{stem}.png"
         frames = (frame_image(r) for r in picked)
         head = next(frames)
@@ -328,7 +332,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
         summary = {
             "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(), "view": view,
-            "hide_mario": hide_mario or view == "panorama",
+            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites,
             "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
                        "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
                        "movement": ("simulated by the game's own object routines run on the 6502 (enemy_check.py); Mario, scroll, "
@@ -364,7 +368,7 @@ def write_page(output: Path, stem: str, s: dict, view: str) -> None:
            f"tiles are replayed from the capture; largest shift from the captured position: "
            f"{s['largest_shift_from_capture_px']} px.</b>" if s["driven_by_routines"] else
            "<b>Movement is captured from one scripted run, not decoded movement rules.</b>")
-        + " Mario and effects are not in the panorama.</p>"
+        + " " + ("Mario and effects are drawn as captured." if s.get("all_sprites") else "Mario and effects are not in the panorama.") + "</p>"
         f"<p>{s['frames_rebuilt']} frames from {s['first_frame']} to {s['last_frame']}, every {s['every_nth_frame']} "
         f"shown. The camera view compared with {s['frames_compared_with_screen']} emulator screens: "
         f"{s['sprite_pixels_equal']}/{s['sprite_pixels_compared']} sprite pixels and "
@@ -385,6 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--view", choices=("camera", "panorama"), default="panorama")
     p.add_argument("--hide-mario", action="store_true", help="Camera view: leave out the player routine's sprites")
+    p.add_argument("--all-sprites", action="store_true", help="Panorama: draw every captured sprite (Mario, effects), not just objects")
     p.add_argument("--drive", type=Path, help="sim_positions.json from enemy_check.py: draw enemies where the game's routines put them")
     p.add_argument("--every", type=int, default=2, help="Keep every Nth frame in the animation (default 2)")
     source = p.add_mutually_exclusive_group(required=True)
@@ -394,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.library, a.capture, a.output, a.report, files, a.rgb_profile, a.every,
-                      a.view, a.hide_mario, a.drive)
+                      a.view, a.hide_mario, a.drive, a.all_sprites)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"world11_playback: {exc}", file=sys.stderr)
         return 2
