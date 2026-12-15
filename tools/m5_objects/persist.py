@@ -93,7 +93,8 @@ class Runner:
             return None
         return self._snapshot(slot, cx, cy)
 
-    def carry_on(self, start: int, slot: int, stop: int, far_mario: bool = False, keys: list | None = None):
+    def carry_on(self, start: int, slot: int, stop: int, far_mario: bool = False, keys: list | None = None,
+                 states: tuple = (2,)):
         """Frames after ``start`` (until ``stop`` or the game removes the enemy): (frame, oam, banks, cx, cy)."""
         L = self.L
         out = []
@@ -122,7 +123,7 @@ class Runner:
                 self.stepper.step()
             except cpu6502.CpuError:
                 break
-            if m.ram[L["Objects_State"] + slot] != 2 or m.ram[L["Level_ObjectID"] + slot] != ident:
+            if m.ram[L["Objects_State"] + slot] not in states or m.ram[L["Level_ObjectID"] + slot] != ident:
                 break
             oam, banks, _, _ = self._snapshot(slot, cx, cy)
             out.append((frame, oam, banks, cx, cy))
@@ -241,11 +242,12 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
         for inst in found:
             for f in range(inst.first_frame, inst.last_frame + 1):
                 row = by_frame.get(f)
-                if row is None or row.slots[inst.slot][:2] != (2, inst.ident):
+                if row is None or row.slots[inst.slot][1] != inst.ident or row.slots[inst.slot][0] not in (
+                        (2, 5) if "TROOPA" in (entry.get("name") or "") else (2,)):
                     continue
                 rel = row.slots[inst.slot][2] - row.camera_x
                 height = row.slots[inst.slot][3] - row.camera_y
-                if 56 < rel < 184 and 40 < height < 150:
+                if 56 < rel < 184 and 40 < height < 150:   # (a kicked shell is also drawn past the view's edge or down a pit)
                     continue
                 record, shown = records.get(f), runner.pose(f - 1, inst.slot)
                 if record is None or shown is None:

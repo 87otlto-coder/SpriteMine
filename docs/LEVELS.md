@@ -440,3 +440,10 @@ spawn-time state; some Goombas came out red instead of tan, and the single stomp
 map. Every enemy now takes the palette select its tiles had in the capture, pooled over all captured instances of the same
 kind (the most common value per tile; listed per enemy as `palette_by_tile` in the report). Para-Goombas stay red because
 the capture draws them with that palette.
+
+**The last Koopa (kicked shell) and the pit (Mario replay panorama).** The capture does record the red Koopa's shell sliding
+right and falling into the pit at column 140 (the game removes it at frame 3554), but the game's view ends before it gets
+there, so the hardware sprites of those frames are not in sprite memory and the shell vanished at the view edge. For a
+Koopa in the kicked state (5) the full picture from the game's routine, camera on it, now replaces the missing captured
+sprites on those frames, so the shell is drawn sliding on and dropping into the pit until the game removes it. The position
+is the captured one; only the missing picture is authored (counted in `frames_swapped_for_the_full_picture`).
