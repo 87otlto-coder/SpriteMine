@@ -48,7 +48,8 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None) -> dict | None:
+def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
+         height: int = 0) -> dict | None:
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
     spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
     Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
@@ -58,7 +59,11 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     state = {"slot": None, "snap": None}
     stomped: list = []
     # A Roto-Disc is placed at its pivot but the object is the disc, which starts a radius away from it
-    reach = (96, 96) if entry["id"] in (90, 91) else (16, 32)
+    discs = {v for k, v in labels.items() if k.startswith("OBJ_ROTODISC")}      # single and dual discs
+    bosses = {v for k, v in labels.items() if k.startswith("OBJ_BOOMBOOM")}
+    # The decoded y of a Boom-Boom is not where the game puts it (measured in 4-F2: decoded 624, spawned at 368), so a
+    # boss is matched by its column only.
+    reach = (96, 96) if entry["id"] in discs else (16, 4000) if entry["id"] in bosses else (16, 32)
 
     def before(slot: int):
         if state["slot"] is not None and slot != state["slot"]:
@@ -86,23 +91,29 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
                              m.read(L["Objects_Var5"] + slot))
 
     cx = max(0, ex - 300)
+    vertical = height > 240          # a vertically scrolling level: the camera goes down to the enemy and then follows it
+    cy = max(0, ey - 300) if vertical else 239
     frames: list = []
     natural = False
     for tick in range(4000):
-        row = SimpleNamespace(camera_x=cx, camera_y=239, mario_x=cx + 8, mario_y=384)
+        row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=cx + 8, mario_y=cy + 200 if vertical else 384)
         state["snap"] = None
         game.frame(row, hooks=(before, after))
         snap = state["snap"]
         if state["slot"] is None:
             if tick % SPEED == 0:
                 cx = min(cx + 1, width - 256)
+                if vertical:
+                    cy = min(cy + 1, height - 240)
             continue
         if snap is None or snap[0] != 2 or snap[1] != entry["id"]:
             natural = True
             break
-        frames.append({"camera_x": cx, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5], "var5": snap[6]})
+        frames.append({"camera_x": cx, "camera_y": cy, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5], "var5": snap[6]})
         target = max(0, min(width - 256, snap[2] - 128))
         cx += max(-1, min(1, target - cx))          # the camera follows at up to a pixel a frame
+        if vertical:
+            cy += max(-1, min(1, max(0, min(height - 240, snap[3] - 120)) - cy))
         if len(frames) >= MAX_LIFE + (SLACK if trim else 0):
             break
     # Other levels only (the World 1-1 panorama stays as approved): leave out the frames before the enemy is drawn well inside
@@ -146,6 +157,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         game = None
         labels = {**worker.assembly.constants, **worker.assembly.labels}
         width = len(level["tiles"][0]) * 16
+        height = len(level["tiles"]) * 16 if level["vertical"] else 0
         entries = level["object_lists"][0]["objects"]
 
         def make_game():
@@ -153,7 +165,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
 
         lives = []
         for n, entry in enumerate(entries):
-            inst = life(make_game, entry, width, labels, level_name != w11.LEVEL)
+            inst = life(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
@@ -225,7 +237,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 if spec["mode"] == "own_life" and inst["id"] == DRY_BONES:
                     at = spec["stomp_at"] or STOMPS[0]
                     for _ in range(6):                   # tune the authored stomp so the whole life fills the loop
-                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),))
+                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),), height)
                         if not again:
                             break
                         inst["frames"], inst["loop_closed_by_walking_back"] = again["frames"], again["loop_closed_by_walking_back"]
@@ -251,7 +263,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     xs.append(f["oam"][4 * i + 3]); ys.append(f["oam"][4 * i])
             if not xs:                                 # nothing drawn that frame: use the object position
                 return f["x"] + 8, f["y"] + 8
-            return f["camera_x"] + (min(xs) + max(xs) + 8) // 2, cy + (min(ys) + max(ys) + 16) // 2 + 1
+            return f["camera_x"] + (min(xs) + max(xs) + 8) // 2, f.get("camera_y", cy) + (min(ys) + max(ys) + 16) // 2 + 1
 
         def poof(image, g: int, f):
             x, y = centre(f)
@@ -277,7 +289,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     continue
                 rec = SimpleNamespace(oam=f["oam"], banks=f["banks"], palette=palette)
                 won = pb.won_pixels(rec, worker.rom.chr, lambda r, i: True, False)
-                pb.draw(image, rec, won, rgb, (f["camera_x"], cy))
+                pb.draw(image, rec, won, rgb, (f["camera_x"], f.get("camera_y", cy)))
             return image.convert("RGB").quantize(palette=quant, dither=Image.Dither.NONE)
 
         output.mkdir(parents=True)

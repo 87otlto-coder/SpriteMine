@@ -52,6 +52,7 @@ class Rebuild:
         self.stepper.halt_from_next = False
         m, L = self.m, self.labels
         self.tileset = level["tileset"]
+        self.vertical = bool(level.get("vertical"))
         address = 0xC000 + object_offset - 6 * BANK
         self.poke("Level_ObjPtr_AddrL", address & 0xFF, 0)
         self.poke("Level_ObjPtr_AddrL", address >> 8, 1)
@@ -65,6 +66,8 @@ class Rebuild:
             m.read(L["Pal_Data"] + i) for i in range(32))
         self.poke("Counter_1", counter_start)
         self.poke("Level_ChangeReset", 0)
+        if self.vertical:          # the game spawns objects by the vertical scroll (Level_ObjectsSpawnByScrollV)
+            self.poke("Level_7Vertical", 1)
         self.last_camera = None
         self.c000 = 0                      # in a level the game keeps bank 0 (PRG000, the object code) at $C000
 
@@ -87,16 +90,19 @@ class Rebuild:
         self.poke("Horz_Scroll_Hi", cx >> 8)
         self.poke("Vert_Scroll", cy & 0xFF)
         self.poke("Vert_Scroll_Hi", cy >> 8)
-        self.poke("Level_VertScroll", cy & 0xFF)     # the copy the object code measures screen Y from
+        self.poke("Level_VertScroll", cy & 0xFF)
+        if self.vertical:
+            self.poke("Level_VertScrollH", cy >> 8)     # the copy the object code measures screen Y from
         # Player_DoGameplay sets the common sprite pattern bank every frame (4, or 60 in Giant World). Mario's code is
         # not run here, and the plants' pipe-cover tile lives in that bank, so set it as the game would.
         self.m.write(self.labels["PatTable_BankSel"] + 3, 60 if self.tileset == 10 else 4)
         for name, value in (("Player_X", row.mario_x & 0xFF), ("Player_XHi", row.mario_x >> 8),
                             ("Player_Y", row.mario_y & 0xFF), ("Player_YHi", row.mario_y >> 8)):
             self.poke(name, value)
+        along = cy if self.vertical else cx          # the scroll the game looks ahead of
         if self.last_camera is not None:
-            self.poke("Scroll_LastDir", 1 if cx < self.last_camera else 0)
-        self.last_camera = cx
+            self.poke("Scroll_LastDir", 1 if along < self.last_camera else 0)
+        self.last_camera = along
         self.poke("Counter_1", (self.peek("Counter_1") + 1) & 0xFF)
         seven = self.peek("Counter_7to0") - 1
         self.poke("Counter_7to0", 7 if seven < 0 else seven)

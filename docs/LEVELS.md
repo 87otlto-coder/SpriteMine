@@ -536,3 +536,38 @@ Known limits: levels with auto-scroll are shown with the same parked camera, so 
 on the scroll; objects the game removes within the recording (the first Goombas and Koopas of 1-3) loop for a shorter time, so
 when the cycles do not divide the loop (up to 2400 frames) they restart with a seam; Mario, projectiles made by enemies and
 generators are not shown.
+
+## Enemy-only build, Worlds 2 to 8
+
+Run with `tools/m5_objects/enemy_batch.py`, which runs `asset_enemies.py` for every decoded level that has objects. 181 levels
+ran without an error (one name, W504_EndL, is shared by two levels, and the tool picks by name, so only one of them is run).
+Terrain colours are the game's own; terrain was compared with the emulator only for 1-5, so for these levels it is looked at, not
+verified. Mario, enemy-made objects and generators are not shown.
+
+| World | Levels run | Entries | Spawned | Not enemies | Blocked (Hammer Bro) | Unexplained |
+|---|---|---|---|---|---|---|
+| 2 | 20 | 154 | 125 | 26 | 3 | 0 |
+| 3 | 35 | 223 | 174 | 40 | 8 | 1 |
+| 4 | 20 | 182 | 154 | 24 | 1 | 3 |
+| 5 | 29 | 250 | 200 | 34 | 6 | 10 |
+| 6 | 29 | 235 | 213 | 12 | 4 | 6 |
+| 7 | 28 | 249 | 210 | 17 | 2 | 20 |
+| 8 | 20 | 266 | 160 | 103 | 0 | 3 |
+| Total | 181 | 1559 | 1236 | 256 | 24 | 43 |
+
+Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench holes), controllers (auto-scroll, pipe-way, bonus) and
+scene objects (treasure boxes, Toad and the King). "Blocked" are Hammer Bros: in W2HBA the slot that should hold the Hammer
+Bro is filled with object id 0 at its position, so the object list entry is turned into something else; not
+understood yet. "Unexplained" are real enemy entries that never appeared, not diagnosed: 165 of 181 levels have none. What is
+left: the end cards of 5-7, 7-7 and 7-9, 7-7's Paragoombas, some piranha plants and Venus fire traps, three Podoboo entries,
+a Dry Bones, and single entries of Spiny, Goomba in shoe, Piledriver, Boo stretch and Nipper.
+
+Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the two single-disc
+kinds (now every Roto-Disc kind); Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is
+matched by its column only; and the four vertically scrolling levels (4-F2 bonus, 5-2 underground, the 7-1 and 7-6 mazes)
+needed a vertical camera. For these the rebuild sets `Level_7Vertical` and `Level_VertScrollH` so the game spawns by the
+vertical scroll (`Level_ObjectsSpawnByScrollV`), and the camera goes down to each enemy and follows it; the panorama is then
+a tall picture 256 pixels wide. This moved 26 of their 30 entries from missing to spawned (the table above is from the full run
+before this fix, adjusted for those four levels, which were re-run on their own). The loop of 5-2 underground is 2400 frames
+because its cycles do not divide a shorter loop (seam possible). Unexplained went 91 to 78 to 41 to 43 (two of the vertical
+levels' entries still do not appear and are counted there). The 1,236 spawned entries have only been counted, not watched.
