@@ -224,6 +224,31 @@ def merge(library: dict, found: dict) -> None:
                                 colours={v: list(entry) for v, entry in pose["colours"].items()})
 
 
+def only_forced(pose: dict) -> bool:
+    """True for a pose seen only after the harness forced an object state.
+
+    Forcing a state does not set the matching animation frame, so the game then draws leftover or
+    foreign pieces (a Goomba as a Bullet Bill shape, a second figure beside a Bro). These poses
+    are not shown, and the forced state is not claimed to be a real pose of the enemy.
+    """
+    return bool(pose["forced"]) and sum(pose["states"].values()) == sum(pose["forced"].values())
+
+
+def tile_sets(poses: list, chr_rom: bytes) -> list[list]:
+    """Group an object's poses by the 4 KiB CHR regions their tiles come from.
+
+    Poses that share a region stay together. Disjoint groups are the same object id drawn from
+    different tile sets (the game loads other sprite banks in other levels), not different objects.
+    """
+    regions = [{o >> 12 for _, _, top, bottom, _, _ in p["sprites"] for o in (top, bottom)} for p in poses]
+    groups: list[tuple[set, list]] = []
+    for pose, mine in zip(poses, regions):
+        joined = [g for g in groups if g[0] & mine]
+        merged = (set(mine).union(*(g[0] for g in joined)), [pose] + [q for g in joined for q in g[1]])
+        groups = [g for g in groups if g not in joined] + [merged]
+    return [g[1] for g in sorted(groups, key=lambda g: -sum(p["seen"] for p in g[1]))]
+
+
 def step_of(span: dict, run: str, index: dict) -> dict:
     forced = run.startswith("states_") and span["state"] in FORCED_STATES
     return {"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"],
@@ -282,12 +307,23 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
     for span in spans or []:
         chains.setdefault((span["key"][0], span["run"], span["key"][1]), []).append(span)
     catalogue = []
+    forced_only = 0
+    groups = []
     for owner, found in sorted(owners.items(), key=lambda item: (item[0][0], str(item[0][1]))):
+        kept = [p for p in found if not only_forced(p)]
+        forced_only += len(found) - len(kept)
+        sets = tile_sets(kept, chr_rom)
+        for number, group in enumerate(sets, 1):
+            groups.append((owner, group, f" (tile set {number} of {len(sets)})" if len(sets) > 1 else ""))
+    for owner, found, tag in groups:
         kind, ident = owner
         found.sort(key=lambda p: (-p["seen"], p["run"], p["frame"]))
         numbered = kind in ("object", "wrong_bank")
         label = names.get(ident, f"object_{ident:02X}") if numbered else ident
         stem = f"{kind}_{ident:02X}_{label}" if numbered else f"{kind}_{label}"
+        if tag:
+            stem += "_set" + tag.split()[3]
+            label += tag
         partial = sprites.fragments([(p["seen"], p["sprites"]) for p in found])
         found = [p for n, p in enumerate(found) if n not in partial]
         drawn = sprites.choose_colours([list(p["colours"].values()) for p in found])
@@ -391,6 +427,7 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         "routines_captured": sorted(c["name"] for c in catalogue if c["owner"] == "routine"),
         "player_suits_captured": sorted(c["name"] for c in catalogue if c["owner"] == "player"),
         "poses": sum(len(c["poses"]) for c in catalogue if c["owner"] != "wrong_bank"),
+        "forced_state_poses_not_shown": forced_only,
         "wrong_bank_poses": sum(len(c["poses"]) for c in catalogue if c["owner"] == "wrong_bank"),
         "fragment_poses_left_out": sum(c["fragments_left_out"] for c in catalogue),
         "wrong_bank_objects": sorted(c["name"] for c in catalogue if c["owner"] == "wrong_bank"),
