@@ -391,3 +391,8 @@ index than the plant's own sprites, so it wins the sprite-versus-sprite priority
 That tile lives in the common sprite pattern bank (`PatTable_BankSel+3`), which `Player_DoGameplay` sets to 4 every frame;
 Mario's code is not run in the rebuild, so the bank was 0 and the cover tile was blank. The rebuild now sets that bank as
 the game does (60 in Giant World). The Mario replay panorama uses the captured banks and was already correct.
+
+**End-of-level roulette card.** The card cycled through wrong pictures in the enemy panorama for the same reason as the plant
+covers: its art (Mushroom, Flower, Star, frames 0 to 2 changing every 8 ticks in `EndLevelCard_Untouched`) is in the common
+sprite bank that Mario's code sets, which was empty. With the bank set the card cycles Mushroom, Flower, Star as the game does.
+The first 30 frames of a newly spawned card (empty box) are left out of the loop.

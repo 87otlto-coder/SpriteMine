@@ -36,6 +36,7 @@ from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as 
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
+CARD_SKIP = 30           # frames of a new card (empty box, half drawn) left out of its loop
 POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
@@ -161,7 +162,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             for inst in lives:
                 frames, n = inst["frames"], len(inst["frames"])
                 if inst["id"] == card_id:                      # a roulette card: its own loop, no respawn needed
-                    f = frames[g % n]
+                    f = frames[CARD_SKIP + g % (n - CARD_SKIP)]   # the first frames are the card still settling
                 elif g < n:
                     f = frames[g]
                 elif not inst["removed_by_game"] and n <= g < n + POOF_FRAMES:
