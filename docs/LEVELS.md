@@ -495,3 +495,9 @@ other than 1-1 (unchanged) there is no puff and every enemy simply loops. A Dry 
 stomp it collapses, stands up and walks back, and its loop ends where it is back at its starting spot, so its restart only
 turns it to face its first way again (one authored turn). The loop length is the Dry Bones' (327 frames in the castle); the
 other enemies are cut to that length and restart together, so a Podoboo or disc may jump at the restart.
+
+**Loop rework (castle).** The loop is now 640 frames. Dry Bones: the authored stomp comes at about frame 360, so it walks for
+six seconds before it collapses, stands up and walks back. Podoboos: measured to jump every 137 to 155 frames in the game;
+one jump is held in the lava to 160 frames and repeated 4 times, so the loop has no seam. Roto-Discs: measured to return to
+the same place every 160 frames, so the loop is exact. Boom-Boom: its running and crouching, 320 frames chosen where the start
+and end poses match (0 px mismatch), repeated twice. The Podoboo hold and the stomp time are authored; the rest is the game's code.

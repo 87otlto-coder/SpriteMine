@@ -36,15 +36,18 @@ from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as 
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
-SLACK = 250              # extra frames recorded when the first ones may be trimmed away
+SLACK = 1100             # extra frames recorded when the first ones may be trimmed away
 CARD_SKIP = 30           # frames of a new card (empty box, half drawn) left out of its loop
 DRY_BONES = 63           # OBJ_DRYBONES
-STOMPS = (60,)      # life frames at which an authored stomp collapses a Dry Bones (it then stands up by itself)
+LOOP = 640               # frames of the loop of the other levels (a multiple of every enemy cycle below)
+ROTO_CYCLE = 160         # a Roto-Disc is back at the same place every 160 frames (measured)
+BOOM_CYCLE = 320         # the loop taken from the boss's running and crouching
+STOMPS = (360,)      # life frames at which an authored stomp collapses a Dry Bones (it then stands up by itself)
 POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -> dict | None:
+def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None) -> dict | None:
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
     spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
     Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
@@ -62,7 +65,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
         else:
             for i in range(256):
                 m.write(L["Sprite_RAM"] + i, 0xF8 if i % 4 == 0 else 0)
-            if slot == state["slot"] and entry["id"] == DRY_BONES and len(frames) in STOMPS:
+            if slot == state["slot"] and entry["id"] == DRY_BONES and len(frames) in (STOMPS if stomp_at is None else stomp_at):
                 # Authored: the stomp Mario would give. This is what the game's own hit code does to Dry Bones (it does not
                 # die: Var5 = 9 and it stops); crumbling, reassembling and standing up again are then the game's routine.
                 m.write(L["Objects_Var5"] + slot, 9)
@@ -122,7 +125,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -
     if not frames:
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
-            "removed_by_game": natural, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
+            "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
@@ -179,12 +182,52 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         smooth = level_name != w11.LEVEL      # other levels: a plain loop of each enemy, no respawn puff
         total = PERIOD
         if smooth:
-            from math import lcm
-            closed = [len(i["frames"]) for i in lives if i["id"] == DRY_BONES and i["loop_closed_by_walking_back"]]
-            total = lcm(*closed) if closed and lcm(*closed) <= 900 else MAX_LIFE
-            for i in lives:                    # every other enemy is cut to the common loop length (or repeats if shorter)
-                if not (i["id"] == DRY_BONES and i["loop_closed_by_walking_back"]):
-                    i["frames"] = i["frames"][:total]
+            total = LOOP
+            consts = worker.assembly.constants
+            ids = {"podoboo": consts.get("OBJ_PODOBOO"), "boss": consts.get("OBJ_BOOMBOOMJUMP"),
+                   "discs": (consts.get("OBJ_ROTODISCCLOCKWISE"), consts.get("OBJ_ROTODISCCCLOCKWISE"))}
+
+            def visible(f):
+                return any(f["oam"][4 * k] < 0xEF for k in range(64))
+
+            for n_, inst in enumerate(lives):
+                fr, cyc, how = inst["frames"], None, None
+                if inst["id"] == DRY_BONES:
+                    # Tune the authored stomp so that the walk, collapse, stand-up and walk back fill the loop exactly.
+                    at = STOMPS[0]
+                    for _ in range(6):
+                        if inst["loop_closed_by_walking_back"] and abs(len(fr) - LOOP) <= 4:
+                            break
+                        at += (LOOP - len(fr)) if inst["loop_closed_by_walking_back"] else -60
+                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),))
+                        if again:
+                            inst["frames"] = fr = again["frames"]
+                            inst["loop_closed_by_walking_back"] = again["loop_closed_by_walking_back"]
+                            inst["authored_stomps_at_life_frame"] = again["authored_stomps_at_life_frame"]
+                    if inst["loop_closed_by_walking_back"] and abs(len(fr) - LOOP) <= 4:
+                        cyc = (fr + [fr[-1]] * LOOP)[:LOOP]       # a few frames more or less than 640: hold or trim
+                        how = "walks, collapses, stands up and walks back; its own loop"
+                elif inst["id"] in ids["discs"] and len(fr) >= 60 + ROTO_CYCLE:
+                    cyc, how = fr[60:60 + ROTO_CYCLE], f"the orbit repeats every {ROTO_CYCLE} frames (measured)"
+                elif inst["id"] == ids["podoboo"]:
+                    rises = [k for k in range(1, len(fr)) if visible(fr[k]) and not visible(fr[k - 1])]
+                    if len(rises) >= 2 and rises[1] - rises[0] <= ROTO_CYCLE:
+                        cyc = fr[rises[0]:rises[1]]
+                        cyc = cyc + [cyc[-1]] * (ROTO_CYCLE - len(cyc))   # wait in the lava a few frames longer to fill the cycle
+                        how = f"one jump and wait ({rises[1] - rises[0]} frames in the game), held in the lava to {ROTO_CYCLE}"
+                elif inst["id"] == ids["boss"]:
+                    best = None
+                    for a in range(300, len(fr) - BOOM_CYCLE):
+                        miss = abs(fr[a]["x"] - fr[a + BOOM_CYCLE]["x"]) + abs(fr[a]["y"] - fr[a + BOOM_CYCLE]["y"]) \
+                            + (0 if fr[a]["oam"] == fr[a + BOOM_CYCLE]["oam"] else 4)
+                        if best is None or miss < best[0]:
+                            best = (miss, a)
+                    if best and best[0] <= 8:
+                        cyc = fr[best[1]:best[1] + BOOM_CYCLE]
+                        how = f"its running and crouching from frame {best[1]} on, looped ({best[0]} px/pose mismatch at the seam)"
+                if cyc is None:
+                    cyc, how = fr[:LOOP], "cut to the loop length (no cycle of its own found)"
+                inst["frames"], inst["loop_how"] = cyc, how
         poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
 
@@ -260,7 +303,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "decoded_entries": len(entries), "entries_with_an_instance": len(found),
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
-                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]),
+                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"),
                            "frames_with_behind_background_sprites": sum(any(f["oam"][4 * k + 2] & 0x20 for k in range(64) if f["oam"][4 * k] < 0xEF) for f in i["frames"])} for i in lives],
             "loop_frames": total,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
