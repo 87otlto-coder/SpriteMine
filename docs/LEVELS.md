@@ -325,3 +325,12 @@ Animated panorama of the human run: `world11_playback.py --view panorama --drive
 3,282 frames rebuilt (581 to 3953, every second frame in the GIF), enemy positions from the game's routines (largest
 shift from the capture 0 px), poses captured, terrain decoded. Camera view check against 137 emulator screens: 80,874
 of 81,018 sprite pixels and 5,316,470 of 5,320,070 terrain pixels equal. Mario is not drawn.
+
+### The faint star and cloud icons in the upper-left sky of World 1-1
+
+Confirmed in the game by Jason (he checked it himself): they are really in the scene. Source, from the data: they are
+background tiles, not sprites. The level builder lists 82 map cells of World 1-1 that the loader fills at random
+(`random_cell_positions` in the level JSON; they differ between runs of the random generator `RandomN`, and an all-zero
+seed leaves them empty), many of them in the top-left; the animated panorama takes the tile memory the game had, which
+holds that run's random decorations. A rebuild from the ROM must therefore use the run's starting `RandomN` value
+(`seed.txt` in the capture) to reproduce them; the decoded map image uses seed zero and does not show them.

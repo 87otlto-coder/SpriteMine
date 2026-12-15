@@ -64,8 +64,8 @@ def read_ram_log(path: Path) -> dict[int, bytes]:
 class Stepper:
     """The game's object loop for one frame, run on the 6502 core."""
 
-    def __init__(self, prg: bytes, labels: dict, offsets: dict, snapshots: list):
-        self.machine = cpu6502.Machine(prg)
+    def __init__(self, prg: bytes, labels: dict, offsets: dict, snapshots: list, machine=None):
+        self.machine = machine or cpu6502.Machine(prg)
         self.labels, self.offsets, self.snapshots, self.prg = labels, offsets, snapshots, prg
         self.halt_from_next = True
         self.state_action = labels["Object_DoStateAction"]
