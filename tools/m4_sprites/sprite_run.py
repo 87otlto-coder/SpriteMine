@@ -30,7 +30,7 @@ from spritemine import inventory, inventory_decode as dec, refasm, sprite_captur
 from spritemine.rom import load_rom  # noqa: E402
 
 BANK = 8192
-RECORD_EVERY, SCREEN_EVERY, DRAG_SPEED = 3, 24, 2
+RECORD_EVERY, SCREEN_EVERY, DRAG_SPEED = 1, 24, 2     # every frame, so animation timing is exact
 SUIT_SETTLE = 60        # frames from the first record until the suit change has finished
 SUITS = ("small", "big", "fire", "raccoon", "frog", "tanooki", "hammer")
 LAND_LEVEL, WATER_LEVEL = "W101L", "W301L"
@@ -145,7 +145,6 @@ class Worker:
         entry = {"run": job["id"], "records": 0, "frames_checked": 0, "pixels_compared": 0, "pixels_equal": 0}
         found: dict = {}
         timeline: list = []
-        every_frame = bool(job.get("stage")) or job["objects"] is None
         try:
             native_check.capture(self.exe, self.work / "replay.nes", folder, self.settings(job))
             log = folder / "sprites.bin"
@@ -185,13 +184,12 @@ class Worker:
                     wrong = compared - sum(counts[i][1] for i in where if i in counts)
                     found[key]["checked"] = max(found[key]["checked"], compared)
                     found[key]["wrong"] += wrong
-                if every_frame:
-                    timeline.append((record.frame, present))
+                timeline.append((record.frame, present))
             entry["log_sha256"] = hashlib.sha256(data).hexdigest()
             log.unlink()            # large, and reproducible from the same inputs
         except (OSError, RuntimeError, ValueError, KeyError, IndexError) as exc:
             entry["error"] = str(exc)
-        spans = [dict(s, run=job["id"]) for s in sprites.segments(timeline)] if every_frame else []
+        spans = [dict(s, run=job["id"]) for s in sprites.segments(timeline)]
         return {"entry": entry, "found": found, "segments": spans}
 
 
