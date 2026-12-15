@@ -64,9 +64,10 @@ def read_ram_log(path: Path) -> dict[int, bytes]:
 class Stepper:
     """The game's object loop for one frame, run on the 6502 core."""
 
-    def __init__(self, prg: bytes, labels: dict, offsets: dict, snapshots: list):
-        self.machine = cpu6502.Machine(prg)
+    def __init__(self, prg: bytes, labels: dict, offsets: dict, snapshots: list, machine=None):
+        self.machine = machine or cpu6502.Machine(prg)
         self.labels, self.offsets, self.snapshots, self.prg = labels, offsets, snapshots, prg
+        self.halt_from_next = True
         self.state_action = labels["Object_DoStateAction"]
         self.sprram = offsets["SprRamOffsets"]
 
@@ -81,28 +82,32 @@ class Stepper:
         m.set_banks(ram[self.a("PAGE_A000")], ram[self.a("PAGE_C000")])
         for name in ("Counter_1", "Counter_7to0"):          # advanced by the game before its object loop
             m.ram[self.a(name)] = next_ram[self.a(name)]
+        if self.halt_from_next:
+            # The player code runs before the object loop within a frame and can halt the game (power-up
+            # pickup, transformation): take that flag from the end of this frame, not the previous one.
+            m.ram[self.a("Player_HaltGame")] = next_ram[self.a("Player_HaltGame")]
 
     def step(self) -> None:
         m = self.machine
         counter1, seven = m.ram[self.a("Counter_1")], m.ram[self.a("Counter_7to0")]
         for slot in range(7, -1, -1):
-            if m.ram[self.a("Player_HaltGame")]:
-                break
-            for name in ("Objects_Timer", "Objects_Timer2"):
-                if m.ram[self.a(name) + slot]:
-                    m.ram[self.a(name) + slot] -= 1
-            if slot < 5:
-                if m.ram[self.a("Objects_Timer4") + slot]:
-                    m.ram[self.a("Objects_Timer4") + slot] -= 1
-                t3 = m.ram[self.a("Objects_Timer3") + slot]
-                if t3:
-                    state = m.ram[self.a("Objects_State") + slot]
-                    run = True
-                    if t3 >= 0x60 and state != 2:
-                        mask = 3 if state == 4 else 1
-                        run = not (mask & counter1)
-                    if run:
-                        m.ram[self.a("Objects_Timer3") + slot] -= 1
+            # While halted the game skips the timers but still runs each object's routine.
+            if not m.ram[self.a("Player_HaltGame")]:
+                for name in ("Objects_Timer", "Objects_Timer2"):
+                    if m.ram[self.a(name) + slot]:
+                        m.ram[self.a(name) + slot] -= 1
+                if slot < 5:
+                    if m.ram[self.a("Objects_Timer4") + slot]:
+                        m.ram[self.a("Objects_Timer4") + slot] -= 1
+                    t3 = m.ram[self.a("Objects_Timer3") + slot]
+                    if t3:
+                        state = m.ram[self.a("Objects_State") + slot]
+                        run = True
+                        if t3 >= 0x60 and state != 2:
+                            mask = 3 if state == 4 else 1
+                            run = not (mask & counter1)
+                        if run:
+                            m.ram[self.a("Objects_Timer3") + slot] -= 1
             m.ram[self.a("SlotIndexBackup")] = slot
             m.ram[self.a("Object_SprRAM") + slot] = self.prg[self.sprram + slot + seven]
             m.x = slot
@@ -173,13 +178,21 @@ def finish(live: dict) -> dict:
 
 
 def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe: Path, rgb_profile: Path,
-        capture: Path | None, star: bool = True) -> dict:
+        capture: Path | None, star: bool = True, movie: Path | None = None) -> dict:
     if report.exists():
         raise FileExistsError(f"Refusing to overwrite: {report}")
     worker = sprite_run.Worker(rom_path, work, files, exe, rgb_profile)
     labels = {**worker.assembly.constants, **worker.assembly.labels}
     offsets = worker.assembly.label_offsets
     capture_given = capture
+    if capture is None and movie is not None:
+        if work.exists():
+            raise FileExistsError(f"Refusing to overwrite: {work}")
+        work.mkdir(parents=True)
+        (work / "replay.nes").write_bytes(worker.rom.image)
+        level_json = next(p for p in sorted(levels.glob("world*/*.json"))
+                          if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
+        capture = w11.movie_capture(worker, level_json, json.loads(level_json.read_text("utf-8")), work, movie)
     if capture is None:
         if work.exists():
             raise FileExistsError(f"Refusing to overwrite: {work}")
@@ -260,7 +273,8 @@ def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe
     summary = {"schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
                "method": "the game's object loop body executed from the ROM on spritemine.cpu6502, one frame at a time, "
                          "from the RAM captured at the end of the previous frame; compared with the next frame's RAM",
-               "input_script": (w11.SCRIPT if star else w11.SCRIPT_NO_STAR) if capture_given is None else "reused capture",
+               "input_script": "human movie " + str(movie) if movie else (
+                   (w11.SCRIPT if star else w11.SCRIPT_NO_STAR) if capture_given is None else "reused capture"),
                "frames_with_ram": len(ram), "capture": str(capture), "per_object": result,
                "cpu_error_example": examples.get("cpu_error")}
     report.mkdir(parents=True)
@@ -277,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("report", type=Path, help="New private directory for enemy_check.json")
     p.add_argument("--mesen", type=Path, required=True)
     p.add_argument("--rgb-profile", type=Path, required=True)
+    p.add_argument("--movie", type=Path, help="Folder with an unpacked MesenCE movie (Input.txt, SaveState.mss) to replay")
     p.add_argument("--no-star", action="store_true", help="Make the run without star power (the default has it)")
     p.add_argument("--capture", type=Path, help="Reuse a w101_natural folder that holds ram.bin")
     source = p.add_mutually_exclusive_group(required=True)
@@ -286,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
-                      a.rgb_profile, a.capture, not a.no_star)
+                      a.rgb_profile, a.capture, not a.no_star, a.movie)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"enemy_check: {exc}", file=sys.stderr)
         return 2

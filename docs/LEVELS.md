@@ -281,3 +281,56 @@ frame 1700, so the run covers only the first Goomba and the first Venus fire tra
 rollout, all exact, positions and all fields (Venus: frame byte differs on 17 of 309 frames, as before). This widens
 the evidence for those two types and shows the bot does not survive without star power; the other types are still
 tested only in the star run. Surviving a full unassisted run needs a better bot or a human recording: open.
+
+### Third run: Jason's own full run of World 1-1 (a MesenCE movie)
+
+`enemy_check.py --movie <folder>` replays an unpacked MesenCE movie (`Input.txt` and `SaveState.mss`; the `.mmo` is a
+zip and stays in the private fixtures) with `movie_replay.lua`. The headless runner has no movie command, so the
+script loads the savestate from an exec callback and feeds the logged buttons with `emu.setInput` on each controller
+poll. The movie's ROM hash equals the project ROM's. The replay reaches World 1-1 around frame 600, runs the whole
+level (camera 0 to 2556) and returns to the map, as the human run did. It is a real unassisted run with stomps, not
+the bot: 4,281 frames, no forced states, no star power.
+
+Results (one-frame steps, then free-run rollouts with no resynchronisation; the halt flag is taken from the end of
+the same frame, see below):
+
+| Object | Frames tested | Positions exact | Rollouts | Notes |
+| --- | --- | --- | --- | --- |
+| End level card | 409 | 409 | 1, exact | decoded |
+| Green Koopa | 120 | 120 | 1, exact | decoded |
+| Red Koopa | 242 | 242 | 2, exact | decoded |
+| ParaTroopa, hopping | 758 | 758 | 3, exact | decoded |
+| Paragoomba | 127 | 127 | 1, exact | decoded |
+| Goomba | 922 | 922 | 6, all exact (after the halt fix, below) | decoded |
+| Green piranha, fire piranha | 330, 341 | all | exact | position decoded; animation frame byte differs on 94 and 31 frames |
+| Venus fire trap | 614 | 614 | 2, exact | position decoded; animation frame byte differs on 109 frames |
+
+Stomps and other kills (the object leaving normal state) are 16 events across the types; they are Mario's doing and
+are not part of what is tested.
+
+The one real discrepancy: a Goomba in slot 4, frames 1846 and 1868. The emulator moved it 0.5 px; the simulation
+moved it a full pixel (`Objects_X`, `Objects_XVelFrac` and `Objects_Var7` differ). On frame 1846 the object in slot 5 (id 30, `OBJ_POWERUP_SUPERLEAF`) went from normal to empty: Mario picked up
+a Super Leaf. The recorded RAM shows `Player_HaltGame` 0 at the end of frame 1846 and 22 at the end of frame 1847, so
+the power-up transformation halted the game during frame 1847, in player code that runs before the object loop. The
+check started from the previous frame's RAM and did not see the halt. **Tested and confirmed:** with
+`Player_HaltGame` taken from the end of the same frame (and the halted branch fixed to run the objects' routines with
+the timers skipped, as the game does), the Goomba is exact on all 922 frames in every field and all six rollouts are
+exact. The star run is unchanged. The Goomba is therefore decoded; the earlier discrepancy was a limit of the check's
+starting state, not of the routine. Jason's block-bounce guess was not it: the data pointed to the leaf.
+
+The replay now runs inside `capture_level.lua` (`SM_MOVIE`), so it writes the same logs as a scripted run: sprites,
+screens every 24 frames, WRAM every 150 frames. `world11_objects.movie_capture` drives it.
+
+Animated panorama of the human run: `world11_playback.py --view panorama --drive sim_positions.json` on that capture.
+3,282 frames rebuilt (581 to 3953, every second frame in the GIF), enemy positions from the game's routines (largest
+shift from the capture 0 px), poses captured, terrain decoded. Camera view check against 137 emulator screens: 80,874
+of 81,018 sprite pixels and 5,316,470 of 5,320,070 terrain pixels equal. Mario is not drawn.
+
+### The faint star and cloud icons in the upper-left sky of World 1-1
+
+Confirmed in the game by Jason (he checked it himself): they are really in the scene. Source, from the data: they are
+background tiles, not sprites. The level builder lists 82 map cells of World 1-1 that the loader fills at random
+(`random_cell_positions` in the level JSON; they differ between runs of the random generator `RandomN`, and an all-zero
+seed leaves them empty), many of them in the top-left; the animated panorama takes the tile memory the game had, which
+holds that run's random decorations. A rebuild from the ROM must therefore use the run's starting `RandomN` value
+(`seed.txt` in the capture) to reproduce them; the decoded map image uses seed zero and does not show them.

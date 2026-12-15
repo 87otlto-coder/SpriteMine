@@ -30,10 +30,12 @@ SEEDS = (b"\x00" * 8, b"\x88\x31\x5a\xc3\x17\xe9\x42\x7d", b"\x13\xf0\x2b\x9e\x6
 
 
 def run_loader(prg: bytes, assembly: refasm.Assembly, offset: int, tileset: int, world: int,
-               seed: bytes) -> dict:
+               seed: bytes, keep: list | None = None) -> dict:
     """Execute ``LevelLoad_ByTileset`` for the layout at ``offset`` and read back tile memory."""
     labels = {**assembly.constants, **assembly.labels}
     machine = cpu6502.Machine(prg)
+    if keep is not None:
+        keep.append(machine)            # lets a caller carry on from the loaded state (asset_rebuild.py)
 
     def poke(name: str, value: int, index: int = 0):
         machine.write(labels[name] + index, value)
