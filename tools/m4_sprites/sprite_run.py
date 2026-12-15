@@ -167,9 +167,14 @@ class Worker:
         if job.get("stage"):
             settings.update(SM_STAGE=job["stage"], SM_INPUT=job.get("script", STAGE_SCRIPT), SM_SUIT=job.get("suit", 0),
                             SM_QUEUE_SUIT=labels["Player_QueueSuit"], SM_SPRITE_EVERY=1)
-        elif job["objects"] is None:
+        elif job["objects"] is None or job.get("script"):
             settings.update(SM_INPUT=job["script"], SM_SUIT=job["suit"], SM_QUEUE_SUIT=labels["Player_QueueSuit"],
                             SM_SCREEN_EVERY=24, SM_SPRITE_EVERY=1)
+        if job.get("hop_empty") is not None:
+            settings["SM_HOP_EMPTY"] = job["hop_empty"]
+        if job.get("object_log"):
+            settings.update(SM_OBJLOG=1, SM_OBJ_X=labels["Objects_X"], SM_OBJ_XHI=labels["Objects_XHi"],
+                            SM_OBJ_Y=labels["Objects_Y"], SM_OBJ_YHI=labels["Objects_YHi"])
         if job.get("start"):
             settings["SM_START"] = job["start"]
         return settings
