@@ -201,3 +201,10 @@ def test_sheet_layout_reports_where_each_picture_went():
     picture, rects, mirrored = sprites.sheet_layout([a, b], [None, a.copy()], columns=2, gap=4)
     assert rects[1] == (4 + 16 + 4, 4, 16, 16) and rects[0] == (4 + 4, 4, 8, 16)
     assert mirrored == [None, (28, 24, 8, 16)] and picture.getpixel((rects[1][0], rects[1][1])) == (2, 2, 2, 255)
+
+
+def test_a_pose_standing_on_low_ground_is_kept_but_its_last_lines_are_not_compared():
+    routines = sprites.Routines({})
+    low = record([(165, 1, 0, 96)], owners=[(0xFF, 0xFF, 0)])        # lines 166 to 181
+    assert list(sprites.poses(low, chr_rom(), routines))            # inside the 192 line playfield
+    assert sprites.COMPARE_PLAYFIELD < sprites.PLAYFIELD
