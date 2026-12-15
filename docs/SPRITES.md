@@ -15,9 +15,12 @@ headless MesenCE and rebuilding what it draws from the ROM's own tiles.
 - **Staged runs** put one object type on World 1-1's first screen through an object list in spare RAM
   and let the game's own spawn and draw code run. They show what an object draws, not where the game
   places it. This captured Hammer Bro and the ceiling Podoboo, which never spawned in the sweeps.
-- **Forced states.** For 23 enemy types, copies are put into shelled, kicked, killed, squashed and
-  poof-death object states after they spawn, and the game's own code draws them. These poses are
-  labelled `object_states_forced` in `catalogue.json`: the state was forced, not reached by play.
+- **Forced states.** For 23 enemy types, copies were put into shelled, kicked, killed, squashed and
+  poof-death object states after they spawn. This did not work as a source of poses: forcing the
+  state does not set the matching animation frame, so the game drew leftover or foreign pieces (a
+  Goomba as a Bullet Bill shape, a second figure beside a Bro, a Bob-omb as an orange burst).
+  Poses seen only after a forced state are therefore not shown (32 poses); a pose that was also
+  seen in play stays, and its `object_states_forced` shows the forced sightings.
 - Each sprite is rebuilt from CHR ROM tiles. On sampled frames the rebuilt pixels are compared
   with the emulator's screen.
 - Sprites written by one object in one frame form a **pose**. Poses that look the same are stored
@@ -35,6 +38,11 @@ The game often shows less than an object's art. These frames are not listed as p
   of sprite memory, or drop rows above the screen). A pose whose sprites all sit inside a larger
   pose seen at least ten times as often is left out. This is a heuristic: it could drop a real
   but rare small pose.
+- **Seen once or twice and never compared with the screen.** These are most often an object
+  caught half drawn between two poses (Bowser's sixth pose was one). They are counted
+  (`poses_not_shown`, 3,530) and not shown. This can also hide a real but very rare pose.
+- **Score popups.** Several popups share one routine and overlap, so one popup per pose cannot be
+  separated. The `Score_` routines are not shown (87 poses).
 - **Another object's tiles loaded.** Two objects in one screen can need different tile banks, and
   one of them then shows the other's tiles. These are listed separately, last, as unidentified
   shapes (`wrong_bank` in `catalogue.json`).
@@ -73,12 +81,12 @@ limits the run. All outputs are game data and stay private.
 | Of those, captured | 110 |
 | Ids captured that no list places (spawned during play) | 16 |
 | Mario suits captured | 7 of 7, on land and in water |
-| Distinct poses | 5,704 (most are moving parts: Fire Chomp 1,196, Fire Snake 754, Chain Chomp 412) |
+| Poses shown | 2,069 (3,530 single sightings, 32 forced-only poses and 87 score-popup poses not shown) |
 | Poses set apart because another object's tiles were loaded | 2 |
 | Partial poses left out by the rare-piece rule | 21 |
-| Listed poses seen on a compared frame | 1,118 (none with a wrong pixel) |
-| Owners with an exported animation (GIF and APNG) | 135 |
-| CHR tiles used by a captured sprite | 1,634 of 8,192 (the total includes background tiles) |
+| Listed poses seen on a compared frame | 1,062 (none with a wrong pixel) |
+| Owners with an exported animation (GIF and APNG) | 138 |
+| CHR tiles used by a captured sprite | in `sprites.json` (of 8,192; the total includes background tiles) |
 
 The pixel check covers the front-most sprite pixels only. Sprites behind the background and,
 in split-screen levels, lines from 161 down are not compared. Poses never seen on a compared
@@ -103,7 +111,11 @@ complete or meant to look that way; the rules above are what guard against that.
   (read from the disassembly, and no run showed one in a slot). Others (07, 08, 25, 2E, 65, 66,
   AB) ran in a slot in some run but wrote no sprites; B4, B5, B6, B8, BA, BB, D3 to D6 never
   occupied a slot. Whether each draws nothing of its own is not verified.
-- Stomped, kicked, killed and squashed poses exist only where the state was forced (or happened).
+- Stomped, kicked, killed and squashed poses exist only where they happened in play; forced ones
+  are not shown (see above).
+- Objects whose poses come from disjoint 4 KiB CHR regions are split into numbered tile sets: the
+  same object id drawn from different tiles in different levels. The green and black Cheep fish are
+  one id ($77, named Spike Cheep in the disassembly), not two objects.
   Mario's climbing, sliding, shoe, statue and death poses are not scripted, or not confirmed.
 - The pose count is inflated by objects with moving parts, such as Chain Chomp's chain or rotating
   hazards, where each relative position is a separate pose.

@@ -14,7 +14,7 @@ Jason approved broadening headless extraction toward all SMB3 assets instead of 
 
 `spritemine.inventory` accounts for every ROM byte, byte-verifies all non-fill PRG bytes against the pinned disassembly and reports measured coverage: 89.60% of PRG data bytes have a class (part of it by keyword guess), 63.07% are parsed by a decoder (31.15% before level maps were counted) and no metasprites are reconstructed. Details, commands and gaps: [INVENTORY.md](INVENTORY.md). `spritemine.level_build` builds terrain maps for all 221 level blocks that the ROM pointer tables reach; all 222 maps have tile memory identical to the game in MesenCE and match it pixel for pixel over the frames compared. See [LEVELS.md](LEVELS.md).
 
-`tools/m4_sprites` captures sprites from MesenCE and rebuilds them from CHR ROM: 110 of the 147 object ids placed in built maps, plus all seven Mario suits, forced stomped/kicked/killed states on 23 enemy types, and captured-sequence GIF/APNG exports, with every compared sprite pixel matching the screen. Poses are not claimed to be complete characters. Details and gaps: [SPRITES.md](SPRITES.md).
+`tools/m4_sprites` captures sprites from MesenCE and rebuilds them from CHR ROM: 110 of the 147 object ids placed in built maps, plus all seven Mario suits and captured-sequence GIF/APNG exports, with every compared sprite pixel matching the screen. Poses are not claimed to be complete characters. Details and gaps: [SPRITES.md](SPRITES.md).
 
 ## CURRENT PRIORITY — M3 unified asset library and composition (PR #40 merged 2026-12-13; implementation continues)
 
