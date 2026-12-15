@@ -67,6 +67,7 @@ class Stepper:
     def __init__(self, prg: bytes, labels: dict, offsets: dict, snapshots: list):
         self.machine = cpu6502.Machine(prg)
         self.labels, self.offsets, self.snapshots, self.prg = labels, offsets, snapshots, prg
+        self.halt_from_next = True
         self.state_action = labels["Object_DoStateAction"]
         self.sprram = offsets["SprRamOffsets"]
 
@@ -81,28 +82,32 @@ class Stepper:
         m.set_banks(ram[self.a("PAGE_A000")], ram[self.a("PAGE_C000")])
         for name in ("Counter_1", "Counter_7to0"):          # advanced by the game before its object loop
             m.ram[self.a(name)] = next_ram[self.a(name)]
+        if self.halt_from_next:
+            # The player code runs before the object loop within a frame and can halt the game (power-up
+            # pickup, transformation): take that flag from the end of this frame, not the previous one.
+            m.ram[self.a("Player_HaltGame")] = next_ram[self.a("Player_HaltGame")]
 
     def step(self) -> None:
         m = self.machine
         counter1, seven = m.ram[self.a("Counter_1")], m.ram[self.a("Counter_7to0")]
         for slot in range(7, -1, -1):
-            if m.ram[self.a("Player_HaltGame")]:
-                break
-            for name in ("Objects_Timer", "Objects_Timer2"):
-                if m.ram[self.a(name) + slot]:
-                    m.ram[self.a(name) + slot] -= 1
-            if slot < 5:
-                if m.ram[self.a("Objects_Timer4") + slot]:
-                    m.ram[self.a("Objects_Timer4") + slot] -= 1
-                t3 = m.ram[self.a("Objects_Timer3") + slot]
-                if t3:
-                    state = m.ram[self.a("Objects_State") + slot]
-                    run = True
-                    if t3 >= 0x60 and state != 2:
-                        mask = 3 if state == 4 else 1
-                        run = not (mask & counter1)
-                    if run:
-                        m.ram[self.a("Objects_Timer3") + slot] -= 1
+            # While halted the game skips the timers but still runs each object's routine.
+            if not m.ram[self.a("Player_HaltGame")]:
+                for name in ("Objects_Timer", "Objects_Timer2"):
+                    if m.ram[self.a(name) + slot]:
+                        m.ram[self.a(name) + slot] -= 1
+                if slot < 5:
+                    if m.ram[self.a("Objects_Timer4") + slot]:
+                        m.ram[self.a("Objects_Timer4") + slot] -= 1
+                    t3 = m.ram[self.a("Objects_Timer3") + slot]
+                    if t3:
+                        state = m.ram[self.a("Objects_State") + slot]
+                        run = True
+                        if t3 >= 0x60 and state != 2:
+                            mask = 3 if state == 4 else 1
+                            run = not (mask & counter1)
+                        if run:
+                            m.ram[self.a("Objects_Timer3") + slot] -= 1
             m.ram[self.a("SlotIndexBackup")] = slot
             m.ram[self.a("Object_SprRAM") + slot] = self.prg[self.sprram + slot + seven]
             m.x = slot

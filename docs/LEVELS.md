@@ -291,7 +291,8 @@ poll. The movie's ROM hash equals the project ROM's. The replay reaches World 1-
 level (camera 0 to 2556) and returns to the map, as the human run did. It is a real unassisted run with stomps, not
 the bot: 4,281 frames, no forced states, no star power.
 
-Results (one-frame steps, then free-run rollouts with no resynchronisation):
+Results (one-frame steps, then free-run rollouts with no resynchronisation; the halt flag is taken from the end of
+the same frame, see below):
 
 | Object | Frames tested | Positions exact | Rollouts | Notes |
 | --- | --- | --- | --- | --- |
@@ -300,7 +301,7 @@ Results (one-frame steps, then free-run rollouts with no resynchronisation):
 | Red Koopa | 242 | 242 | 2, exact | decoded |
 | ParaTroopa, hopping | 758 | 758 | 3, exact | decoded |
 | Paragoomba | 127 | 127 | 1, exact | decoded |
-| Goomba | 922 | 920 | 6; five exact, one drifts by 1 px after 34 frames | decoded except two frames, below |
+| Goomba | 922 | 922 | 6, all exact (after the halt fix, below) | decoded |
 | Green piranha, fire piranha | 330, 341 | all | exact | position decoded; animation frame byte differs on 94 and 31 frames |
 | Venus fire trap | 614 | 614 | 2, exact | position decoded; animation frame byte differs on 109 frames |
 
@@ -308,14 +309,14 @@ Stomps and other kills (the object leaving normal state) are 16 events across th
 are not part of what is tested.
 
 The one real discrepancy: a Goomba in slot 4, frames 1846 and 1868. The emulator moved it 0.5 px; the simulation
-moved it a full pixel (`Objects_X`, `Objects_XVelFrac` and `Objects_Var7` differ). On frame 1846 the object in slot 5 (id 30, `OBJ_POWERUP_SUPERLEAF`, correcting an earlier note that called it a
-block-bounce object) went from normal to empty: Mario picked up the Super Leaf, and from then the Goomba stays still
-for the length of the power-up transformation. Working hypothesis, not yet tested: the transformation sets
-`Player_HaltGame` during the frame, in player code that runs before the object loop, so the RAM taken from the end
-of the previous frame does not have it yet and the simulated Goomba still walks on the pickup frame. If so this is
-a limit of the check's starting state, not of the Goomba routine, and the objects' `Player_HaltGame` branches would
-account for the frozen Goomba. Jason also suggested a block bounce from kicking the turtle; the data points to the
-leaf instead. The Goomba is labelled decoded for walking, with this pickup frame open.
+moved it a full pixel (`Objects_X`, `Objects_XVelFrac` and `Objects_Var7` differ). On frame 1846 the object in slot 5 (id 30, `OBJ_POWERUP_SUPERLEAF`) went from normal to empty: Mario picked up
+a Super Leaf. The recorded RAM shows `Player_HaltGame` 0 at the end of frame 1846 and 22 at the end of frame 1847, so
+the power-up transformation halted the game during frame 1847, in player code that runs before the object loop. The
+check started from the previous frame's RAM and did not see the halt. **Tested and confirmed:** with
+`Player_HaltGame` taken from the end of the same frame (and the halted branch fixed to run the objects' routines with
+the timers skipped, as the game does), the Goomba is exact on all 922 frames in every field and all six rollouts are
+exact. The star run is unchanged. The Goomba is therefore decoded; the earlier discrepancy was a limit of the check's
+starting state, not of the routine. Jason's block-bounce guess was not it: the data pointed to the leaf.
 
 What is still not covered: the movie gives no screen frames, sprite capture or tile snapshots beyond WRAM every 30
 frames, so the animated panorama is not rebuilt from this run.
