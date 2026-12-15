@@ -87,7 +87,7 @@ class Stepper:
             # pickup, transformation): take that flag from the end of this frame, not the previous one.
             m.ram[self.a("Player_HaltGame")] = next_ram[self.a("Player_HaltGame")]
 
-    def step(self) -> None:
+    def step(self, before_slot=None, after_slot=None) -> None:
         m = self.machine
         counter1, seven = m.ram[self.a("Counter_1")], m.ram[self.a("Counter_7to0")]
         for slot in range(7, -1, -1):
@@ -111,7 +111,11 @@ class Stepper:
             m.ram[self.a("SlotIndexBackup")] = slot
             m.ram[self.a("Object_SprRAM") + slot] = self.prg[self.sprram + slot + seven]
             m.x = slot
+            if before_slot:
+                before_slot(slot)
             m.call(self.state_action)
+            if after_slot:
+                after_slot(slot)
 
 
 def rollout(stepper: Stepper, labels: dict, ram: dict, frames: list, positions: dict | None = None) -> dict:

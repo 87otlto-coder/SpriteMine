@@ -5,7 +5,8 @@ MesenCE). For every recorded frame it draws
 
 * the decoded terrain, drawn with the background pattern pages the game had on that frame (this is
   what animates the question blocks) and the tile memory of the latest snapshot at or before the frame
-  (the capture saves tile memory every 150 frames, so blocks Mario hit show up to 150 frames late);
+  (tiles.bin when the capture has it: tile memory on every change, applied one frame later than it is written, as measured;
+  older captures saved it every 150 frames, so blocks Mario hit showed up to 150 frames late);
 * the hardware sprites the game had in sprite memory on that frame, rebuilt from CHR ROM tiles with
   that frame's palettes, first sprite in memory on top, behind-background flag honoured.
 
@@ -40,6 +41,7 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "m4_levels"))
@@ -53,6 +55,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 
 from spritemine import inventory, object_check as oc, sprite_capture as sp  # noqa: E402
 
+TERRAIN_LAG = int(__import__("os").environ.get("SM_TERRAIN_LAG", "1"))   # frames between tile memory and picture
 VIEW_H = 192            # playfield lines; the status bar below them is not rebuilt
 COMPARE_H = sp.COMPARE_PLAYFIELD
 LEFT, RIGHT = 16, 240   # columns compared: the outer 16 lag while the game scrolls
@@ -66,11 +69,18 @@ class Terrain:
         self.checker, self.level = checker, level
         self.columns = len(level["tiles"][0])
         self.snapshots = [(-1, self.grid((capture / "tile_mem.bin").read_bytes()))]
-        with (capture / "frames.csv").open(newline="") as handle:
-            for record in csv.DictReader(handle):
-                data = (capture / f"{record['capture']}_mem.bin").read_bytes()
-                self.snapshots.append((int(record["frame"]), self.grid(data)))
+        if (capture / "tiles.bin").exists():
+            # every change of tile memory with its frame (SM_TILELOG): blocks change on the frame the game changes them
+            data, size = (capture / "tiles.bin").read_bytes(), 4 + 0x1950
+            for at in range(0, len(data) - size + 1, size):
+                self.snapshots.append((int.from_bytes(data[at:at + 4], "little"), self.grid(data[at + 4:at + size])))
+        else:
+            with (capture / "frames.csv").open(newline="") as handle:
+                for record in csv.DictReader(handle):
+                    data = (capture / f"{record['capture']}_mem.bin").read_bytes()
+                    self.snapshots.append((int(record["frame"]), self.grid(data)))
         self.cache: dict = {}
+        self.override: dict = {}     # frame -> second background page to use instead of the one recorded
 
     def grid(self, memory: bytes):
         if len(memory) != TILE_MEM:
@@ -78,8 +88,9 @@ class Terrain:
         return native_check.grid_from_tile_mem(memory, False, ROWS, self.columns, None)
 
     def at(self, frame: int, banks: bytes) -> Image.Image:
-        index = max(i for i, (f, _) in enumerate(self.snapshots) if f <= frame)
-        pages = (banks[0], banks[0] + 1, banks[1], banks[1] + 1)
+        index = max(i for i, (f, _) in enumerate(self.snapshots) if f <= frame - TERRAIN_LAG)
+        second = self.override.get(frame, banks[1])
+        pages = (banks[0], banks[0] + 1, second, second + 1)
         key = (index, pages)
         if key not in self.cache:
             shown = dict(self.level, grid=self.snapshots[index][1])
@@ -127,6 +138,54 @@ def driven(record, simulated: dict, rows_by_frame: dict):
     clone = copy.copy(record)
     clone.oam = bytes(oam)
     return clone, biggest
+
+
+def load_poof(library: Path, chr_rom: bytes) -> list[list]:
+    """The 31 frames of the library's SObj_Poof routine, each a list of (dx, dy, 16 rows of RGB-index) sprites.
+    Colours are NES palette indexes the capture recorded; pixel 0 is transparent."""
+    entry = next(e for e in json.loads((library / "catalogue.json").read_text("utf-8")) if e.get("name") == "SObj_Poof")
+    poses = entry["poses"]
+    steps = max(entry["animations"], key=lambda a: a["frames"])["steps"]
+    out = []
+    for step in steps:
+        pose = poses[step["pose"]]
+        sprites = []
+        for sprite in pose["sprites"]:
+            tiles = chr_rom[sprite["chr_offset_top"]:sprite["chr_offset_top"] + 16] + \
+                chr_rom[sprite["chr_offset_bottom"]:sprite["chr_offset_bottom"] + 16]
+            rows = sp.sprite_pixels(tiles, (0x40 if sprite["flip_h"] else 0) | (0x80 if sprite["flip_v"] else 0))
+            sprites.append((sprite["dx"], sprite["dy"], rows, sprite["colours"]))
+        out.extend([sprites] * step["frames"])
+    return out
+
+
+def draw_poof(image: Image.Image, sprites: list, x: int, y: int, rgb: bytes) -> None:
+    """One frame of the library's SObj_Poof puff, centred on world position (x, y)."""
+    for dx, dy, pixels, cols in sprites:
+        for r, row in enumerate(pixels):
+            for c, colour in enumerate(row):
+                if colour:
+                    n = cols[colour - 1] & 0x3F
+                    px, py = x - 8 + dx + c, y - 8 + dy + r
+                    if 0 <= px < image.width and 0 <= py < image.height:
+                        image.putpixel((px, py), tuple(rgb[3 * n:3 * n + 3]) + (255,))
+
+
+def puff_events(rows: list, routine_ids, edge: int = 24) -> list[dict]:
+    """Authored: walking enemies that the game despawned or spawned at the edge of its 256 pixel view. A panorama
+    has no view edge, so these get a puff of smoke instead of a pop. Returns {frame, x, y, kind}."""
+    events = []
+    previous = None
+    for row in rows:
+        if previous is not None:
+            for slot in range(len(row.slots)):
+                (ps, pid, px, py), (cs, cid, cx_, cy_) = previous.slots[slot], row.slots[slot]
+                if ps == 2 and pid in routine_ids and cs == 0 and not (previous.camera_x + edge <= px <= previous.camera_x + 256 - edge):
+                    events.append({"frame": previous.frame, "x": px, "y": py, "kind": "leaves"})
+                if cs == 2 and cid in routine_ids and (ps != 2 or pid != cid) and not (row.camera_x + edge <= cx_ <= row.camera_x + 256 - edge):
+                    events.append({"frame": row.frame, "x": cx_, "y": cy_, "kind": "enters"})
+        previous = row
+    return events
 
 
 def draw(image: Image.Image, record, won: dict, rgb: bytes, origin: tuple[int, int]) -> None:
@@ -214,7 +273,8 @@ class Lazy:
 
 
 def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int, view: str, hide_mario: bool, drive: Path | None = None) -> dict:
+        rgb_profile: Path, step: int, view: str, hide_mario: bool, drive: Path | None = None,
+        all_sprites: bool = False, persist: bool = False) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -243,7 +303,11 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             slot, _, where = record.owners[i]
             return slot == sp.NOT_AN_OBJECT and routines.at(where) == "Player_Draw"
 
-        if view == "panorama":
+        suppress: dict = {}          # frame -> slots whose captured sprites persist.py replaces with the full picture
+        if view == "panorama" and all_sprites:
+            def keep(record, i):
+                return record.owners[i][0] not in suppress.get(record.frame, ())   # everything as captured
+        elif view == "panorama":
             def keep(record, i):
                 return record.owners[i][0] < 8             # sprites owned by an object slot only
         elif hide_mario:
@@ -256,10 +320,37 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         records = [r for r in sp.parse((capture / "sprites.bin").read_bytes())
                    if first <= r.frame <= last and r.frame in by_frame]
         picked = records[::step]
+        by_record = {r.frame: r for r in records}
+        # The game swaps the animated background page for the level clear screen (card, black fade). That page holds
+        # other tiles, so coins and bricks showed a placeholder picture at the end. On those frames use the page the
+        # game's own rule gives, PT2_Anim[(Counter_1 & $18) >> 3], with Counter_1 from the capture's RAM log.
+        anim = [worker.rom.prg[worker.assembly.label_offsets["PT2_Anim"] + i] for i in range(4)]
+        odd = [r.frame for r in records if r.banks[1] not in anim]
+        if odd:
+            import enemy_check
+            ram = enemy_check.read_ram_log(capture / "ram.bin")
+            counter = worker.assembly.labels["Counter_1"]
+            for f in odd:
+                if f in ram:
+                    terrain.override[f] = anim[(ram[f][counter] & 0x18) >> 3]
         size = terrain.at(records[0].frame, records[0].banks).size
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
 
+        puffs = puff_events([by_frame[f] for f in sorted(by_frame) if first <= f <= last], set(__import__("enemy_check").ROUTINES)) \
+            if view == "panorama" and all_sprites and not persist else []
+        poof_poses = load_poof(library, worker.rom.chr) if puffs else []
+        layers = None
+        if persist and view == "panorama" and all_sprites:
+            import persist as persist_mod
+            labels = {**worker.assembly.constants, **worker.assembly.labels}
+            snaps = [(-1, (capture / "sram.bin").read_bytes())]
+            with (capture / "frames.csv").open(newline="") as handle:
+                for rec in csv.DictReader(handle):
+                    snaps.append((int(rec["frame"]), (capture / f"{rec['capture']}_sram.bin").read_bytes()))
+            layers = persist_mod.build(worker, level, capture, rows, first, last, labels, worker.assembly.label_offsets,
+                                       snaps, size[0], by_record)
+            suppress.update(layers.suppress)
         totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
         compared = 0
         poses: dict = {}
@@ -271,9 +362,17 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             cx, cy = clamp(scrolled.get(record.frame, row), size)
             if view == "panorama":
                 image = base.copy()
+                if layers:
+                    for oam, banks, lx, ly, pf in layers.by_frame.get(record.frame, []):
+                        under = SimpleNamespace(oam=oam, banks=banks, palette=by_record.get(pf, record).palette)
+                        draw(image, under, won_pixels(under, worker.rom.chr, lambda r, i: True, False), rgb, (lx, ly))
                 shown, shift = driven(record, simulated, by_frame) if drive else (record, 0)
                 largest["shift"] = max(largest["shift"], shift)
                 draw(image, shown, won_pixels(shown, worker.rom.chr, keep, False), rgb, (cx, cy))
+                for ev in puffs:                       # authored puffs at the edge of the game's view
+                    n = record.frame - ev["frame"] - 1 if ev["kind"] == "leaves" else record.frame - ev["frame"] + len(poof_poses)
+                    if 0 <= n < len(poof_poses):
+                        draw_poof(image, poof_poses[n], ev["x"] + 8, ev["y"] + 8, rgb)
             else:
                 image = base.crop((cx, cy, cx + 256, cy + VIEW_H))
                 draw(image, record, won_pixels(record, worker.rom.chr, keep, True), rgb, (0, 0))
@@ -312,7 +411,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
         delays = [delay] * len(picked)
-        stem = f"world11_{view}" + ("_no_mario" if hide_mario and view == "camera" else "")
+        stem = f"world11_{view}" + ("_mario" if all_sprites and view == "panorama" else "") + ("_persist" if persist else "") + ("_no_mario" if hide_mario and view == "camera" else "")
         gif, apng = output / f"{stem}.gif", output / f"{stem}.png"
         frames = (frame_image(r) for r in picked)
         head = next(frames)
@@ -328,7 +427,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
         summary = {
             "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(), "view": view,
-            "hide_mario": hide_mario or view == "panorama",
+            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites, "authored_puffs": len(puffs), "terrain_page_overrides": {"frames": len(terrain.override), "first": min(terrain.override, default=None), "pages": sorted(set(terrain.override.values()))}, "persisting_enemies": layers.report if layers else None,
             "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
                        "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
                        "movement": ("simulated by the game's own object routines run on the 6502 (enemy_check.py); Mario, scroll, "
@@ -358,13 +457,12 @@ def write_page(output: Path, stem: str, s: dict, view: str) -> None:
         ".wide{overflow-x:auto;background:#000}.wide img{display:block}</style>"
         f"<h1>SMB3 World 1-1: replay of one scripted run ({view})</h1>"
         "<p><b>Labels.</b> Terrain: decoded from the ROM, drawn with the background pattern pages the game had on each "
-        "frame (animated question blocks) and tile memory snapshots every 150 frames (blocks Mario hit appear up to 150 "
-        "frames late). Sprites: captured from the game on every frame. "
+        "frame (animated question blocks) and tile memory on every change (blocks Mario hit change on the frame the game changes them; one frame lag measured). Sprites: captured from the game on every frame. "
         + ("<b>Enemy positions are simulated by the game's own routines (run from the ROM on a 6502 core); Mario, scroll and "
            f"tiles are replayed from the capture; largest shift from the captured position: "
            f"{s['largest_shift_from_capture_px']} px.</b>" if s["driven_by_routines"] else
            "<b>Movement is captured from one scripted run, not decoded movement rules.</b>")
-        + " Mario and effects are not in the panorama.</p>"
+        + " " + ("Mario and effects are drawn as captured." if s.get("all_sprites") else "Mario and effects are not in the panorama.") + "</p>"
         f"<p>{s['frames_rebuilt']} frames from {s['first_frame']} to {s['last_frame']}, every {s['every_nth_frame']} "
         f"shown. The camera view compared with {s['frames_compared_with_screen']} emulator screens: "
         f"{s['sprite_pixels_equal']}/{s['sprite_pixels_compared']} sprite pixels and "
@@ -385,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--view", choices=("camera", "panorama"), default="panorama")
     p.add_argument("--hide-mario", action="store_true", help="Camera view: leave out the player routine's sprites")
+    p.add_argument("--all-sprites", action="store_true", help="Panorama: draw every captured sprite (Mario, effects), not just objects")
+    p.add_argument("--persist", action="store_true", help="With --all-sprites: authored idle/persisting enemies (persist.py)")
     p.add_argument("--drive", type=Path, help="sim_positions.json from enemy_check.py: draw enemies where the game's routines put them")
     p.add_argument("--every", type=int, default=2, help="Keep every Nth frame in the animation (default 2)")
     source = p.add_mutually_exclusive_group(required=True)
@@ -394,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.library, a.capture, a.output, a.report, files, a.rgb_profile, a.every,
-                      a.view, a.hide_mario, a.drive)
+                      a.view, a.hide_mario, a.drive, a.all_sprites, a.persist)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"world11_playback: {exc}", file=sys.stderr)
         return 2

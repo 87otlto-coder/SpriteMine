@@ -334,3 +334,116 @@ background tiles, not sprites. The level builder lists 82 map cells of World 1-1
 seed leaves them empty), many of them in the top-left; the animated panorama takes the tile memory the game had, which
 holds that run's random decorations. A rebuild from the ROM must therefore use the run's starting `RandomN` value
 (`seed.txt` in the capture) to reproduce them; the decoded map image uses seed zero and does not show them.
+
+### Rebuilding the run from the ROM's data and code (no emulator pictures)
+
+`tools/m5_objects/asset_rebuild.py` builds a panorama of the human run without any emulator screen or sprite capture.
+What each part comes from:
+
+| Part | Source | Label |
+| --- | --- | --- |
+| Terrain | level loader on the 6502 with the run's starting `RandomN` (so the random sky decorations match), `Level_BG_Pages` | decoded |
+| Question-block and coin animation | ROM rule `PatTable_BankSel+1 = PT2_Anim[(Counter_1 & $18) >> 3]` | decoded |
+| Objects: spawn, movement, drawing | the game's `LevelLoad_CopyObjectList`, `Level_SpawnObjsAndBounce` and object routines running on the 6502; sprite art from CHR ROM; colours from the game's `Setup_PalData` | decoded (run, not copied) |
+| Run inputs | camera and Mario position per frame, the frame the first screen spawns, the starting `Counter_1`, from the replay log | input, not decoded |
+| Mario's code | not run: stomps, kicks, star kills, item pickups and block hits do not happen | missing |
+| Blocks Mario hit or broke | static map | missing |
+
+Measured against the emulator's object table for the same run (3,343 frames, from 611 to 3953; matching by object id and
+position, since an enemy Mario killed still holds a slot in the rebuild): 2,810 of 3,693 emulator object-frames (76%) are
+reproduced exactly with no Mario interaction. The 883 not reproduced and 2,224 extra object-frames are the objects Mario
+changed (killed enemies keep walking in the rebuild) and what follows from them. The first frame at which an object of
+each type is missing: Goomba 1822, hopping ParaTroopa 2392, green Koopa 2509, red Koopa 3305, end card 3773 (it needs
+Mario to finish the level).
+
+Things found while building it, each needed to get the game's code to behave: the tile attribute table must be filled with
+the tileset's own bank mapped (else every tile is solid), the level object code runs with bank 0 at `$C000`,
+`Level_VertScroll` must be set for sprites to be on screen, and Mario's position must be valid on the spawn frame (a
+Goomba faces him when it spawns).
+
+### Two panoramas of 1-1 (enemy scene and Mario replay)
+
+- `tools/m5_objects/asset_enemies.py`: the enemy scene. Each of the 15 decoded objects is spawned by the game's own
+  spawn code as a camera scrolls along the level at half a pixel a frame with Mario parked at the left edge, then moved and
+  drawn by its own routine on the 6502 with nothing touching it (no stomps, no kills). All 15 entries spawned. Each
+  enemy's life is looped from its own start over the decoded terrain. The enemies' own fire from the plants is not shown.
+- `world11_playback.py --view panorama --all-sprites`: the Mario replay panorama, from the human run, with Mario, the
+  Super Leaf, the kicked shell and every other captured sprite. This is captured, not rebuilt from assets.
+- `asset_rebuild.py` (the earlier rebuild that follows the run with the enemies left alone) is kept as the measurement of
+  how far the game's routines alone match the run.
+
+Update to the enemy panorama: each enemy is now run on its own (every other object slot is cleared as soon as it is spawned
+by the game) with a camera that follows it, so the game never despawns it for being off screen. It walks, turns at walls,
+hops or falls into pits by the game's own routines (a Goomba and three hopping ParaTroopas were removed by the game in
+the pits within 600 frames). The loop is **authored** to fit a panorama: at 600 frames an enemy still alive is replaced by
+the library's `SObj_Poof` puff where it stands, and a puff at its spawn point brings it back as the loop restarts. The game
+has no such respawn. The roulette card just loops. Not shown: objects the enemies make themselves (plant fire).
+Run: `asset_enemies.py <rom> <levels> <library> <output> <report> --seed-from <capture> --rgb-profile ...`.
+
+The Mario replay panorama (`world11_playback.py --view panorama --all-sprites`) now also has **authored** puffs: where the
+game spawned or despawned a walking enemy at the edge of its 256 pixel view (25 such events in this run), the library's
+`SObj_Poof` is drawn there instead of the enemy popping in or out, because a panorama has no view edge. Everything else
+is the capture as recorded, including kills and falls. The count is in the report as `authored_puffs`.
+
+**Pipe clipping of the piranha plants.** In the enemy panorama the rising and sinking plants were drawn over the pipe rim.
+Cause: the game hides a plant behind its pipe with a behind-background cover sprite (tile 119) that has a lower sprite
+index than the plant's own sprites, so it wins the sprite-versus-sprite priority and then hides itself behind the pipe.
+That tile lives in the common sprite pattern bank (`PatTable_BankSel+3`), which `Player_DoGameplay` sets to 4 every frame;
+Mario's code is not run in the rebuild, so the bank was 0 and the cover tile was blank. The rebuild now sets that bank as
+the game does (60 in Giant World). The Mario replay panorama uses the captured banks and was already correct.
+
+**End-of-level roulette card.** The card cycled through wrong pictures in the enemy panorama for the same reason as the plant
+covers: its art (Mushroom, Flower, Star, frames 0 to 2 changing every 8 ticks in `EndLevelCard_Untouched`) is in the common
+sprite bank that Mario's code sets, which was empty. With the bank set the card cycles Mushroom, Flower, Star as the game does.
+The first 30 frames of a newly spawned card (empty box) are left out of the loop.
+
+**Enemies that stay (Mario replay panorama, `--all-sprites --persist`).** Authored, by `persist.py`. Not-yet-seen enemies
+stand idle at their spawn point (the game's draw routine run once on the captured state of the frame each first appeared,
+camera centred on it; the end card shows one fixed face). An enemy the game deleted off screen, never stomped, kicked or
+changed, carries on from its last captured state: the game's own object routine on the 6502 with Mario's position and the
+frame counter from the capture and the camera following it, until the game removes it (it fell down a hole) or the capture
+spawns it again. Enemies the capture shows killed or changed are not continued, and a continued enemy that Mario would have
+met ends where the game's collision code changes its state (Mario's own code is not run). This replaces the edge puffs for
+this view. The report lists each entry (`persisting_enemies`).
+
+Piranha plants in that view (`persist.py`) are not held back: before the capture spawns them, between sightings and after the
+last one they keep to their own cycle, run by the game's routine with Mario treated as standing 100 pixels away (the plants
+hide when he is on the pipe). Before the first sighting the cycle is a loop taken from a few frames after the plant spawned
+and wrapped at a point with the same height and direction (303, 141 and 237 frames for the three plants); the game's cycle is
+not exactly periodic, so this is authored. Sprite palette bits are taken from what the capture drew each tile with.
+
+**Timing of blocks after being hit.** The delay came from the capture, not the rendering: tile memory was saved every 150
+frames, so a block Mario hit changed up to 150 frames late. The capture now has `SM_TILELOG` (`tiles.bin`): tile memory on
+every frame it changes (31 changes in this run, the first at frame 671). The replay uses it, applied one frame after it is
+written: against the emulator's screens, tile memory applied on the same frame gives 5,317,661 of 5,320,070 terrain pixels
+equal, one frame later 5,317,917, two frames 5,317,246 (the old 150 frame snapshots: 5,316,470). The remaining 2,153
+different terrain pixels are not explained yet. Old captures without `tiles.bin` still work, with the old delay.
+
+**Enemies cut at the view edge (Mario replay panorama, `--persist`).** The capture holds only the part of an enemy inside the
+game's 256 by 192 view (the game does not draw the hidden columns and rows), so an enemy entering or leaving at an edge, or
+jumping above the top of the view, looked cropped and then popped to the full picture at the switch between captured and
+persisted. Now, on frames where an enemy is near an edge and the capture has fewer sprites of it than the game's own draw
+routine produces with the camera centred on it (both ways), the full picture from the routine replaces the captured sprites
+of that slot (805 enemy-frames in this run, counted per enemy in the report as `frames_swapped_for_the_full_picture`).
+Authored: the position is the game's, the picture is complete where the real screen would have cut it.
+
+**Coins and bricks at the end of the Mario replay panorama.** After the card is taken the game swaps the animated background
+page (`PatTable_BankSel+1`) for the course clear screen's page (page 94 here, from frame 3820), which holds other tiles, so
+the terrain drawn with it showed a placeholder texture for the last 134 frames of the loop. On those frames the replay now
+uses the page the game's own rule gives, `PT2_Anim[(Counter_1 & $18) >> 3]`, with `Counter_1` from the capture's RAM log, so
+bricks and coins keep animating normally until the loop resets (the report lists `terrain_page_overrides`). The course clear
+screen itself (black background, text) is not part of the panorama.
+
+**Colour of idle enemies (Mario replay panorama, `--persist`).** Enemies waiting before they were seen, or continuing after
+leaving the view, are drawn by rerunning the game's routine, which leaves the sprite palette bits unset when started from a
+spawn-time state; some Goombas came out red instead of tan, and the single stomped frame of one Goomba also skewed its own
+map. Every enemy now takes the palette select its tiles had in the capture, pooled over all captured instances of the same
+kind (the most common value per tile; listed per enemy as `palette_by_tile` in the report). Para-Goombas stay red because
+the capture draws them with that palette.
+
+**The last Koopa (kicked shell) and the pit (Mario replay panorama).** The capture does record the red Koopa's shell sliding
+right and falling into the pit at column 140 (the game removes it at frame 3554), but the game's view ends before it gets
+there, so the hardware sprites of those frames are not in sprite memory and the shell vanished at the view edge. For a
+Koopa in the kicked state (5) the full picture from the game's routine, camera on it, now replaces the missing captured
+sprites on those frames, so the shell is drawn sliding on and dropping into the pit until the game removes it. The position
+is the captured one; only the missing picture is authored (counted in `frames_swapped_for_the_full_picture`).

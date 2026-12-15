@@ -42,11 +42,11 @@ BANK = cpu6502.BANK
 
 
 class Rebuild:
-    def __init__(self, prg: bytes, assembly, level: dict, object_offset: int, counter_start: int):
+    def __init__(self, prg: bytes, assembly, level: dict, object_offset: int, counter_start: int, seed: bytes):
         self.prg, self.labels, self.offsets = prg, {**assembly.constants, **assembly.labels}, assembly.label_offsets
         keep: list = []
         lb.run_loader(prg, assembly, level["prg_offset"], level["tileset"], max((level["world"] or 1) - 1, 0),
-                      b"\x00" * 8, keep)
+                      seed, keep)
         self.m = keep[0]
         self.stepper = ec.Stepper(prg, self.labels, self.offsets, [], machine=self.m)
         self.stepper.halt_from_next = False
@@ -57,15 +57,16 @@ class Rebuild:
         self.poke("Level_ObjPtr_AddrL", address >> 8, 1)
         self.pages(26, 6)
         m.call(L["LevelLoad_CopyObjectList"])
+        self.pages(prg[self.offsets["PAGE_A000_ByTileset"] + self.tileset], 0)   # the tileset's data bank
         m.call(L["Fill_Tile_AttrTable_ByTileset"])
-        self.pages(27, prg[self.offsets["PAGE_C000_ByTileset"] + self.tileset])
+        self.pages(27, 0)
         m.call(L["Setup_PalData"])
         self.palette = bytes(m.ram_or_sram(L["Pal_Data"], 32)) if hasattr(m, "ram_or_sram") else bytes(
             m.read(L["Pal_Data"] + i) for i in range(32))
         self.poke("Counter_1", counter_start)
         self.poke("Level_ChangeReset", 0)
         self.last_camera = None
-        self.c000 = prg[self.offsets["PAGE_C000_ByTileset"] + self.tileset]
+        self.c000 = 0                      # in a level the game keeps bank 0 (PRG000, the object code) at $C000
 
     def poke(self, name: str, value: int, index: int = 0):
         self.m.write(self.labels[name] + index, value)
@@ -78,7 +79,7 @@ class Rebuild:
         self.poke("PAGE_A000", a000)
         self.poke("PAGE_C000", c000)
 
-    def frame(self, row) -> None:
+    def frame(self, row, hooks=(None, None)) -> None:
         """One frame of the game's object code with the camera and Mario where the run had them."""
         m = self.m
         cx, cy = row.camera_x, row.camera_y
@@ -86,6 +87,10 @@ class Rebuild:
         self.poke("Horz_Scroll_Hi", cx >> 8)
         self.poke("Vert_Scroll", cy & 0xFF)
         self.poke("Vert_Scroll_Hi", cy >> 8)
+        self.poke("Level_VertScroll", cy & 0xFF)     # the copy the object code measures screen Y from
+        # Player_DoGameplay sets the common sprite pattern bank every frame (4, or 60 in Giant World). Mario's code is
+        # not run here, and the plants' pipe-cover tile lives in that bank, so set it as the game would.
+        self.m.write(self.labels["PatTable_BankSel"] + 3, 60 if self.tileset == 10 else 4)
         for name, value in (("Player_X", row.mario_x & 0xFF), ("Player_XHi", row.mario_x >> 8),
                             ("Player_Y", row.mario_y & 0xFF), ("Player_YHi", row.mario_y >> 8)):
             self.poke(name, value)
@@ -101,7 +106,7 @@ class Rebuild:
         m.x = 7
         m.call(self.labels["Level_SpawnObjsAndBounce"])
         self.pages(5, self.c000)
-        self.stepper.step()
+        self.stepper.step(*hooks)
 
     def objects(self) -> list[tuple]:
         L = self.labels
@@ -120,23 +125,19 @@ class Rebuild:
 
 
 def compare(sim: list[tuple], captured: tuple) -> Counter:
-    """Per frame: for each slot that the emulator had in normal state with a World 1-1 object routine."""
+    """One frame, matched by (object id, x, y) and not by slot (a killed enemy still holds a slot in the rebuild, so
+    later objects land in other slots). Only objects that the emulator had in normal state with a World 1-1 routine."""
     out: Counter = Counter()
-    for slot in range(8):
-        state, ident, x, y = captured[slot]
-        if state != 2 or ident not in ec.ROUTINES:
+    left = Counter((i, x, y) for st, i, x, y in sim if st == 2 and i in ec.ROUTINES)
+    for st, ident, x, y in captured:
+        if st != 2 or ident not in ec.ROUTINES:
             continue
-        got = sim[slot]
-        if got[0] == 2 and got[1] == ident and (got[2], got[3]) == (x, y):
+        if left[(ident, x, y)]:
+            left[(ident, x, y)] -= 1
             out["exact"] += 1
-        elif got[0] == 2 and got[1] == ident:
-            out["same_object_other_position"] += 1
         else:
-            out["not_in_rebuild"] += 1
-    for slot in range(8):
-        state, ident, x, y = sim[slot]
-        if state == 2 and ident in ec.ROUTINES and not (captured[slot][0] == 2 and captured[slot][1] == ident):
-            out["extra_in_rebuild"] += 1
+            out["missing_in_rebuild"] += 1
+    out["extra_in_rebuild"] += sum(left.values())
     return out
 
 
@@ -154,12 +155,18 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path, output
                           if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
         level = json.loads(level_json.read_text("utf-8"))
         rows = oc.parse_rows((movie_capture / "objects.csv").read_text())
-        counter = int.from_bytes(ec.read_ram_log(movie_capture / "ram.bin")[rows[0].frame][
-            worker.assembly.constants.get("Counter_1", worker.assembly.labels["Counter_1"]):][:1], "little")
         first, last = pb.play_range(rows)
         playing = [r for r in rows if first <= r.frame <= last]
-        game = Rebuild(worker.rom.prg, worker.assembly, level, level["object_lists"][0]["prg_offset"], counter)
-        grid = level["tiles"]
+        # The game spawns the first screen's objects once the level has faded in; take that frame from the run.
+        start = next(i for i, r in enumerate(playing) if r.mario_x < 0x1000 and any(sl[0] for sl in r.slots))
+        playing = playing[start:]
+        first = playing[0].frame
+        ram_log = ec.read_ram_log(movie_capture / "ram.bin")
+        counter = ram_log[first - 1][worker.assembly.labels["Counter_1"]]     # the 8-bit frame counter just before
+        seed = bytes.fromhex((movie_capture / "seed.txt").read_text().strip())   # RandomN when the run loaded the level
+        game = Rebuild(worker.rom.prg, worker.assembly, level, level["object_lists"][0]["prg_offset"], counter, seed)
+        grid = lb.run_loader(worker.rom.prg, worker.assembly, level["prg_offset"], level["tileset"],
+                             max((level["world"] or 1) - 1, 0), seed)["grid"]
         shown = dict(level, grid=grid)
         pages0 = checker.renderer.pages(shown, level["tileset"])
         anim = [worker.rom.prg[worker.assembly.label_offsets["PT2_Anim"] + i] for i in range(4)]
@@ -182,13 +189,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path, output
             sim = game.objects()
             result = compare(sim, tuple(row.slots))
             stats.update(result)
-            for slot in range(8):
-                st, ident, x, y = row.slots[slot]
-                key = (slot, ident)
-                if st == 2 and ident in ec.ROUTINES and key not in diverged:
-                    got = sim[slot]
-                    if not (got[0] == 2 and got[1] == ident and (got[2], got[3]) == (x, y)):
-                        diverged[key] = row.frame
+            for st, ident, x, y in row.slots:
+                if st == 2 and ident in ec.ROUTINES and not any(g[1] == ident and (g[2], g[3]) == (x, y) and g[0] == 2
+                                                                 for g in sim):
+                    diverged.setdefault(ident, row.frame)
             sims.append((row.frame, game.oam(), game.banks(), (row.camera_x, row.camera_y), game.counter(), sim))
             frames_data.append({"frame": row.frame, "sim": sim, "captured": [list(s) for s in row.slots]})
         picked = sims[::step]
@@ -207,13 +211,23 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path, output
             pb.draw(image, record, won, rgb, (cx, cy))
             return image.convert("RGB").quantize(palette=quant, dither=Image.Dither.NONE)
 
+        # Stills at the most crowded moments (frames with the most live enemies, at least 300 frames apart).
+        crowded = sorted(range(len(picked)), key=lambda n: -sum(1 for o in picked[n][5] if o[0] == 2 and o[1] in ec.ROUTINES))
+        chosen: list = []
+        for n in crowded:
+            if all(abs(picked[n][0] - picked[m][0]) >= 300 for m in chosen):
+                chosen.append(n)
+            if len(chosen) == 4:
+                break
+        for n in sorted(chosen):
+            frame_image(n).convert("RGB").save(output / f"still_frame_{picked[n][0]}.png")
         delay = round(step * 1000 / sp.FRAME_RATE)
         gif = output / "world11_rebuilt_panorama.gif"
         head = frame_image(0)
         frames = (frame_image(n) for n in range(1, len(picked)))
         head.save(gif, format="GIF", save_all=True, append_images=frames, duration=sp.gif_delays([delay] * len(picked)),
                   loop=0, optimize=False)
-        tested = sum(stats[k] for k in ("exact", "same_object_other_position", "not_in_rebuild"))
+        tested = stats["exact"] + stats["missing_in_rebuild"]
         summary = {"schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
                    "labels": {"terrain": "decoded; static map (blocks Mario hit are not shown); background pages from "
                                          "Level_BG_Pages, question-block animation from PT2_Anim",
@@ -223,9 +237,9 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path, output
                                                  "replay; Mario's code is not run"},
                    "frames": len(playing), "first_frame": first, "last_frame": last,
                    "object_frames_compared_with_emulator": tested,
-                   "exact_position": stats["exact"], "same_object_other_position": stats["same_object_other_position"],
-                   "not_in_rebuild": stats["not_in_rebuild"], "extra_in_rebuild": stats["extra_in_rebuild"],
-                   "first_divergence_by_slot_and_id": {f"{k[0]}:{ec_name(worker, k[1])}": v for k, v in sorted(diverged.items(), key=lambda i: i[1])},
+                   "exact_position_and_id": stats["exact"], "missing_in_rebuild": stats["missing_in_rebuild"],
+                   "extra_in_rebuild": stats["extra_in_rebuild"],
+                   "first_frame_an_object_of_each_type_is_missing": {ec_name(worker, k): v for k, v in sorted(diverged.items(), key=lambda i: i[1])},
                    "gif_bytes": gif.stat().st_size}
         (report / "asset_rebuild.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
         (report / "frames.json").write_text(json.dumps(frames_data, separators=(",", ":")), "utf-8")

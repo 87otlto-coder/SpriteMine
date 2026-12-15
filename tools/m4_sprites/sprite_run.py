@@ -172,6 +172,8 @@ class Worker:
                             SM_SCREEN_EVERY=24, SM_SPRITE_EVERY=1)
         if job.get("movie"):
             settings["SM_MOVIE"] = job["movie"]
+        if job.get("tile_log"):
+            settings["SM_TILELOG"] = 1
         if job.get("ram_log"):
             settings["SM_RAMLOG"] = 1
         if job.get("hop_empty") is not None:

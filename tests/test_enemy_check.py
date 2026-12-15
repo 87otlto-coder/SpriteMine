@@ -45,3 +45,13 @@ def test_driven_moves_object_sprites_to_simulated_position():
     assert moved.oam[4:8] == bytes(oam[4:8]) and record.oam == bytes(oam)
     same, none = pb.driven(record, {}, {7: row})
     assert same is record and none == 0
+
+
+def test_asset_rebuild_compare_matches_by_id_and_position_not_slot():
+    ar = pytest.importorskip("asset_rebuild")
+    sim = [(0, 0, 0, 0)] * 3 + [(2, 114, 100, 400), (2, 109, 50, 300)] + [(0, 0, 0, 0)] * 3
+    captured = ((0, 0, 0, 0), (2, 114, 100, 400), (2, 160, 8, 8), (0, 0, 0, 0)) + ((0, 0, 0, 0),) * 4
+    out = ar.compare(sim, captured)
+    assert out["exact"] == 1                  # the Goomba, although in another slot
+    assert out["missing_in_rebuild"] == 1     # the piranha plant is not in the rebuild
+    assert out["extra_in_rebuild"] == 1       # the red Koopa Mario would have removed
