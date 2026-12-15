@@ -36,12 +36,18 @@ from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as 
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
+SLACK = 1100             # extra frames recorded when the first ones may be trimmed away
 CARD_SKIP = 30           # frames of a new card (empty box, half drawn) left out of its loop
+DRY_BONES = 63           # OBJ_DRYBONES
+LOOP = 640               # frames of the loop of the other levels (a multiple of every enemy cycle below)
+ROTO_CYCLE = 160         # a Roto-Disc is back at the same place every 160 frames (measured)
+BOOM_CYCLE = 320         # the loop taken from the boss's running and crouching
+STOMPS = (360,)      # life frames at which an authored stomp collapses a Dry Bones (it then stands up by itself)
 POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
+def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None) -> dict | None:
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
     spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
     Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
@@ -49,6 +55,9 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
     m, L = game.m, labels
     ex, ey = entry["x"] * 16, entry["y"] * 16
     state = {"slot": None, "snap": None}
+    stomped: list = []
+    # A Roto-Disc is placed at its pivot but the object is the disc, which starts a radius away from it
+    reach = (96, 96) if entry["id"] in (90, 91) else (16, 32)
 
     def before(slot: int):
         if state["slot"] is not None and slot != state["slot"]:
@@ -56,17 +65,24 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
         else:
             for i in range(256):
                 m.write(L["Sprite_RAM"] + i, 0xF8 if i % 4 == 0 else 0)
+            if slot == state["slot"] and entry["id"] == DRY_BONES and len(frames) in (STOMPS if stomp_at is None else stomp_at):
+                # Authored: the stomp Mario would give. This is what the game's own hit code does to Dry Bones (it does not
+                # die: Var5 = 9 and it stops); crumbling, reassembling and standing up again are then the game's routine.
+                m.write(L["Objects_Var5"] + slot, 9)
+                m.write(L["Objects_XVel"] + slot, 0)
+                stomped.append(len(frames))
 
     def after(slot: int):
         st, ident = m.read(L["Objects_State"] + slot), m.read(L["Level_ObjectID"] + slot)
         x = m.read(L["Objects_XHi"] + slot) << 8 | m.read(L["Objects_X"] + slot)
         y = m.read(L["Objects_YHi"] + slot) << 8 | m.read(L["Objects_Y"] + slot)
-        if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= 16 and abs(y - ey) <= 32:
+        if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= reach[0] and abs(y - ey) <= reach[1]:
             state["slot"] = slot
         if slot == state["slot"]:
             state["snap"] = (st, ident, x, y,
                              bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
-                             bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)))
+                             bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)),
+                             m.read(L["Objects_Var5"] + slot))
 
     cx = max(0, ex - 300)
     frames: list = []
@@ -83,19 +99,37 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
         if snap is None or snap[0] != 2 or snap[1] != entry["id"]:
             natural = True
             break
-        frames.append({"camera_x": cx, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5]})
+        frames.append({"camera_x": cx, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5], "var5": snap[6]})
         target = max(0, min(width - 256, snap[2] - 128))
         cx += max(-1, min(1, target - cx))          # the camera follows at up to a pixel a frame
-        if len(frames) >= MAX_LIFE:
+        if len(frames) >= MAX_LIFE + (SLACK if trim else 0):
             break
+    # Other levels only (the World 1-1 panorama stays as approved): leave out the frames before the enemy is drawn well inside
+    # the view. An object the game has spawned but not drawn yet (a Podoboo waiting in the lava), or one still entering at the
+    # edge of the camera, would otherwise leave the first frame of the loop without a sprite.
+    if trim:
+        def inside(f):
+            xs = [f["oam"][4 * k + 3] for k in range(64) if f["oam"][4 * k] < 0xEF]
+            return bool(xs) and 40 <= min(xs) and max(xs) <= 208
+        lead = next((i for i, f in enumerate(frames) if inside(f)), 0)
+        frames = frames[lead:]
+    turned = None
+    if trim and entry["id"] == DRY_BONES and stomped:
+        # A Dry Bones that has stood up again walks back (it faces the parked Mario); the loop ends where it is back at its
+        # starting spot, and the loop's restart is the one authored turn to face its first way again.
+        up = next((i for i, f in enumerate(frames) if i and frames[i - 1]["var5"] and not f["var5"]), None)
+        if up is not None:
+            back = next((i for i in range(up, len(frames)) if frames[i]["x"] <= frames[0]["x"]), None)
+            if back is not None:
+                frames, turned = frames[:back], back
     if not frames:
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
-            "removed_by_game": natural}
+            "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int) -> dict:
+        rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -105,7 +139,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         worker = sprite_run.Worker(rom_path, scratch, files, Path(sys.executable), rgb_profile)
         rgb = rgb_profile.read_bytes()
         level_json = next(p for p in sorted(levels.glob("world*/*.json"))
-                          if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
+                          if json.loads(p.read_text("utf-8"))["name"] == level_name)
         level = json.loads(level_json.read_text("utf-8"))
         seed = bytes.fromhex((movie_capture / "seed.txt").read_text().strip()) if movie_capture else b"\x00" * 8
         game = None
@@ -118,7 +152,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
 
         lives = []
         for n, entry in enumerate(entries):
-            inst = life(make_game, entry, width, labels)
+            inst = life(make_game, entry, width, labels, level_name != w11.LEVEL)
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
@@ -128,11 +162,16 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         pages0 = checker.renderer.pages(shown, level["tileset"])
         anim = [worker.rom.prg[worker.assembly.label_offsets["PT2_Anim"] + i] for i in range(4)]
         cache: dict = {}
+        # The level decoder's static palette table is only verified for World 1-1; for any other level the background
+        # colours are the ones the game's own Setup_PalData produced.
+        use_game_palette = level_name != w11.LEVEL
+        game_palette = list(make_game().palette[:16])
 
         def terrain(bank1: int):
             if bank1 not in cache:
                 cache[bank1] = checker.renderer.image(
-                    shown, level["tileset"], (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1)).convert("RGBA")
+                    shown, level["tileset"], (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1),
+                    game_palette if use_game_palette else None).convert("RGBA")
             return cache[bank1]
 
         size = terrain(anim[0]).size
@@ -140,7 +179,55 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         palette = make_game().palette
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
+        smooth = level_name != w11.LEVEL      # other levels: a plain loop of each enemy, no respawn puff
         total = PERIOD
+        if smooth:
+            total = LOOP
+            consts = worker.assembly.constants
+            ids = {"podoboo": consts.get("OBJ_PODOBOO"), "boss": consts.get("OBJ_BOOMBOOMJUMP"),
+                   "discs": (consts.get("OBJ_ROTODISCCLOCKWISE"), consts.get("OBJ_ROTODISCCCLOCKWISE"))}
+
+            def visible(f):
+                return any(f["oam"][4 * k] < 0xEF for k in range(64))
+
+            for n_, inst in enumerate(lives):
+                fr, cyc, how = inst["frames"], None, None
+                if inst["id"] == DRY_BONES:
+                    # Tune the authored stomp so that the walk, collapse, stand-up and walk back fill the loop exactly.
+                    at = STOMPS[0]
+                    for _ in range(6):
+                        if inst["loop_closed_by_walking_back"] and abs(len(fr) - LOOP) <= 4:
+                            break
+                        at += (LOOP - len(fr)) if inst["loop_closed_by_walking_back"] else -60
+                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),))
+                        if again:
+                            inst["frames"] = fr = again["frames"]
+                            inst["loop_closed_by_walking_back"] = again["loop_closed_by_walking_back"]
+                            inst["authored_stomps_at_life_frame"] = again["authored_stomps_at_life_frame"]
+                    if inst["loop_closed_by_walking_back"] and abs(len(fr) - LOOP) <= 4:
+                        cyc = (fr + [fr[-1]] * LOOP)[:LOOP]       # a few frames more or less than 640: hold or trim
+                        how = "walks, collapses, stands up and walks back; its own loop"
+                elif inst["id"] in ids["discs"] and len(fr) >= 60 + ROTO_CYCLE:
+                    cyc, how = fr[60:60 + ROTO_CYCLE], f"the orbit repeats every {ROTO_CYCLE} frames (measured)"
+                elif inst["id"] == ids["podoboo"]:
+                    rises = [k for k in range(1, len(fr)) if visible(fr[k]) and not visible(fr[k - 1])]
+                    if len(rises) >= 2 and rises[1] - rises[0] <= ROTO_CYCLE:
+                        cyc = fr[rises[0]:rises[1]]
+                        cyc = cyc + [cyc[-1]] * (ROTO_CYCLE - len(cyc))   # wait in the lava a few frames longer to fill the cycle
+                        how = f"one jump and wait ({rises[1] - rises[0]} frames in the game), held in the lava to {ROTO_CYCLE}"
+                elif inst["id"] == ids["boss"]:
+                    best = None
+                    for a in range(300, len(fr) - BOOM_CYCLE):
+                        miss = abs(fr[a]["x"] - fr[a + BOOM_CYCLE]["x"]) + abs(fr[a]["y"] - fr[a + BOOM_CYCLE]["y"]) \
+                            + (0 if fr[a]["oam"] == fr[a + BOOM_CYCLE]["oam"] else 4)
+                        if best is None or miss < best[0]:
+                            best = (miss, a)
+                    if best and best[0] <= 8:
+                        cyc = fr[best[1]:best[1] + BOOM_CYCLE]
+                        how = f"its running and crouching from frame {best[1]} on, looped ({best[0]} px/pose mismatch at the seam)"
+                if cyc is None:
+                    cyc, how = fr[:LOOP], "cut to the loop length (no cycle of its own found)"
+                inst["frames"], inst["loop_how"] = cyc, how
         poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
 
@@ -163,6 +250,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 frames, n = inst["frames"], len(inst["frames"])
                 if inst["id"] == card_id:                      # a roulette card: its own loop, no respawn needed
                     f = frames[CARD_SKIP + g % (n - CARD_SKIP)]   # the first frames are the card still settling
+                elif smooth:
+                    f = frames[g % n]
                 elif g < n:
                     f = frames[g]
                 elif not inst["removed_by_game"] and n <= g < n + POOF_FRAMES:
@@ -182,17 +271,31 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
         indexes = list(range(0, total, step))
-        gif = output / "world11_enemies_panorama.gif"
+        gif = output / f"{level_name}_enemies_panorama.gif"
         head = render(0)
         head.save(gif, format="GIF", save_all=True, append_images=(render(g) for g in indexes[1:]),
                   duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
+        stacked = None
+        if stack > 1:
+            # The panorama is very wide, so a viewer scales it down until little is seen to move: the same frames cut into
+            # `stack` strips laid one under another (every part of the level is shown; nothing is added).
+            def strips(g: int) -> Image.Image:
+                full = render(g).convert("RGB")
+                w = -(-full.width // stack)
+                out = Image.new("RGB", (w, full.height * stack))
+                for n in range(stack):
+                    out.paste(full.crop((n * w, 0, min(full.width, (n + 1) * w), full.height)), (0, n * full.height))
+                return out.quantize(palette=quant, dither=Image.Dither.NONE)
+            stacked = output / f"{level_name}_enemies_panorama_stacked.gif"
+            strips(0).save(stacked, format="GIF", save_all=True, append_images=(strips(g) for g in indexes[1:]),
+                           duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
         for g in (0, total // 3):
             render(g).convert("RGB").save(output / f"still_{g:04d}.png")
         names = {v: k[4:] for k, v in sorted(worker.assembly.constants.items(), reverse=True)
                  if k.startswith("OBJ_") and 0 <= v <= 0xD6}
         found = sorted({i["entry"] for i in lives if i["entry"] is not None})
         summary = {
-            "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
+            "schema": 1, "level": level_name, "tileset": level["tileset"], "tool_git_commit": inventory.tool_commit(),
             "labels": {"terrain": "decoded", "spawn_and_movement": "the game's own spawn and object routines on the 6502, "
                        "no Mario interaction", "sprites": "drawn by the game's own routines; art from CHR ROM; "
                        "colours from Setup_PalData"},
@@ -200,12 +303,12 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "decoded_entries": len(entries), "entries_with_an_instance": len(found),
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
-                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]),
+                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"),
                            "frames_with_behind_background_sprites": sum(any(f["oam"][4 * k + 2] & 0x20 for k in range(64) if f["oam"][4 * k] < 0xEF) for f in i["frames"])} for i in lives],
             "loop_frames": total,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
                         "panorama; the game has no such respawn. Movement before that is the game's",
-            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "gif_bytes": gif.stat().st_size}
+            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "stacked_gif": stacked.name if stacked else None, "gif_bytes": gif.stat().st_size}
         (report / "asset_enemies.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
         return summary
     finally:
@@ -222,13 +325,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--seed-from", type=Path, help="Capture folder with seed.txt (the run's random decorations)")
     p.add_argument("--every", type=int, default=2)
+    p.add_argument("--stack", type=int, default=0, help="Also write the panorama cut into this many strips laid one under another")
+    p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

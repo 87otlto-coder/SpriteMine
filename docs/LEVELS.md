@@ -447,3 +447,57 @@ there, so the hardware sprites of those frames are not in sprite memory and the 
 Koopa in the kicked state (5) the full picture from the game's routine, camera on it, now replaces the missing captured
 sprites on those frames, so the shell is drawn sliding on and dropping into the pit until the game removes it. The position
 is the captured one; only the missing picture is authored (counted in `frames_swapped_for_the_full_picture`).
+
+## Enemy-only stage construction for other levels (no reference video)
+
+`tools/m5_objects/asset_enemies.py --level <name>` builds the same looping enemy panorama for any decoded level: the level's
+object list is copied in by the game's own loader, the game's spawn code places the enemies as a camera scrolls along, and
+the game's object routines move and draw them. No run, video or capture of that level is used.
+
+**Underground, World 1-5 (`W105L`, tileset 14), chosen because its enemies are the families already run.** All 13 decoded
+entries spawned (Buzzy Beetles, green and red piranha plants, green Koopas, a Venus fire trap) and none was removed by the
+game within 600 frames. Terrain colours use the background palette the game's own `Setup_PalData` produced instead of the
+decoder's static table (which is only verified for World 1-1; it shows the same pixels where both agree). Checked against
+four emulator screens of a scripted Mario drag through the level (not part of the panorama, private): 98.3% and 98.2% of the
+playfield pixels equal on the two screens with little Mario, water and coin overlap, 89.1% and 75.0% on the two with water,
+coins and Mario in view (those pixels are not separated from sprites). Terrain is therefore plausible but not yet verified
+tile by tile for this level.
+
+**Castle, World 1 fortress (`W10FL`, tileset 2), tried for comparison.** All 12 entries spawn (7 Podoboos, 3 Roto-Discs,
+a Dry Bones and the Boom-Boom boss). The first version missed the three Roto-Discs: the object is the disc, which starts up
+to a radius away from the decoded pivot position, so it was not matched to its entry; matching now allows 96 px for them.
+What moves is the game's own code (Podoboos jumping out of the lava, discs orbiting, Dry Bones walking, Boom-Boom hopping)
+and the lava animates by the background pages; only one disc per entry is drawn, as the entry produces one object here. The
+motion is small on a 2,800 px wide image, so the GIF looks nearly still when scaled down. Behaviour was not compared with a
+real run, and the terrain colours have not been checked against the emulator for this level.
+
+**World 1-2 (`W102L`, hills), a first try that was not underground.** 13 of 16 entries spawned; the three pipe Goomba
+generators (`CFIRE_GOOMBAPIPE_R`) are generators, not enemies, and have no instance.
+
+Authored, as in the 1-1 panorama: the loop and the respawn puff. Decoded: spawn points, movement and poses (the game's
+code). Not shown: anything Mario does, anything the enemies create (fire, micro Goombas), and generators.
+
+**First frame of the loop (levels other than 1-1).** The first castle panorama opened on a frame without a single sprite:
+Podoboos waiting in the lava, enemies still entering at the camera's edge and the boss were spawned but not drawn inside the
+view yet. For these levels each enemy's life now starts at the first frame where all of it is drawn well inside the view
+(between 40 and 208 px across), so every enemy is on screen from the first frame. The World 1-1 panorama is unchanged.
+
+**Dry Bones collapse and get up; stacked view (castle).** A Dry Bones does not die when stomped: the game's hit code
+(`ObjHit_DryBones`) only sets `Objects_Var5` to 9 and stops it, and its own routine then crumbles it, holds the pile, rebuilds
+it and has it face Mario again. With no Mario in the panorama, an authored stomp (the same two writes the game's hit code
+makes, at the 60th frame of its life, once) lets that code show the collapse; the standing up and the walk back toward where
+it came from (it faces the parked Mario) are the game's. The lava animates by the background pages (checked in the stills).
+Every frame of the castle GIF differs from the one before it (measured); because the panorama is 2,560 px wide, a viewer
+that scales it down shows little movement, so `--stack N` also writes the same frames cut into N strips laid one under another.
+
+**Seamless loops for other levels (castle, underground).** The respawn puff looked jarring in these levels, so for levels
+other than 1-1 (unchanged) there is no puff and every enemy simply loops. A Dry Bones loops by itself: after the authored
+stomp it collapses, stands up and walks back, and its loop ends where it is back at its starting spot, so its restart only
+turns it to face its first way again (one authored turn). The loop length is the Dry Bones' (327 frames in the castle); the
+other enemies are cut to that length and restart together, so a Podoboo or disc may jump at the restart.
+
+**Loop rework (castle).** The loop is now 640 frames. Dry Bones: the authored stomp comes at about frame 360, so it walks for
+six seconds before it collapses, stands up and walks back. Podoboos: measured to jump every 137 to 155 frames in the game;
+one jump is held in the lava to 160 frames and repeated 4 times, so the loop has no seam. Roto-Discs: measured to return to
+the same place every 160 frames, so the loop is exact. Boom-Boom: its running and crouching, 320 frames chosen where the start
+and end poses match (0 px mismatch), repeated twice. The Podoboo hold and the stomp time are authored; the rest is the game's code.
