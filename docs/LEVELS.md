@@ -476,3 +476,8 @@ generators (`CFIRE_GOOMBAPIPE_R`) are generators, not enemies, and have no insta
 
 Authored, as in the 1-1 panorama: the loop and the respawn puff. Decoded: spawn points, movement and poses (the game's
 code). Not shown: anything Mario does, anything the enemies create (fire, micro Goombas), and generators.
+
+**First frame of the loop (levels other than 1-1).** The first castle panorama opened on a frame without a single sprite:
+Podoboos waiting in the lava, enemies still entering at the camera's edge and the boss were spawned but not drawn inside the
+view yet. For these levels each enemy's life now starts at the first frame where all of it is drawn well inside the view
+(between 40 and 208 px across), so every enemy is on screen from the first frame. The World 1-1 panorama is unchanged.

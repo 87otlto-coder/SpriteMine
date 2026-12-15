@@ -41,7 +41,7 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
+def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False) -> dict | None:
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
     spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
     Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
@@ -90,6 +90,15 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
         cx += max(-1, min(1, target - cx))          # the camera follows at up to a pixel a frame
         if len(frames) >= MAX_LIFE:
             break
+    # Other levels only (the World 1-1 panorama stays as approved): leave out the frames before the enemy is drawn well inside
+    # the view. An object the game has spawned but not drawn yet (a Podoboo waiting in the lava), or one still entering at the
+    # edge of the camera, would otherwise leave the first frame of the loop without a sprite.
+    if trim:
+        def inside(f):
+            xs = [f["oam"][4 * k + 3] for k in range(64) if f["oam"][4 * k] < 0xEF]
+            return bool(xs) and 40 <= min(xs) and max(xs) <= 208
+        lead = next((i for i, f in enumerate(frames) if inside(f)), 0)
+        frames = frames[lead:]
     if not frames:
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
@@ -120,7 +129,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
 
         lives = []
         for n, entry in enumerate(entries):
-            inst = life(make_game, entry, width, labels)
+            inst = life(make_game, entry, width, labels, level_name != w11.LEVEL)
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
