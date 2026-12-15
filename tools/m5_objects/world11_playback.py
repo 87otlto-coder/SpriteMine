@@ -5,7 +5,8 @@ MesenCE). For every recorded frame it draws
 
 * the decoded terrain, drawn with the background pattern pages the game had on that frame (this is
   what animates the question blocks) and the tile memory of the latest snapshot at or before the frame
-  (the capture saves tile memory every 150 frames, so blocks Mario hit show up to 150 frames late);
+  (tiles.bin when the capture has it: tile memory on every change, applied one frame later than it is written, as measured;
+  older captures saved it every 150 frames, so blocks Mario hit showed up to 150 frames late);
 * the hardware sprites the game had in sprite memory on that frame, rebuilt from CHR ROM tiles with
   that frame's palettes, first sprite in memory on top, behind-background flag honoured.
 
@@ -54,6 +55,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 
 from spritemine import inventory, object_check as oc, sprite_capture as sp  # noqa: E402
 
+TERRAIN_LAG = int(__import__("os").environ.get("SM_TERRAIN_LAG", "1"))   # frames between tile memory and picture
 VIEW_H = 192            # playfield lines; the status bar below them is not rebuilt
 COMPARE_H = sp.COMPARE_PLAYFIELD
 LEFT, RIGHT = 16, 240   # columns compared: the outer 16 lag while the game scrolls
@@ -67,10 +69,16 @@ class Terrain:
         self.checker, self.level = checker, level
         self.columns = len(level["tiles"][0])
         self.snapshots = [(-1, self.grid((capture / "tile_mem.bin").read_bytes()))]
-        with (capture / "frames.csv").open(newline="") as handle:
-            for record in csv.DictReader(handle):
-                data = (capture / f"{record['capture']}_mem.bin").read_bytes()
-                self.snapshots.append((int(record["frame"]), self.grid(data)))
+        if (capture / "tiles.bin").exists():
+            # every change of tile memory with its frame (SM_TILELOG): blocks change on the frame the game changes them
+            data, size = (capture / "tiles.bin").read_bytes(), 4 + 0x1950
+            for at in range(0, len(data) - size + 1, size):
+                self.snapshots.append((int.from_bytes(data[at:at + 4], "little"), self.grid(data[at + 4:at + size])))
+        else:
+            with (capture / "frames.csv").open(newline="") as handle:
+                for record in csv.DictReader(handle):
+                    data = (capture / f"{record['capture']}_mem.bin").read_bytes()
+                    self.snapshots.append((int(record["frame"]), self.grid(data)))
         self.cache: dict = {}
 
     def grid(self, memory: bytes):
@@ -79,7 +87,7 @@ class Terrain:
         return native_check.grid_from_tile_mem(memory, False, ROWS, self.columns, None)
 
     def at(self, frame: int, banks: bytes) -> Image.Image:
-        index = max(i for i, (f, _) in enumerate(self.snapshots) if f <= frame)
+        index = max(i for i, (f, _) in enumerate(self.snapshots) if f <= frame - TERRAIN_LAG)
         pages = (banks[0], banks[0] + 1, banks[1], banks[1] + 1)
         key = (index, pages)
         if key not in self.cache:
@@ -433,8 +441,7 @@ def write_page(output: Path, stem: str, s: dict, view: str) -> None:
         ".wide{overflow-x:auto;background:#000}.wide img{display:block}</style>"
         f"<h1>SMB3 World 1-1: replay of one scripted run ({view})</h1>"
         "<p><b>Labels.</b> Terrain: decoded from the ROM, drawn with the background pattern pages the game had on each "
-        "frame (animated question blocks) and tile memory snapshots every 150 frames (blocks Mario hit appear up to 150 "
-        "frames late). Sprites: captured from the game on every frame. "
+        "frame (animated question blocks) and tile memory on every change (blocks Mario hit change on the frame the game changes them; one frame lag measured). Sprites: captured from the game on every frame. "
         + ("<b>Enemy positions are simulated by the game's own routines (run from the ROM on a 6502 core); Mario, scroll and "
            f"tiles are replayed from the capture; largest shift from the captured position: "
            f"{s['largest_shift_from_capture_px']} px.</b>" if s["driven_by_routines"] else

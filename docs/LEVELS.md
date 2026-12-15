@@ -411,3 +411,10 @@ last one they keep to their own cycle, run by the game's routine with Mario trea
 hide when he is on the pipe). Before the first sighting the cycle is a loop taken from a few frames after the plant spawned
 and wrapped at a point with the same height and direction (303, 141 and 237 frames for the three plants); the game's cycle is
 not exactly periodic, so this is authored. Sprite palette bits are taken from what the capture drew each tile with.
+
+**Timing of blocks after being hit.** The delay came from the capture, not the rendering: tile memory was saved every 150
+frames, so a block Mario hit changed up to 150 frames late. The capture now has `SM_TILELOG` (`tiles.bin`): tile memory on
+every frame it changes (31 changes in this run, the first at frame 671). The replay uses it, applied one frame after it is
+written: against the emulator's screens, tile memory applied on the same frame gives 5,317,661 of 5,320,070 terrain pixels
+equal, one frame later 5,317,917, two frames 5,317,246 (the old 150 frame snapshots: 5,316,470). The remaining 2,153
+different terrain pixels are not explained yet. Old captures without `tiles.bin` still work, with the old delay.

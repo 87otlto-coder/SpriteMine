@@ -359,8 +359,24 @@ if os.getenv("SM_RAMLOG") then
     end, emu.eventType.endFrame)
 end
 
+-- Optional tile log (SM_TILELOG=1): the tile memory every time it changes, from the level load. Blocks Mario hits and
+-- breaks show on the frame the game changes them, not up to SM_EVERY frames later. Records: <I4 frame> + 0x1950 bytes.
+local tile_log, tile_last
+if os.getenv("SM_TILELOG") then
+    tile_log = assert(io.open(dir .. "/tiles.bin", "wb"))
+    emu.addEventCallback(function()
+        if not hooked or frame < hooked + 90 then return end
+        local now = block(ram, 0x6000, 0x1950)
+        if now ~= tile_last then
+            tile_log:write(string.pack("<I4", frame), now)
+            tile_last = now
+        end
+    end, emu.eventType.endFrame)
+end
+
 local function finish(reason)
     index:close()
+    if tile_log then tile_log:close() end
     if object_log then object_log:close() end
     if ram_log then ram_log:close() end
     if sprite_log then sprite_log:close() end
