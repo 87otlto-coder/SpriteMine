@@ -52,8 +52,9 @@ The game often shows less than an object's art. These frames are not listed as p
 - **Score popups.** Several popups share one routine and overlap, so one popup per pose cannot be
   separated. The `Score_` routines are not shown (87 poses).
 - **Another object's tiles loaded.** Two objects in one screen can need different tile banks, and
-  one of them then shows the other's tiles. These are listed separately, last, as unidentified
-  shapes (`wrong_bank` in `catalogue.json`).
+  one of them then shows the other's tiles. These shapes belong to no object and are not in the
+  library; `poses_not_shown` in the report counts them and names the objects whose draw routine
+  was running (`wrong_bank_drawn_for`).
 
 Sheets draw every pose of an object in its usual colours when the pose was seen in them, because
 levels give the same enemy different palettes. All captured colour versions are in
