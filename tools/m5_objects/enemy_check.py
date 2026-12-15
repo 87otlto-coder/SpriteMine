@@ -172,14 +172,42 @@ def finish(live: dict) -> dict:
             "frames_skipped_cpu_error": live.get("cpu_errors", 0)}
 
 
+def replay_movie(worker: sprite_run.Worker, movie: Path, work: Path) -> Path:
+    """Replay an unpacked MesenCE movie (Input.txt and SaveState.mss) and log RAM for the checks."""
+    import os
+    import subprocess
+    labels = {**worker.assembly.constants, **worker.assembly.labels}
+    work.mkdir(parents=True)
+    (work / "replay.nes").write_bytes(worker.rom.image)
+    folder = work / "movie_run"
+    folder.mkdir()
+    env = dict(os.environ, SM_DIR=str(folder), SM_MOVIE=str(movie), SM_EVERY=30,
+               SM_OBJ_STATE=labels["Objects_State"], SM_OBJ_IDS=labels["Level_ObjectID"],
+               SM_OBJ_X=labels["Objects_X"], SM_OBJ_XHI=labels["Objects_XHi"],
+               SM_OBJ_Y=labels["Objects_Y"], SM_OBJ_YHI=labels["Objects_YHi"])
+    env = {k: str(v) for k, v in env.items()}
+    command = [str(worker.exe), "--testRunner", "--timeout=120", "--doNotSaveSettings",
+               str(HERE / "movie_replay.lua"), str(work / "replay.nes")]
+    result = subprocess.run(command, env=env, cwd=str(Path(worker.exe).parent), capture_output=True, timeout=200,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    done = folder / "done.txt"
+    if result.returncode or not done.is_file():
+        raise RuntimeError(f"movie replay failed (exit {result.returncode})")
+    return folder
+
+
 def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe: Path, rgb_profile: Path,
-        capture: Path | None, star: bool = True) -> dict:
+        capture: Path | None, star: bool = True, movie: Path | None = None) -> dict:
     if report.exists():
         raise FileExistsError(f"Refusing to overwrite: {report}")
     worker = sprite_run.Worker(rom_path, work, files, exe, rgb_profile)
     labels = {**worker.assembly.constants, **worker.assembly.labels}
     offsets = worker.assembly.label_offsets
     capture_given = capture
+    if capture is None and movie is not None:
+        if work.exists():
+            raise FileExistsError(f"Refusing to overwrite: {work}")
+        capture = replay_movie(worker, movie, work)
     if capture is None:
         if work.exists():
             raise FileExistsError(f"Refusing to overwrite: {work}")
@@ -260,7 +288,8 @@ def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe
     summary = {"schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
                "method": "the game's object loop body executed from the ROM on spritemine.cpu6502, one frame at a time, "
                          "from the RAM captured at the end of the previous frame; compared with the next frame's RAM",
-               "input_script": (w11.SCRIPT if star else w11.SCRIPT_NO_STAR) if capture_given is None else "reused capture",
+               "input_script": "human movie " + str(movie) if movie else (
+                   (w11.SCRIPT if star else w11.SCRIPT_NO_STAR) if capture_given is None else "reused capture"),
                "frames_with_ram": len(ram), "capture": str(capture), "per_object": result,
                "cpu_error_example": examples.get("cpu_error")}
     report.mkdir(parents=True)
@@ -277,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("report", type=Path, help="New private directory for enemy_check.json")
     p.add_argument("--mesen", type=Path, required=True)
     p.add_argument("--rgb-profile", type=Path, required=True)
+    p.add_argument("--movie", type=Path, help="Folder with an unpacked MesenCE movie (Input.txt, SaveState.mss) to replay")
     p.add_argument("--no-star", action="store_true", help="Make the run without star power (the default has it)")
     p.add_argument("--capture", type=Path, help="Reuse a w101_natural folder that holds ram.bin")
     source = p.add_mutually_exclusive_group(required=True)
@@ -286,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
-                      a.rgb_profile, a.capture, not a.no_star)
+                      a.rgb_profile, a.capture, not a.no_star, a.movie)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"enemy_check: {exc}", file=sys.stderr)
         return 2

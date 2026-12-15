@@ -281,3 +281,37 @@ frame 1700, so the run covers only the first Goomba and the first Venus fire tra
 rollout, all exact, positions and all fields (Venus: frame byte differs on 17 of 309 frames, as before). This widens
 the evidence for those two types and shows the bot does not survive without star power; the other types are still
 tested only in the star run. Surviving a full unassisted run needs a better bot or a human recording: open.
+
+### Third run: Jason's own full run of World 1-1 (a MesenCE movie)
+
+`enemy_check.py --movie <folder>` replays an unpacked MesenCE movie (`Input.txt` and `SaveState.mss`; the `.mmo` is a
+zip and stays in the private fixtures) with `movie_replay.lua`. The headless runner has no movie command, so the
+script loads the savestate from an exec callback and feeds the logged buttons with `emu.setInput` on each controller
+poll. The movie's ROM hash equals the project ROM's. The replay reaches World 1-1 around frame 600, runs the whole
+level (camera 0 to 2556) and returns to the map, as the human run did. It is a real unassisted run with stomps, not
+the bot: 4,281 frames, no forced states, no star power.
+
+Results (one-frame steps, then free-run rollouts with no resynchronisation):
+
+| Object | Frames tested | Positions exact | Rollouts | Notes |
+| --- | --- | --- | --- | --- |
+| End level card | 409 | 409 | 1, exact | decoded |
+| Green Koopa | 120 | 120 | 1, exact | decoded |
+| Red Koopa | 242 | 242 | 2, exact | decoded |
+| ParaTroopa, hopping | 758 | 758 | 3, exact | decoded |
+| Paragoomba | 127 | 127 | 1, exact | decoded |
+| Goomba | 922 | 920 | 6; five exact, one drifts by 1 px after 34 frames | decoded except two frames, below |
+| Green piranha, fire piranha | 330, 341 | all | exact | position decoded; animation frame byte differs on 94 and 31 frames |
+| Venus fire trap | 614 | 614 | 2, exact | position decoded; animation frame byte differs on 109 frames |
+
+Stomps and other kills (the object leaving normal state) are 15 events across the types; they are Mario's doing and
+are not part of what is tested.
+
+The one real discrepancy: a Goomba in slot 4, frames 1846 and 1868. The emulator moved it 0.5 px; the simulation
+moved it a full pixel (`Objects_X`, `Objects_XVelFrac` and `Objects_Var7` differ). On frame 1846 the object in slot 5
+(id 30, a block-bounce object) went from normal to empty. Working hypothesis, not tested: a bounce object or
+`Object_HitByTailOrBouncer` (which the simulation does not run) touches the Goomba on that frame. Unresolved; the
+Goomba is labelled decoded for walking, with this interaction open.
+
+What is still not covered: the movie gives no screen frames, sprite capture or tile snapshots beyond WRAM every 30
+frames, so the animated panorama is not rebuilt from this run.
