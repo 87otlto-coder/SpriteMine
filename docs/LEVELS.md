@@ -396,3 +396,12 @@ the game does (60 in Giant World). The Mario replay panorama uses the captured b
 covers: its art (Mushroom, Flower, Star, frames 0 to 2 changing every 8 ticks in `EndLevelCard_Untouched`) is in the common
 sprite bank that Mario's code sets, which was empty. With the bank set the card cycles Mushroom, Flower, Star as the game does.
 The first 30 frames of a newly spawned card (empty box) are left out of the loop.
+
+**Enemies that stay (Mario replay panorama, `--all-sprites --persist`).** Authored, by `persist.py`. Not-yet-seen enemies
+stand idle at their spawn point (the game's draw routine run once on the captured state of the frame each first appeared,
+camera centred on it; the end card shows one fixed face). An enemy the game deleted off screen, never stomped, kicked or
+changed, carries on from its last captured state: the game's own object routine on the 6502 with Mario's position and the
+frame counter from the capture and the camera following it, until the game removes it (it fell down a hole) or the capture
+spawns it again. Enemies the capture shows killed or changed are not continued, and a continued enemy that Mario would have
+met ends where the game's collision code changes its state (Mario's own code is not run). This replaces the edge puffs for
+this view. The report lists each entry (`persisting_enemies`).

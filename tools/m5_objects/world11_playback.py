@@ -40,6 +40,7 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "m4_levels"))
@@ -263,7 +264,7 @@ class Lazy:
 
 def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path, report: Path, files: dict,
         rgb_profile: Path, step: int, view: str, hide_mario: bool, drive: Path | None = None,
-        all_sprites: bool = False) -> dict:
+        all_sprites: bool = False, persist: bool = False) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -313,8 +314,18 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         quant.putpalette(list(rgb[:192]) + [0] * 576)
 
         puffs = puff_events([by_frame[f] for f in sorted(by_frame) if first <= f <= last], set(__import__("enemy_check").ROUTINES)) \
-            if view == "panorama" and all_sprites else []
+            if view == "panorama" and all_sprites and not persist else []
         poof_poses = load_poof(library, worker.rom.chr) if puffs else []
+        layers = None
+        if persist and view == "panorama" and all_sprites:
+            import persist as persist_mod
+            labels = {**worker.assembly.constants, **worker.assembly.labels}
+            snaps = [(-1, (capture / "sram.bin").read_bytes())]
+            with (capture / "frames.csv").open(newline="") as handle:
+                for rec in csv.DictReader(handle):
+                    snaps.append((int(rec["frame"]), (capture / f"{rec['capture']}_sram.bin").read_bytes()))
+            layers = persist_mod.build(worker, level, capture, rows, first, last, labels, worker.assembly.label_offsets,
+                                       snaps, size[0])
         totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
         compared = 0
         poses: dict = {}
@@ -326,6 +337,10 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             cx, cy = clamp(scrolled.get(record.frame, row), size)
             if view == "panorama":
                 image = base.copy()
+                if layers:
+                    for oam, banks, lx, ly in layers.by_frame.get(record.frame, []):
+                        under = SimpleNamespace(oam=oam, banks=banks, palette=record.palette)
+                        draw(image, under, won_pixels(under, worker.rom.chr, lambda r, i: True, False), rgb, (lx, ly))
                 shown, shift = driven(record, simulated, by_frame) if drive else (record, 0)
                 largest["shift"] = max(largest["shift"], shift)
                 draw(image, shown, won_pixels(shown, worker.rom.chr, keep, False), rgb, (cx, cy))
@@ -371,7 +386,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
         delays = [delay] * len(picked)
-        stem = f"world11_{view}" + ("_mario" if all_sprites and view == "panorama" else "") + ("_no_mario" if hide_mario and view == "camera" else "")
+        stem = f"world11_{view}" + ("_mario" if all_sprites and view == "panorama" else "") + ("_persist" if persist else "") + ("_no_mario" if hide_mario and view == "camera" else "")
         gif, apng = output / f"{stem}.gif", output / f"{stem}.png"
         frames = (frame_image(r) for r in picked)
         head = next(frames)
@@ -387,7 +402,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
         summary = {
             "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(), "view": view,
-            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites, "authored_puffs": len(puffs),
+            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites, "authored_puffs": len(puffs), "persisting_enemies": layers.report if layers else None,
             "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
                        "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
                        "movement": ("simulated by the game's own object routines run on the 6502 (enemy_check.py); Mario, scroll, "
@@ -445,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--view", choices=("camera", "panorama"), default="panorama")
     p.add_argument("--hide-mario", action="store_true", help="Camera view: leave out the player routine's sprites")
     p.add_argument("--all-sprites", action="store_true", help="Panorama: draw every captured sprite (Mario, effects), not just objects")
+    p.add_argument("--persist", action="store_true", help="With --all-sprites: authored idle/persisting enemies (persist.py)")
     p.add_argument("--drive", type=Path, help="sim_positions.json from enemy_check.py: draw enemies where the game's routines put them")
     p.add_argument("--every", type=int, default=2, help="Keep every Nth frame in the animation (default 2)")
     source = p.add_mutually_exclusive_group(required=True)
@@ -454,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.library, a.capture, a.output, a.report, files, a.rgb_profile, a.every,
-                      a.view, a.hide_mario, a.drive, a.all_sprites)
+                      a.view, a.hide_mario, a.drive, a.all_sprites, a.persist)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"world11_playback: {exc}", file=sys.stderr)
         return 2
