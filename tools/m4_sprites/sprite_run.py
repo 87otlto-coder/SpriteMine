@@ -335,7 +335,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         label = names.get(ident, f"object_{ident:02X}") if numbered else ident
         stem = f"{kind}_{ident:02X}_{label}" if numbered else f"{kind}_{label}"
         if tag:
-            stem += "_set" + tag.split()[3]
+            stem += "_set" + tag.split()[2]
             label += tag
         partial = sprites.fragments([(p["seen"], p["sprites"]) for p in found])
         found = [p for n, p in enumerate(found) if n not in partial]
