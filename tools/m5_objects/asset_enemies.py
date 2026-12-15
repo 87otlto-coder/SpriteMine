@@ -95,7 +95,7 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int) -> dict:
+        rgb_profile: Path, step: int, level_name: str = w11.LEVEL) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -105,7 +105,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         worker = sprite_run.Worker(rom_path, scratch, files, Path(sys.executable), rgb_profile)
         rgb = rgb_profile.read_bytes()
         level_json = next(p for p in sorted(levels.glob("world*/*.json"))
-                          if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
+                          if json.loads(p.read_text("utf-8"))["name"] == level_name)
         level = json.loads(level_json.read_text("utf-8"))
         seed = bytes.fromhex((movie_capture / "seed.txt").read_text().strip()) if movie_capture else b"\x00" * 8
         game = None
@@ -128,11 +128,16 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         pages0 = checker.renderer.pages(shown, level["tileset"])
         anim = [worker.rom.prg[worker.assembly.label_offsets["PT2_Anim"] + i] for i in range(4)]
         cache: dict = {}
+        # The level decoder's static palette table is only verified for World 1-1; for any other level the background
+        # colours are the ones the game's own Setup_PalData produced.
+        use_game_palette = level_name != w11.LEVEL
+        game_palette = list(make_game().palette[:16])
 
         def terrain(bank1: int):
             if bank1 not in cache:
                 cache[bank1] = checker.renderer.image(
-                    shown, level["tileset"], (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1)).convert("RGBA")
+                    shown, level["tileset"], (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1),
+                    game_palette if use_game_palette else None).convert("RGBA")
             return cache[bank1]
 
         size = terrain(anim[0]).size
@@ -182,7 +187,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
         indexes = list(range(0, total, step))
-        gif = output / "world11_enemies_panorama.gif"
+        gif = output / f"{level_name}_enemies_panorama.gif"
         head = render(0)
         head.save(gif, format="GIF", save_all=True, append_images=(render(g) for g in indexes[1:]),
                   duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
@@ -192,7 +197,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                  if k.startswith("OBJ_") and 0 <= v <= 0xD6}
         found = sorted({i["entry"] for i in lives if i["entry"] is not None})
         summary = {
-            "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
+            "schema": 1, "level": level_name, "tileset": level["tileset"], "tool_git_commit": inventory.tool_commit(),
             "labels": {"terrain": "decoded", "spawn_and_movement": "the game's own spawn and object routines on the 6502, "
                        "no Mario interaction", "sprites": "drawn by the game's own routines; art from CHR ROM; "
                        "colours from Setup_PalData"},
@@ -222,13 +227,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--seed-from", type=Path, help="Capture folder with seed.txt (the run's random decorations)")
     p.add_argument("--every", type=int, default=2)
+    p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

@@ -106,13 +106,14 @@ class Renderer:
     def pages(self, level: dict, tileset: int) -> tuple:
         return dec.bg_pages(self.c, level["bg_bank_index"] or tileset)
 
-    def image(self, level: dict, tileset: int, pages: tuple | None = None):
+    def image(self, level: dict, tileset: int, pages: tuple | None = None, palette: list | None = None):
         start = self.layouts[tileset]
         row = level["palette_row"]
         width = len(level["grid"][0])
         return dec.tile_sheet(self.c.chr, pages or self.pages(level, tileset), self.c.prg[start:start + 1024],
                               [t for line in level["grid"] for t in line], width,
-                              self.sets[tileset][row * 16:row * 16 + 16], self.c.profile)
+                              palette if palette is not None else self.sets[tileset][row * 16:row * 16 + 16],
+                              self.c.profile)
 
 
 def overlay(image, objects: list[dict]):

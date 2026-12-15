@@ -447,3 +447,29 @@ there, so the hardware sprites of those frames are not in sprite memory and the 
 Koopa in the kicked state (5) the full picture from the game's routine, camera on it, now replaces the missing captured
 sprites on those frames, so the shell is drawn sliding on and dropping into the pit until the game removes it. The position
 is the captured one; only the missing picture is authored (counted in `frames_swapped_for_the_full_picture`).
+
+## Enemy-only stage construction for other levels (no reference video)
+
+`tools/m5_objects/asset_enemies.py --level <name>` builds the same looping enemy panorama for any decoded level: the level's
+object list is copied in by the game's own loader, the game's spawn code places the enemies as a camera scrolls along, and
+the game's object routines move and draw them. No run, video or capture of that level is used.
+
+**Underground, World 1-5 (`W105L`, tileset 14), chosen because its enemies are the families already run.** All 13 decoded
+entries spawned (Buzzy Beetles, green and red piranha plants, green Koopas, a Venus fire trap) and none was removed by the
+game within 600 frames. Terrain colours use the background palette the game's own `Setup_PalData` produced instead of the
+decoder's static table (which is only verified for World 1-1; it shows the same pixels where both agree). Checked against
+four emulator screens of a scripted Mario drag through the level (not part of the panorama, private): 98.3% and 98.2% of the
+playfield pixels equal on the two screens with little Mario, water and coin overlap, 89.1% and 75.0% on the two with water,
+coins and Mario in view (those pixels are not separated from sprites). Terrain is therefore plausible but not yet verified
+tile by tile for this level.
+
+**Castle, World 1 fortress (`W10FL`, tileset 2), tried for comparison.** 9 of 12 entries spawned (7 Podoboos, a Dry Bones
+and the Boom-Boom boss). The three Roto-Discs did not spawn with this method (their pivot and discs are not a single
+object at the decoded position), so they are missing; Podoboo, Dry Bones and Boom-Boom behaviour was not compared with
+a real run. The terrain colours have not been checked against the emulator for this level.
+
+**World 1-2 (`W102L`, hills), a first try that was not underground.** 13 of 16 entries spawned; the three pipe Goomba
+generators (`CFIRE_GOOMBAPIPE_R`) are generators, not enemies, and have no instance.
+
+Authored, as in the 1-1 panorama: the loop and the respawn puff. Decoded: spawn points, movement and poses (the game's
+code). Not shown: anything Mario does, anything the enemies create (fire, micro Goombas), and generators.
