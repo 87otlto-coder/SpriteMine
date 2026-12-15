@@ -40,25 +40,6 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def load_poof(library: Path, chr_rom: bytes) -> list[list]:
-    """The 31 frames of the library's SObj_Poof routine, each a list of (dx, dy, 16 rows of RGB-index) sprites.
-    Colours are NES palette indexes the capture recorded; pixel 0 is transparent."""
-    entry = next(e for e in json.loads((library / "catalogue.json").read_text("utf-8")) if e.get("name") == "SObj_Poof")
-    poses = entry["poses"]
-    steps = max(entry["animations"], key=lambda a: a["frames"])["steps"]
-    out = []
-    for step in steps:
-        pose = poses[step["pose"]]
-        sprites = []
-        for sprite in pose["sprites"]:
-            tiles = chr_rom[sprite["chr_offset_top"]:sprite["chr_offset_top"] + 16] + \
-                chr_rom[sprite["chr_offset_bottom"]:sprite["chr_offset_bottom"] + 16]
-            rows = sp.sprite_pixels(tiles, (0x40 if sprite["flip_h"] else 0) | (0x80 if sprite["flip_v"] else 0))
-            sprites.append((sprite["dx"], sprite["dy"], rows, sprite["colours"]))
-        out.extend([sprites] * step["frames"])
-    return out
-
-
 def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
     spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
@@ -159,7 +140,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
         total = PERIOD
-        poof_poses = load_poof(library, worker.rom.chr)
+        poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
 
         def centre(f):
@@ -173,12 +154,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
 
         def poof(image, g: int, f):
             x, y = centre(f)
-            for dx, dy, pixels, cols in poof_poses[g]:
-                for r, row in enumerate(pixels):
-                    for c, colour in enumerate(row):
-                        if colour:
-                            n = cols[colour - 1] & 0x3F
-                            image.putpixel((x - 8 + dx + c, y - 8 + dy + r), tuple(rgb[3 * n:3 * n + 3]) + (255,))
+            pb.draw_poof(image, poof_poses[g], x, y, rgb)
 
         def render(g: int) -> Image.Image:
             image = terrain(anim[(g >> 3) & 3]).copy()

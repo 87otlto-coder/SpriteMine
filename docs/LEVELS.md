@@ -379,3 +379,8 @@ the pits within 600 frames). The loop is **authored** to fit a panorama: at 600 
 the library's `SObj_Poof` puff where it stands, and a puff at its spawn point brings it back as the loop restarts. The game
 has no such respawn. The roulette card just loops. Not shown: objects the enemies make themselves (plant fire).
 Run: `asset_enemies.py <rom> <levels> <library> <output> <report> --seed-from <capture> --rgb-profile ...`.
+
+The Mario replay panorama (`world11_playback.py --view panorama --all-sprites`) now also has **authored** puffs: where the
+game spawned or despawned a walking enemy at the edge of its 256 pixel view (25 such events in this run), the library's
+`SObj_Poof` is drawn there instead of the enemy popping in or out, because a panorama has no view edge. Everything else
+is the capture as recorded, including kills and falls. The count is in the report as `authored_puffs`.

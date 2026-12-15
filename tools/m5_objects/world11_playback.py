@@ -129,6 +129,54 @@ def driven(record, simulated: dict, rows_by_frame: dict):
     return clone, biggest
 
 
+def load_poof(library: Path, chr_rom: bytes) -> list[list]:
+    """The 31 frames of the library's SObj_Poof routine, each a list of (dx, dy, 16 rows of RGB-index) sprites.
+    Colours are NES palette indexes the capture recorded; pixel 0 is transparent."""
+    entry = next(e for e in json.loads((library / "catalogue.json").read_text("utf-8")) if e.get("name") == "SObj_Poof")
+    poses = entry["poses"]
+    steps = max(entry["animations"], key=lambda a: a["frames"])["steps"]
+    out = []
+    for step in steps:
+        pose = poses[step["pose"]]
+        sprites = []
+        for sprite in pose["sprites"]:
+            tiles = chr_rom[sprite["chr_offset_top"]:sprite["chr_offset_top"] + 16] + \
+                chr_rom[sprite["chr_offset_bottom"]:sprite["chr_offset_bottom"] + 16]
+            rows = sp.sprite_pixels(tiles, (0x40 if sprite["flip_h"] else 0) | (0x80 if sprite["flip_v"] else 0))
+            sprites.append((sprite["dx"], sprite["dy"], rows, sprite["colours"]))
+        out.extend([sprites] * step["frames"])
+    return out
+
+
+def draw_poof(image: Image.Image, sprites: list, x: int, y: int, rgb: bytes) -> None:
+    """One frame of the library's SObj_Poof puff, centred on world position (x, y)."""
+    for dx, dy, pixels, cols in sprites:
+        for r, row in enumerate(pixels):
+            for c, colour in enumerate(row):
+                if colour:
+                    n = cols[colour - 1] & 0x3F
+                    px, py = x - 8 + dx + c, y - 8 + dy + r
+                    if 0 <= px < image.width and 0 <= py < image.height:
+                        image.putpixel((px, py), tuple(rgb[3 * n:3 * n + 3]) + (255,))
+
+
+def puff_events(rows: list, routine_ids, edge: int = 24) -> list[dict]:
+    """Authored: walking enemies that the game despawned or spawned at the edge of its 256 pixel view. A panorama
+    has no view edge, so these get a puff of smoke instead of a pop. Returns {frame, x, y, kind}."""
+    events = []
+    previous = None
+    for row in rows:
+        if previous is not None:
+            for slot in range(len(row.slots)):
+                (ps, pid, px, py), (cs, cid, cx_, cy_) = previous.slots[slot], row.slots[slot]
+                if ps == 2 and pid in routine_ids and cs == 0 and not (previous.camera_x + edge <= px <= previous.camera_x + 256 - edge):
+                    events.append({"frame": previous.frame, "x": px, "y": py, "kind": "leaves"})
+                if cs == 2 and cid in routine_ids and (ps != 2 or pid != cid) and not (row.camera_x + edge <= cx_ <= row.camera_x + 256 - edge):
+                    events.append({"frame": row.frame, "x": cx_, "y": cy_, "kind": "enters"})
+        previous = row
+    return events
+
+
 def draw(image: Image.Image, record, won: dict, rgb: bytes, origin: tuple[int, int]) -> None:
     """Paint winning sprite pixels onto ``image``; ``origin`` is where screen (0, 0) lies on it."""
     pixels = image.load()
@@ -264,6 +312,9 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
 
+        puffs = puff_events([by_frame[f] for f in sorted(by_frame) if first <= f <= last], set(__import__("enemy_check").ROUTINES)) \
+            if view == "panorama" and all_sprites else []
+        poof_poses = load_poof(library, worker.rom.chr) if puffs else []
         totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
         compared = 0
         poses: dict = {}
@@ -278,6 +329,10 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
                 shown, shift = driven(record, simulated, by_frame) if drive else (record, 0)
                 largest["shift"] = max(largest["shift"], shift)
                 draw(image, shown, won_pixels(shown, worker.rom.chr, keep, False), rgb, (cx, cy))
+                for ev in puffs:                       # authored puffs at the edge of the game's view
+                    n = record.frame - ev["frame"] - 1 if ev["kind"] == "leaves" else record.frame - ev["frame"] + len(poof_poses)
+                    if 0 <= n < len(poof_poses):
+                        draw_poof(image, poof_poses[n], ev["x"] + 8, ev["y"] + 8, rgb)
             else:
                 image = base.crop((cx, cy, cx + 256, cy + VIEW_H))
                 draw(image, record, won_pixels(record, worker.rom.chr, keep, True), rgb, (0, 0))
@@ -332,7 +387,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         sprite_total, terrain_total = totals["sprite_pixels"], totals["terrain_pixels"]
         summary = {
             "schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(), "view": view,
-            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites,
+            "hide_mario": (hide_mario or view == "panorama") and not all_sprites, "all_sprites": all_sprites, "authored_puffs": len(puffs),
             "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
                        "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
                        "movement": ("simulated by the game's own object routines run on the 6502 (enemy_check.py); Mario, scroll, "
