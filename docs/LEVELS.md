@@ -334,3 +334,29 @@ background tiles, not sprites. The level builder lists 82 map cells of World 1-1
 seed leaves them empty), many of them in the top-left; the animated panorama takes the tile memory the game had, which
 holds that run's random decorations. A rebuild from the ROM must therefore use the run's starting `RandomN` value
 (`seed.txt` in the capture) to reproduce them; the decoded map image uses seed zero and does not show them.
+
+### Rebuilding the run from the ROM's data and code (no emulator pictures)
+
+`tools/m5_objects/asset_rebuild.py` builds a panorama of the human run without any emulator screen or sprite capture.
+What each part comes from:
+
+| Part | Source | Label |
+| --- | --- | --- |
+| Terrain | level loader on the 6502 with the run's starting `RandomN` (so the random sky decorations match), `Level_BG_Pages` | decoded |
+| Question-block and coin animation | ROM rule `PatTable_BankSel+1 = PT2_Anim[(Counter_1 & $18) >> 3]` | decoded |
+| Objects: spawn, movement, drawing | the game's `LevelLoad_CopyObjectList`, `Level_SpawnObjsAndBounce` and object routines running on the 6502; sprite art from CHR ROM; colours from the game's `Setup_PalData` | decoded (run, not copied) |
+| Run inputs | camera and Mario position per frame, the frame the first screen spawns, the starting `Counter_1`, from the replay log | input, not decoded |
+| Mario's code | not run: stomps, kicks, star kills, item pickups and block hits do not happen | missing |
+| Blocks Mario hit or broke | static map | missing |
+
+Measured against the emulator's object table for the same run (3,343 frames, from 611 to 3953; matching by object id and
+position, since an enemy Mario killed still holds a slot in the rebuild): 2,810 of 3,693 emulator object-frames (76%) are
+reproduced exactly with no Mario interaction. The 883 not reproduced and 2,224 extra object-frames are the objects Mario
+changed (killed enemies keep walking in the rebuild) and what follows from them. The first frame at which an object of
+each type is missing: Goomba 1822, hopping ParaTroopa 2392, green Koopa 2509, red Koopa 3305, end card 3773 (it needs
+Mario to finish the level).
+
+Things found while building it, each needed to get the game's code to behave: the tile attribute table must be filled with
+the tileset's own bank mapped (else every tile is solid), the level object code runs with bank 0 at `$C000`,
+`Level_VertScroll` must be set for sprites to be on screen, and Mario's position must be valid on the spawn frame (a
+Goomba faces him when it spawns).
