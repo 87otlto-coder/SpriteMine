@@ -28,3 +28,20 @@ def test_finish_reports_rollout_fields():
     live = {"slot": 2, "start": 10, "frames": 5, "exact": 5, "first_divergence": None, "max_error_px": 0}
     out = enemy_check.finish(live)
     assert out["frames_exact"] == 5 and out["first_divergence_after"] is None
+
+
+def test_driven_moves_object_sprites_to_simulated_position():
+    import copy
+    from types import SimpleNamespace
+    import world11_playback as pb
+    oam = bytearray(256)
+    oam[0:4] = bytes([100, 1, 0, 50])            # y, tile, attributes, x of sprite 0 (slot 3)
+    oam[4:8] = bytes([10, 2, 0, 20])             # sprite 1 belongs to no object slot
+    owners = [(3, 0, 0), (255, 0, 0)] + [(255, 0, 0)] * 62
+    record = SimpleNamespace(frame=7, oam=bytes(oam), owners=owners)
+    row = SimpleNamespace(slots=[(0, 0, 0, 0)] * 3 + [(2, 114, 300, 400)] + [(0, 0, 0, 0)] * 4)
+    moved, biggest = pb.driven(record, {"7": {"3": [303, 398]}}, {7: row})
+    assert (moved.oam[0], moved.oam[3]) == (98, 53) and biggest == 3
+    assert moved.oam[4:8] == bytes(oam[4:8]) and record.oam == bytes(oam)
+    same, none = pb.driven(record, {}, {7: row})
+    assert same is record and none == 0

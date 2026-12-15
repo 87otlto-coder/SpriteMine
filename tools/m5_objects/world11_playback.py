@@ -18,6 +18,11 @@ Movement is **captured from one scripted run**. Nothing here is a decoded moveme
 position and pose on each frame is what the game's own code produced in that run. It still depends on
 what Mario did in the run: stomped or star-killed enemies, and plants that hide when he stands near.
 
+With ``--drive sim_positions.json`` (written by ``enemy_check.py``) the enemies are instead moved to the
+positions the game's own object routines give when run on the 6502 from the ROM, free-running (no
+resynchronisation) while Mario, scroll, other objects and tiles are replayed from the capture. Sprite shapes
+and poses are still the captured hardware sprites; only their positions are simulated.
+
 On the frames where the capture also saved the emulator's screen (every 24th), the camera view is
 rebuilt and compared with it, so the accuracy is measured rather than assumed.
 
@@ -26,6 +31,7 @@ Everything written is game data and stays private.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import json
 import shutil
@@ -99,6 +105,28 @@ def won_pixels(record, chr_rom: bytes, keep, limit_lines: bool) -> dict:
                 if value and 0 <= x + c < 256:
                     won.setdefault((x + c, line), (value, attributes))
     return won
+
+
+def driven(record, simulated: dict, rows_by_frame: dict):
+    """A copy of ``record`` whose object sprites are moved from the captured position of their slot to the
+    position the game's own routines give (``enemy_check.py``). Returns (record, largest shift in pixels)."""
+    slots = simulated.get(str(record.frame))
+    if not slots:
+        return record, 0
+    row = rows_by_frame[record.frame]
+    oam = bytearray(record.oam)
+    biggest = 0
+    for i in range(64):
+        slot = record.owners[i][0]
+        if slot < 8 and str(slot) in slots and row.slots[slot][0] == 2:
+            sx, sy = slots[str(slot)]
+            dx, dy = sx - row.slots[slot][2], sy - row.slots[slot][3]
+            oam[4 * i] = (oam[4 * i] + dy) & 0xFF
+            oam[4 * i + 3] = (oam[4 * i + 3] + dx) & 0xFF
+            biggest = max(biggest, abs(dx), abs(dy))
+    clone = copy.copy(record)
+    clone.oam = bytes(oam)
+    return clone, biggest
 
 
 def draw(image: Image.Image, record, won: dict, rgb: bytes, origin: tuple[int, int]) -> None:
@@ -186,7 +214,7 @@ class Lazy:
 
 
 def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int, view: str, hide_mario: bool) -> dict:
+        rgb_profile: Path, step: int, view: str, hide_mario: bool, drive: Path | None = None) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -200,6 +228,8 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         level = json.loads(level_json.read_text("utf-8"))
         rows = oc.parse_rows((capture / "objects.csv").read_text())
         by_frame = {r.frame: r for r in rows}
+        simulated = json.loads(drive.read_text("utf-8")) if drive else {}
+        largest = {"shift": 0}
         scrolled = {f + 1: r for f, r in by_frame.items()}      # the row whose scroll the screen shows
         first, last = play_range(rows)
         terrain = Terrain(checker, level, capture, rows)
@@ -241,7 +271,9 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             cx, cy = clamp(scrolled.get(record.frame, row), size)
             if view == "panorama":
                 image = base.copy()
-                draw(image, record, won_pixels(record, worker.rom.chr, keep, False), rgb, (cx, cy))
+                shown, shift = driven(record, simulated, by_frame) if drive else (record, 0)
+                largest["shift"] = max(largest["shift"], shift)
+                draw(image, shown, won_pixels(shown, worker.rom.chr, keep, False), rgb, (cx, cy))
             else:
                 image = base.crop((cx, cy, cx + 256, cy + VIEW_H))
                 draw(image, record, won_pixels(record, worker.rom.chr, keep, True), rgb, (0, 0))
@@ -299,11 +331,14 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             "hide_mario": hide_mario or view == "panorama",
             "labels": {"terrain": "decoded (level builder; tile memory from the capture; pattern pages per frame)",
                        "sprites": "captured hardware sprites per frame, tiles raw from CHR ROM",
-                       "movement": "captured from one scripted run, not decoded movement rules"},
+                       "movement": ("simulated by the game's own object routines run on the 6502 (enemy_check.py); Mario, scroll, "
+                                    "other objects and tiles replayed from the capture" if drive else
+                                    "captured from one scripted run, not decoded movement rules")},
             "first_frame": first, "last_frame": last, "frames_rebuilt": len(records),
             "frames_in_animation": len(picked), "every_nth_frame": step,
             "terrain_variants_rendered": len(terrain.cache), "tile_memory_snapshots": len(terrain.snapshots),
             "object_tracks": len(found),
+            "driven_by_routines": bool(drive), "largest_shift_from_capture_px": largest["shift"],
             "frames_compared_with_screen": compared, "pixels_compared": sprite_total + terrain_total,
             "sprite_pixels_compared": sprite_total, "sprite_pixels_equal": totals["sprite_equal"],
             "terrain_pixels_compared": terrain_total, "terrain_pixels_equal": totals["terrain_equal"],
@@ -324,8 +359,12 @@ def write_page(output: Path, stem: str, s: dict, view: str) -> None:
         f"<h1>SMB3 World 1-1: replay of one scripted run ({view})</h1>"
         "<p><b>Labels.</b> Terrain: decoded from the ROM, drawn with the background pattern pages the game had on each "
         "frame (animated question blocks) and tile memory snapshots every 150 frames (blocks Mario hit appear up to 150 "
-        "frames late). Sprites: captured from the game on every frame. <b>Movement is captured from one scripted run "
-        "(with star power), not decoded movement rules.</b> Mario and effects are not in the panorama.</p>"
+        "frames late). Sprites: captured from the game on every frame. "
+        + ("<b>Enemy positions are simulated by the game's own routines (run from the ROM on a 6502 core); Mario, scroll and "
+           f"tiles are replayed from the capture; largest shift from the captured position: "
+           f"{s['largest_shift_from_capture_px']} px.</b>" if s["driven_by_routines"] else
+           "<b>Movement is captured from one scripted run, not decoded movement rules.</b>")
+        + " Mario and effects are not in the panorama.</p>"
         f"<p>{s['frames_rebuilt']} frames from {s['first_frame']} to {s['last_frame']}, every {s['every_nth_frame']} "
         f"shown. The camera view compared with {s['frames_compared_with_screen']} emulator screens: "
         f"{s['sprite_pixels_equal']}/{s['sprite_pixels_compared']} sprite pixels and "
@@ -346,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--view", choices=("camera", "panorama"), default="panorama")
     p.add_argument("--hide-mario", action="store_true", help="Camera view: leave out the player routine's sprites")
+    p.add_argument("--drive", type=Path, help="sim_positions.json from enemy_check.py: draw enemies where the game's routines put them")
     p.add_argument("--every", type=int, default=2, help="Keep every Nth frame in the animation (default 2)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
@@ -354,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.library, a.capture, a.output, a.report, files, a.rgb_profile, a.every,
-                      a.view, a.hide_mario)
+                      a.view, a.hide_mario, a.drive)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"world11_playback: {exc}", file=sys.stderr)
         return 2

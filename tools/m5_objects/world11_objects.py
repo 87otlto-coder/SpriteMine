@@ -42,6 +42,7 @@ LEVEL = "W101L"
 # Wait out the level start, then run right and jump on a fixed rhythm. The star key only keeps the star timer
 # full so that Mario survives; it changes no object, and objects spawn by scroll position alone.
 SCRIPT = "60:;2400:hop+star"
+SCRIPT_NO_STAR = "60:;2400:hop"
 TILE = oc.TILE
 PLANTS = (160, 164, 166)      # piranha plants (green, fire, venus fire trap): they grow out of a pipe
 WALKERS = (108, 109, 114)     # green and red Koopa, Goomba: spawn in the air or on the floor and settle
@@ -87,9 +88,9 @@ def roulette(output: Path, terrain: Image.Image, faces: list, x: int, y: int, an
     return {"faces": len(frames), "game_frames_per_face": 8, "files": ["roulette.gif", "roulette.png", "roulette_strip.png"]}
 
 
-def capture_run(worker: sprite_run.Worker, level_json: Path, level: dict, work: Path, ram_log: bool = False) -> Path:
+def capture_run(worker: sprite_run.Worker, level_json: Path, level: dict, work: Path, ram_log: bool = False, script: str = SCRIPT) -> Path:
     job = {"id": "w101_natural", "level": level_json, "objects": level["object_lists"][0]["prg_offset"],
-           "script": SCRIPT, "suit": 0, "object_log": True,
+           "script": script, "suit": 0, "object_log": True,
            "hop_empty": level["tiles"][0][0], "ram_log": ram_log}      # open sky, to find pits in the bottom row
     native_check.capture(worker.exe, work / "replay.nes", work / job["id"], worker.settings(job))
     return work / job["id"]

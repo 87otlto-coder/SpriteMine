@@ -266,3 +266,18 @@ Limits, stated plainly:
 
 Run (private output, not committed): `python tools\m5_objects\enemy_check.py <rom zip> <levels> <work> <report> --mesen
 <Mesen.exe> --rgb-profile <bin> --fetch-reference`; `--capture <w101_natural>` reuses a capture that holds `ram.bin`.
+
+### Driving the panorama from the routines, and a run without star power
+
+`world11_playback.py --drive sim_positions.json` draws each enemy at the position the game's routines give, run
+free (no resynchronisation) on the 6502 while Mario, scroll, other objects and tiles are replayed from the capture.
+The hardware sprites (shapes, poses) are still captured; only their positions are simulated. On the star run the
+largest shift from the captured position is 0 px over 3,009 simulated object-frames, so the picture equals the
+captured one, which is the check that the routines reproduce the run. Labels: terrain decoded, poses captured,
+enemy positions simulated by the game's code.
+
+Second run, `enemy_check.py --no-star` (input script `60:;2400:hop`, forced states none). Mario was killed at about
+frame 1700, so the run covers only the first Goomba and the first Venus fire trap; 315 and 309 frames of free-run
+rollout, all exact, positions and all fields (Venus: frame byte differs on 17 of 309 frames, as before). This widens
+the evidence for those two types and shows the bot does not survive without star power; the other types are still
+tested only in the star run. Surviving a full unassisted run needs a better bot or a human recording: open.
