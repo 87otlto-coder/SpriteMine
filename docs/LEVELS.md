@@ -418,3 +418,11 @@ every frame it changes (31 changes in this run, the first at frame 671). The rep
 written: against the emulator's screens, tile memory applied on the same frame gives 5,317,661 of 5,320,070 terrain pixels
 equal, one frame later 5,317,917, two frames 5,317,246 (the old 150 frame snapshots: 5,316,470). The remaining 2,153
 different terrain pixels are not explained yet. Old captures without `tiles.bin` still work, with the old delay.
+
+**Enemies cut at the view edge (Mario replay panorama, `--persist`).** The capture holds only the part of an enemy inside the
+game's 256 by 192 view (the game does not draw the hidden columns and rows), so an enemy entering or leaving at an edge, or
+jumping above the top of the view, looked cropped and then popped to the full picture at the switch between captured and
+persisted. Now, on frames where an enemy is near an edge and the capture has fewer sprites of it than the game's own draw
+routine produces with the camera centred on it (both ways), the full picture from the routine replaces the captured sprites
+of that slot (805 enemy-frames in this run, counted per enemy in the report as `frames_swapped_for_the_full_picture`).
+Authored: the position is the game's, the picture is complete where the real screen would have cut it.

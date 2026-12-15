@@ -301,9 +301,10 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             slot, _, where = record.owners[i]
             return slot == sp.NOT_AN_OBJECT and routines.at(where) == "Player_Draw"
 
+        suppress: dict = {}          # frame -> slots whose captured sprites persist.py replaces with the full picture
         if view == "panorama" and all_sprites:
             def keep(record, i):
-                return True                                # Mario, effects and every object, as captured
+                return record.owners[i][0] not in suppress.get(record.frame, ())   # everything as captured
         elif view == "panorama":
             def keep(record, i):
                 return record.owners[i][0] < 8             # sprites owned by an object slot only
@@ -335,6 +336,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
                     snaps.append((int(rec["frame"]), (capture / f"{rec['capture']}_sram.bin").read_bytes()))
             layers = persist_mod.build(worker, level, capture, rows, first, last, labels, worker.assembly.label_offsets,
                                        snaps, size[0], by_record)
+            suppress.update(layers.suppress)
         totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
         compared = 0
         poses: dict = {}

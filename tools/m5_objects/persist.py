@@ -37,6 +37,7 @@ class Layers:
     def __init__(self):
         self.by_frame: dict[int, list] = {}
         self.report: list[dict] = []
+        self.suppress: dict[int, set] = {}      # frame -> object slots whose captured sprites are replaced
 
     def add(self, frame: int, oam: bytes, banks: bytes, cx: int, cy: int, palette_frame: int) -> None:
         """``palette_frame``: the captured frame whose palette colours the sprite (the one the enemy first appeared on:
@@ -58,18 +59,23 @@ class Runner:
         for i in range(256):
             m.ram[L["Sprite_RAM"] + i] = 0xF8 if i % 4 == 0 else 0
 
-    def _follow(self, slot: int) -> int:
+    def _follow(self, slot: int):
+        """Centre the camera on the enemy, both ways, so the game draws all of it."""
         m, L = self.stepper.machine, self.L
         x = m.ram[L["Objects_XHi"] + slot] << 8 | m.ram[L["Objects_X"] + slot]
+        y = m.ram[L["Objects_YHi"] + slot] << 8 | m.ram[L["Objects_Y"] + slot]
         cx = max(0, min(self.width - 256, x - 128))
+        cy = max(0, min(239, y - 96))
         m.ram[L["Horz_Scroll"]], m.ram[L["Horz_Scroll_Hi"]] = cx & 0xFF, cx >> 8
-        return cx
+        m.ram[L["Vert_Scroll"]], m.ram[L["Vert_Scroll_Hi"]] = cy & 0xFF, cy >> 8
+        m.ram[L["Level_VertScroll"]] = cy & 0xFF
+        return cx, cy
 
-    def _snapshot(self, slot: int, cx: int):
+    def _snapshot(self, slot: int, cx: int, cy: int):
         m, L = self.stepper.machine, self.L
         oam = bytes(m.ram[L["Sprite_RAM"] + i] for i in range(256))
         banks = bytes(m.ram[L["PatTable_BankSel"] + i] for i in range(8))
-        return oam, banks, cx
+        return oam, banks, cx, cy
 
     def pose(self, frame: int, slot: int):
         """The enemy's picture on one captured frame with the camera centred on it, or None."""
@@ -77,7 +83,7 @@ class Runner:
             return None
         self.stepper.load(frame, self.ram[frame], self.ram[frame + 1])
         self._isolate(slot)
-        cx = self._follow(slot)
+        cx, cy = self._follow(slot)
         try:
             self.stepper.step()
         except cpu6502.CpuError:
@@ -85,7 +91,7 @@ class Runner:
         m = self.stepper.machine
         if m.ram[self.L["Objects_State"] + slot] == 0:
             return None
-        return self._snapshot(slot, cx)
+        return self._snapshot(slot, cx, cy)
 
     def carry_on(self, start: int, slot: int, stop: int, far_mario: bool = False, keys: list | None = None):
         """Frames after ``start`` (until ``stop`` or the game removes the enemy): (frame, oam, banks, cx, cy)."""
@@ -111,15 +117,15 @@ class Runner:
                 m.ram[L[name]] = value
             for i in range(256):
                 m.ram[L["Sprite_RAM"] + i] = 0xF8 if i % 4 == 0 else 0
-            cx = self._follow(slot)
+            cx, cy = self._follow(slot)
             try:
                 self.stepper.step()
             except cpu6502.CpuError:
                 break
             if m.ram[L["Objects_State"] + slot] != 2 or m.ram[L["Level_ObjectID"] + slot] != ident:
                 break
-            oam, banks, _ = self._snapshot(slot, cx)
-            out.append((frame, oam, banks, cx, row.camera_y))
+            oam, banks, _, _ = self._snapshot(slot, cx, cy)
+            out.append((frame, oam, banks, cx, cy))
             if keys is not None:
                 keys.append(tuple(m.ram[L[n] + slot] for n in CYCLE_KEY))
         return out
@@ -199,9 +205,9 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
             if pose:
                 break
         if pose:
-            oam, banks, cx = pose
+            oam, banks, cx, cy0 = pose
             for f in range(first, found[0].first_frame):
-                layers.add(f, oam, banks, cx, 239, pal)
+                layers.add(f, oam, banks, cx, cy0, pal)
             note["idle_until"] = found[0].first_frame
         for n, inst in enumerate(found):
             nxt_row = by_frame.get(inst.last_frame + 1)
@@ -220,5 +226,28 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
                                                ("spawned again by the capture" if n + 1 < len(found) else "end of run")})
         if entry["id"] == CARD:
             note["ended_by"] = note["ended_by"] or "level end card"
+        # Where the game's 256 pixel view cuts an enemy at its edge, the capture holds only the visible part. On those
+        # frames use the full picture from the routine instead (same position, camera centred on it).
+        swapped = 0
+        for inst in found:
+            for f in range(inst.first_frame, inst.last_frame + 1):
+                row = by_frame.get(f)
+                if row is None or row.slots[inst.slot][:2] != (2, inst.ident):
+                    continue
+                rel = row.slots[inst.slot][2] - row.camera_x
+                height = row.slots[inst.slot][3] - row.camera_y
+                if 56 < rel < 184 and 40 < height < 150:
+                    continue
+                record, shown = records.get(f), runner.pose(f - 1, inst.slot)
+                if record is None or shown is None:
+                    continue
+                full = sum(1 for k in range(64) if shown[0][4 * k] < 0xEF)
+                got = sum(1 for k in range(64) if record.oam[4 * k] < 0xEF and record.owners[k][0] == inst.slot)
+                if full > got:
+                    layers.add(f, recolour(shown[0], recolour_map) if plant else shown[0], shown[1], shown[2],
+                               shown[3], pal)
+                    layers.suppress.setdefault(f, set()).add(inst.slot)
+                    swapped += 1
+        note["frames_swapped_for_the_full_picture"] = swapped
         layers.report.append(note)
     return layers
