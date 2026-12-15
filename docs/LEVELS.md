@@ -501,3 +501,38 @@ six seconds before it collapses, stands up and walks back. Podoboos: measured to
 one jump is held in the lava to 160 frames and repeated 4 times, so the loop has no seam. Roto-Discs: measured to return to
 the same place every 160 frames, so the loop is exact. Boom-Boom: its running and crouching, 320 frames chosen where the start
 and end poses match (0 px mismatch), repeated twice. The Podoboo hold and the stomp time are authored; the rest is the game's code.
+
+## Loop settings as data, and World 1 enemy coverage
+
+**Loop config.** For levels other than 1-1 the tool measures a loop for every enemy and writes it, with the reason, to
+`<level>_loops.json` in the report folder. `--loops <file>` lays a file of the same shape over the measured values, per
+object-list entry. The settings are `mode` (`cut`, `cycle`, `own_life`), `start`, `length`, `pad_to`, `reverse`, `phase`,
+`flip_x` and `stomp_at`; they are documented in `tools/m5_objects/loop_config.py`, which has no emulator or ROM code, so a
+future UI can read and write the same file. `flip_x` mirrors the movement and the picture about the spawn point so the
+enemy goes the other way; `reverse` and `phase` are authored too. All three are authored: the game does none of them. A
+sprite only partly inside the view cannot be mirrored in a byte and is hidden for that frame. The default settings reproduce
+the approved castle GIF frame for frame (compared by hash). Tested by `tests/test_loop_config.py`; the flip, reverse and
+phase settings were run once on the castle and looked as expected in stills.
+
+**Coverage of the World 1 levels (enemy-only build, no reference video).** Terrain colours are the game's `Setup_PalData`.
+Terrain was compared with the emulator only for 1-5 (98%). The others were looked at, not compared.
+
+| Level | Entries | Spawned | Not spawned, and why |
+|---|---|---|---|
+| 1-2 W102L (hills) | 16 | 13 | 3 pipe cannons that generate Goombas: generators, not enemies |
+| 1-3 W103L | 15 | 15 | none |
+| 1-4 W104L (water) | 18 | 16 | auto-scroll controller and bonus controller: not drawn objects |
+| 1-5 W105L (underground) | 13 | 13 | none |
+| 1-6 W106L | 12 | 12 | none |
+| Fortress W10FL | 12 | 12 | none |
+| Underwater W1UNL | 11 | 10 | auto-scroll controller |
+| Alt fortress W10F_AltL | 5 | 1 | auto-scroll controller and treasure-box objects |
+| Airship W1AirshipL | 16 | 3 | cannons and Bullet Bills (generators) and auto-scroll: blocked, because the camera is auto-scrolled |
+| Hammer Bro levels W1HBA, W1HBB | 2 | 0 | the Hammer Bro does not spawn from the level's object list in this rebuild: blocked |
+| King room KNG1L | 1 | 0 | Toad and the King: ending scene, blocked |
+| Bonus rooms | 0 | none | no objects |
+
+Known limits: levels with auto-scroll are shown with the same parked camera, so their enemies appear in positions that depend
+on the scroll; objects the game removes within the recording (the first Goombas and Koopas of 1-3) loop for a shorter time, so
+when the cycles do not divide the loop (up to 2400 frames) they restart with a seam; Mario, projectiles made by enemies and
+generators are not shown.
