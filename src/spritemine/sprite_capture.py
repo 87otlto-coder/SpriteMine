@@ -23,10 +23,12 @@ NOT_AN_OBJECT = 0xFF
 SPRITES_PER_LINE = 8
 HEIGHT = 16             # sprites are 8x16
 SCREEN_RGB = 256 * 240 * 3
-# Lines of the screen compared. The status bar starts at line 192 in normal frames but was seen
-# 12 lines higher in a frame where the game changed scroll (a dying enemy fell into it), so the
-# last 16 playfield lines are not compared.
-PLAYFIELD = 176
+PLAYFIELD = 192
+# Lines of the screen compared with the emulator. The status bar starts at line 192 in normal
+# frames but was seen 12 lines higher in a frame where the game changed scroll (a dying enemy fell
+# into it), so the last 16 playfield lines are not compared. Poses are still accepted down to
+# PLAYFIELD: a character standing on low ground is a valid pose.
+COMPARE_PLAYFIELD = 176
 # In the split-screen modes (water, airship intros, and the water line of World 3-2) the game
 # swaps the sprite banks from about this screen line down to hide what falls into the water.
 RASTER_PARTITION, RASTER_WATERLINE, PARTITION_LINE = 0x40, 0xA0, 161
@@ -118,7 +120,7 @@ def check(record: Record, chr_rom: bytes, rgb: bytes) -> dict[int, list[int]]:
         return {}
     won: dict[tuple[int, int], tuple[int, int, int]] = {}
     on_line = [0] * 512
-    lines = PARTITION_LINE if record.raster in (RASTER_PARTITION, RASTER_WATERLINE) else PLAYFIELD
+    lines = PARTITION_LINE if record.raster in (RASTER_PARTITION, RASTER_WATERLINE) else COMPARE_PLAYFIELD
     for i in visible(record.oam):
         y, tile, attributes, x = record.oam[4 * i:4 * i + 4]
         rows = sprite_pixels(_tiles(chr_rom, tile_offsets(record.banks, tile, len(chr_rom))), attributes)

@@ -45,6 +45,34 @@ local frame, hooked, target, px, py, captures = 0, nil, 1, nil, nil, 0
 local index = assert(io.open(dir .. "/frames.csv", "wb"))
 index:write("frame,capture,scroll_x,scroll_y,raster\n")
 
+-- Reactive keys in a script step: "auto" runs right and jumps when a live object is 12 to 48
+-- pixels ahead (so it stomps instead of walking into it), "firing" taps B, and "star" keeps the
+-- star timer full. They only press buttons or hold the game's own star counter; every object and
+-- Mario state is then reached by the game's code.
+-- SM_START="x,y" puts Mario at that pixel position once, just before the script starts, so a
+-- scripted scene can begin next to the thing it needs (a slope, a vine). Position only.
+local start_x, start_y = (os.getenv("SM_START") or ""):match("^(%d+),(%d+)$")
+local jump_left = 0
+local function react(keys, names, at)
+    if names.firing and at % 10 < 3 then keys.b = true end
+    if names.star then write(0x553, 0xFF) end
+    if not names.auto then return end
+    keys.right = true
+    if jump_left > 0 then
+        keys.a = true; jump_left = jump_left - 1
+        return
+    end
+    if read(0xD8) ~= 0 then return end
+    local mario = read(0x75) * 256 + read(0x90)
+    local STATE_AT, IDS_AT = tonumber(os.getenv("SM_OBJECT_STATE")), tonumber(os.getenv("SM_OBJECT_IDS"))
+    for i = 0, 7 do
+        if read(STATE_AT + i) == 2 and read(IDS_AT + i) ~= 0 then
+            local dx = read(0x76 + i) * 256 + read(0x91 + i) - mario
+            if dx > 12 and dx < 48 then jump_left = 14; keys.a = true; return end
+        end
+    end
+end
+
 local presses = { {200, 6, "start"}, {300, 6, "start"}, {620, 4, "right"},
                   {700, 4, "right"}, {780, 4, "up"}, {860, 6, "a"} }
 emu.addEventCallback(function()
@@ -53,11 +81,18 @@ emu.addEventCallback(function()
     for _, p in ipairs(presses) do
         if frame >= p[1] and frame < p[1] + p[2] then keys[p[3]] = true end
     end
+    if start_x and hooked and frame == hooked + 148 then
+        local x, y = tonumber(start_x), tonumber(start_y)
+        write(0x90, x); write(0x75, x >> 8); write(0xA2, y); write(0x87, y >> 8)
+        write(0xBD, 0); write(0xCF, 0)
+    end
     if #script > 0 and hooked and frame >= hooked + 150 then
         local at = hooked + 150
         for _, step in ipairs(script) do
             if frame >= at and frame < at + step[1] then
-                for key in step[2]:gmatch("%a+") do keys[key] = true end
+                local names = {}
+                for key in step[2]:gmatch("%a+") do keys[key] = true; names[key] = true end
+                react(keys, names, frame - at)
             end
             at = at + step[1]
         end
@@ -142,7 +177,7 @@ end
 
 -- Optional sprite log (SM_SPRITES=1): every SM_SPRITE_EVERY frames, record the hardware sprites on
 -- screen, their palettes and banks, and which game routine or object slot wrote each one.
-local sprite_log, sprite_every, screen_every, slot_log
+local sprite_log, sprite_every, screen_every, slot_log, player_log
 if os.getenv("SM_SPRITES") then
     sprite_log = assert(io.open(dir .. "/sprites.bin", "wb"))
     sprite_every, screen_every = number("SM_SPRITE_EVERY"), number("SM_SCREEN_EVERY")
@@ -164,6 +199,15 @@ if os.getenv("SM_SPRITES") then
             row[#row + 1] = table.concat(cells, " ")
         end
         slot_log:write(table.concat(row, ","), "\n")
+    end, emu.eventType.endFrame)
+    -- Mario's display frame (Player_Frame) and suit every frame: names the pose Player_Draw wrote.
+    local PFRAME, PSUIT = number("SM_PLAYER_FRAME"), number("SM_PLAYER_SUIT")
+    player_log = assert(io.open(dir .. "/player.csv", "wb"))
+    player_log:write("frame,player_frame,suit\n")
+    emu.addEventCallback(function()
+        if hooked and frame > hooked + 90 then
+            player_log:write(frame, ",", read(PFRAME), ",", read(PSUIT), "\n")
+        end
     end, emu.eventType.endFrame)
     local in_loop = false
     emu.addMemoryCallback(function() in_loop = true end, emu.callbackType.exec, LOOP)
@@ -225,6 +269,7 @@ local function finish(reason)
     index:close()
     if sprite_log then sprite_log:close() end
     if slot_log then slot_log:close() end
+    if player_log then player_log:close() end
     save("done.txt", reason .. " frames=" .. frame .. " captures=" .. captures .. "\n")
     emu.stop(0)
 end
