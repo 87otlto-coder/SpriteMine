@@ -463,10 +463,13 @@ playfield pixels equal on the two screens with little Mario, water and coin over
 coins and Mario in view (those pixels are not separated from sprites). Terrain is therefore plausible but not yet verified
 tile by tile for this level.
 
-**Castle, World 1 fortress (`W10FL`, tileset 2), tried for comparison.** 9 of 12 entries spawned (7 Podoboos, a Dry Bones
-and the Boom-Boom boss). The three Roto-Discs did not spawn with this method (their pivot and discs are not a single
-object at the decoded position), so they are missing; Podoboo, Dry Bones and Boom-Boom behaviour was not compared with
-a real run. The terrain colours have not been checked against the emulator for this level.
+**Castle, World 1 fortress (`W10FL`, tileset 2), tried for comparison.** All 12 entries spawn (7 Podoboos, 3 Roto-Discs,
+a Dry Bones and the Boom-Boom boss). The first version missed the three Roto-Discs: the object is the disc, which starts up
+to a radius away from the decoded pivot position, so it was not matched to its entry; matching now allows 96 px for them.
+What moves is the game's own code (Podoboos jumping out of the lava, discs orbiting, Dry Bones walking, Boom-Boom hopping)
+and the lava animates by the background pages; only one disc per entry is drawn, as the entry produces one object here. The
+motion is small on a 2,800 px wide image, so the GIF looks nearly still when scaled down. Behaviour was not compared with a
+real run, and the terrain colours have not been checked against the emulator for this level.
 
 **World 1-2 (`W102L`, hills), a first try that was not underground.** 13 of 16 entries spawned; the three pipe Goomba
 generators (`CFIRE_GOOMBAPIPE_R`) are generators, not enemies, and have no instance.

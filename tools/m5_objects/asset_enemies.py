@@ -49,6 +49,8 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
     m, L = game.m, labels
     ex, ey = entry["x"] * 16, entry["y"] * 16
     state = {"slot": None, "snap": None}
+    # A Roto-Disc is placed at its pivot but the object is the disc, which starts a radius away from it
+    reach = (96, 96) if entry["id"] in (90, 91) else (16, 32)
 
     def before(slot: int):
         if state["slot"] is not None and slot != state["slot"]:
@@ -61,7 +63,7 @@ def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
         st, ident = m.read(L["Objects_State"] + slot), m.read(L["Level_ObjectID"] + slot)
         x = m.read(L["Objects_XHi"] + slot) << 8 | m.read(L["Objects_X"] + slot)
         y = m.read(L["Objects_YHi"] + slot) << 8 | m.read(L["Objects_Y"] + slot)
-        if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= 16 and abs(y - ey) <= 32:
+        if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= reach[0] and abs(y - ey) <= reach[1]:
             state["slot"] = slot
         if slot == state["slot"]:
             state["snap"] = (st, ident, x, y,
