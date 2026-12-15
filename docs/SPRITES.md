@@ -15,12 +15,20 @@ headless MesenCE and rebuilding what it draws from the ROM's own tiles.
 - **Staged runs** put one object type on World 1-1's first screen through an object list in spare RAM
   and let the game's own spawn and draw code run. They show what an object draws, not where the game
   places it. This captured Hammer Bro and the ceiling Podoboo, which never spawned in the sweeps.
-- **Forced states.** For 23 enemy types, copies were put into shelled, kicked, killed, squashed and
-  poof-death object states after they spawn. This did not work as a source of poses: forcing the
-  state does not set the matching animation frame, so the game drew leftover or foreign pieces (a
-  Goomba as a Bullet Bill shape, a second figure beside a Bro, a Bob-omb as an orange burst).
-  Poses seen only after a forced state are therefore not shown (32 poses); a pose that was also
-  seen in play stays, and its `object_states_forced` shows the forced sightings.
+- **Played scenes.** For 23 enemy types, four copies are staged in World 1-1 and Mario plays against
+  them four ways (small Mario stomping, fire Mario shooting, raccoon Mario with the tail, big Mario
+  with a star). Reactive keys in the harness (`auto` jumps when an object is 12 to 48 pixels ahead,
+  `firing` taps B, `star` keeps the star timer full) only press buttons or fill the star counter;
+  the game's own code then moves each object into stomped, shelled, kicked or killed states. No
+  object state is written by the harness. (An earlier attempt that wrote the state directly drew
+  leftover pieces and was dropped.)
+- **Mario scenes.** Each of the seven suits climbs a staged vine and slides down the first slope of
+  World 1-2 (Mario is put at a start position next to it; position only). Small Mario walks into a
+  Goomba (death) and Tanooki Mario crouches and presses B (statue).
+- **Mario's frame numbers.** Every frame the harness logs `Player_Frame`. Each Mario pose lists the
+  values seen with it (`mario_frames` in `catalogue.json`) and the names the reference gives that
+  value (`PF_STATUE` is $1E, `PF_CLIMB_SMALL` $4A, `PF_SLIDE_SMALL` $33, `PF_DIE` $4B). The game reuses
+  numbers across suits and many are offsets from a `_BASE` name, so names are candidates.
 - Each sprite is rebuilt from CHR ROM tiles. On sampled frames the rebuilt pixels are compared
   with the emulator's screen.
 - Sprites written by one object in one frame form a **pose**. Poses that look the same are stored
@@ -40,7 +48,7 @@ The game often shows less than an object's art. These frames are not listed as p
   but rare small pose.
 - **Seen once or twice and never compared with the screen.** These are most often an object
   caught half drawn between two poses (Bowser's sixth pose was one). They are counted
-  (`poses_not_shown`, 3,530) and not shown. This can also hide a real but very rare pose.
+  (`poses_not_shown`) and not shown. This can also hide a real but very rare pose.
 - **Score popups.** Several popups share one routine and overlap, so one popup per pose cannot be
   separated. The `Score_` routines are not shown (87 poses).
 - **Another object's tiles loaded.** Two objects in one screen can need different tile banks, and
@@ -70,23 +78,20 @@ Open `index.html` in the output folder to browse the sheets; `catalogue.json` li
 with its CHR offsets, colours and the run and frame where it was first seen. `--only W101L player`
 limits the run. All outputs are game data and stay private.
 
-## Measured result, 2026-12-15 (every-frame build)
+## Measured result, 2026-12-15 (hit states and Mario scenes build)
 
 | Measure | Result |
 | --- | --- |
-| Emulator runs | 291, none failed |
-| Frames recorded / checked against the screen | 563,330 / 23,580 |
-| Rebuilt sprite pixels equal to the screen | 7,936,477 / 7,936,477 |
+| Emulator runs | 376, none failed |
+| Frames recorded / checked against the screen | 620,408 / see sprites.json |
+| Rebuilt sprite pixels equal to the screen | 9,368,906 / 9,368,906 |
 | Object ids placed in built level maps | 147 |
 | Of those, captured | 110 |
-| Ids captured that no list places (spawned during play) | 16 |
-| Mario suits captured | 7 of 7, on land and in water |
-| Poses shown | 2,069 (3,530 single sightings, 32 forced-only poses and 87 score-popup poses not shown) |
-| Poses set apart because another object's tiles were loaded | 2 |
-| Partial poses left out by the rare-piece rule | 21 |
-| Listed poses seen on a compared frame | 1,062 (none with a wrong pixel) |
-| Owners with an exported animation (GIF and APNG) | 138 |
-| CHR tiles used by a captured sprite | in `sprites.json` (of 8,192; the total includes background tiles) |
+| Poses shown | 2,457 (4,457 single sightings and 89 score-popup poses not shown) |
+| Listed poses seen on a compared frame | 1,286 (none with a wrong pixel) |
+| Natural object states seen on shown poses | normal 1,743, killed 91, shelled 21, kicked 18, squashed 2 |
+| Mario poses shown by suit | small 20, big 26, fire 32, raccoon 40, frog 21, tanooki 31, hammer 26 |
+| Mario display frames reached | statue $1E, climb $4A (small) and $28 (frog) and $2C (big suits), slide $33 (small) and $31, death $4B |
 
 The pixel check covers the front-most sprite pixels only. Sprites behind the background and,
 in split-screen levels, lines from 161 down are not compared. Poses never seen on a compared
@@ -106,13 +111,21 @@ complete or meant to look that way; the rules above are what guard against that.
 
 ## Not covered
 
-- 37 placed object ids were not captured (list in the report's `sprites.json`). The cannon-fire
-  ids (BC to D0) are handled by the game's separate cannon-fire arrays, never an object slot
-  (read from the disassembly, and no run showed one in a slot). Others (07, 08, 25, 2E, 65, 66,
-  AB) ran in a slot in some run but wrote no sprites; B4, B5, B6, B8, BA, BB, D3 to D6 never
-  occupied a slot. Whether each draws nothing of its own is not verified.
-- Stomped, kicked, killed and squashed poses exist only where they happened in play; forced ones
-  are not shown (see above).
+- 37 placed object ids were not captured. `uncaptured_object_evidence` in the report's
+  `sprites.json` gives, for each, whether it ever ran in an object slot, whether its init and
+  normal routines can reach a drawing routine in the reference (`draw_reach.py`, which follows
+  every jump, branch, call and word table, so it over-approximates), and where the code mentions
+  its constant. Result: 07 Warp Hide, 25 Pipeway Controller and 65 and 66 Water Current cannot
+  reach any drawing routine, so they draw nothing of their own (static evidence, and they ran
+  without sprites). 08 P-Switch Door and 2E Invisible Lift can reach drawing routines but ran
+  and drew nothing in these runs: not shown to draw nothing. The other 31 (cannon-fire and event
+  ids, AB, D3 to D6 and so on) are not in the object tables at all; they never ran in a slot, and
+  the references show the game handling them elsewhere. Whether those draw anything through
+  other code is not established.
+- Stomped, shelled, kicked and killed poses are those the game reached in play (counts above).
+  Squashed poses are rare (2): the stomped Goomba's squashed state lasts only a few frames.
+- Kuribo's shoe was not reached: the Goomba-in-shoe object was staged and Mario jumped on or
+  around it, but the game never put Mario in the shoe in these scripts.
 - Objects whose poses come from disjoint 4 KiB CHR regions are split into numbered tile sets: the
   same object id drawn from different tiles in different levels. The green and black Cheep fish are
   one id ($77, named Spike Cheep in the disassembly), not two objects.
@@ -122,15 +135,13 @@ complete or meant to look that way; the rules above are what guard against that.
 - World map sprites are only those the runs happened to pass.
 - Animations are **captured sequences**: consecutive frames of one object slot (or routine) in one
   run, with the number of game frames each pose stayed (60.0988 frames per second). They are not
-  the game's own animation tables and may start or end mid-cycle. Sequences with a forced state
-  are marked and ranked last. Frames are anchored bottom-centre only, so objects that move their
+  the game's own animation tables and may start or end mid-cycle. Frames are anchored bottom-centre only, so objects that move their
   hitbox relative to their art may jitter. GIF delays are rounded to centiseconds.
-- Staged runs and forced states show what the game draws, not natural play.
+- Staged runs and position starts show what the game draws, not where it places things.
 
 ## Exports
 
 `animations/<owner>.gif` and `.png` (APNG, exact millisecond timing, transparent) hold the best
 captured sequence per owner. `catalogue.json` gives, per owner, up to three sequences (`animations`:
-pose index, game frames, object state, forced or not) and, per pose, `sheet_rect`: the
-`[x, y, width, height]` of the pose on the owner's sheet PNG, and `sheet_rect` of its mirrored
-facing is in the sheet layout order (first facing row, second facing row).
+pose index, game frames, object state) and, per pose, `sheet_rect`: the
+`[x, y, width, height]` of the pose on the owner's sheet PNG (a mirrored facing has its own rectangle).
