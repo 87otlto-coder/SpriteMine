@@ -405,3 +405,9 @@ frame counter from the capture and the camera following it, until the game remov
 spawns it again. Enemies the capture shows killed or changed are not continued, and a continued enemy that Mario would have
 met ends where the game's collision code changes its state (Mario's own code is not run). This replaces the edge puffs for
 this view. The report lists each entry (`persisting_enemies`).
+
+Piranha plants in that view (`persist.py`) are not held back: before the capture spawns them, between sightings and after the
+last one they keep to their own cycle, run by the game's routine with Mario treated as standing 100 pixels away (the plants
+hide when he is on the pipe). Before the first sighting the cycle is a loop taken from a few frames after the plant spawned
+and wrapped at a point with the same height and direction (303, 141 and 237 frames for the three plants); the game's cycle is
+not exactly periodic, so this is authored. Sprite palette bits are taken from what the capture drew each tile with.

@@ -27,6 +27,8 @@ import enemy_check as ec  # noqa: E402
 from spritemine import cpu6502, object_check as oc  # noqa: E402
 
 CARD = 65
+PLANTS = {160, 164, 166}            # piranha plants: they keep to their cycle wherever Mario is
+CYCLE_KEY = ("Objects_YHi", "Objects_Y", "Objects_DetStat", "Objects_Var5")
 
 
 class Layers:
@@ -36,8 +38,10 @@ class Layers:
         self.by_frame: dict[int, list] = {}
         self.report: list[dict] = []
 
-    def add(self, frame: int, oam: bytes, banks: bytes, cx: int, cy: int) -> None:
-        self.by_frame.setdefault(frame, []).append((oam, banks, cx, cy))
+    def add(self, frame: int, oam: bytes, banks: bytes, cx: int, cy: int, palette_frame: int) -> None:
+        """``palette_frame``: the captured frame whose palette colours the sprite (the one the enemy first appeared on:
+        the game loads an enemy's palette when it spawns, so earlier frames still hold another colour set)."""
+        self.by_frame.setdefault(frame, []).append((oam, banks, cx, cy, palette_frame))
 
 
 class Runner:
@@ -83,7 +87,7 @@ class Runner:
             return None
         return self._snapshot(slot, cx)
 
-    def carry_on(self, start: int, slot: int, stop: int):
+    def carry_on(self, start: int, slot: int, stop: int, far_mario: bool = False, keys: list | None = None):
         """Frames after ``start`` (until ``stop`` or the game removes the enemy): (frame, oam, banks, cx, cy)."""
         L = self.L
         out = []
@@ -98,8 +102,12 @@ class Runner:
                 break
             for name in ("Counter_1", "Counter_7to0", "Player_HaltGame"):
                 m.ram[L[name]] = nxt[L[name]]
-            for name, value in (("Player_X", row.mario_x & 0xFF), ("Player_XHi", row.mario_x >> 8),
-                                ("Player_Y", row.mario_y & 0xFF), ("Player_YHi", row.mario_y >> 8)):
+            mx, my = row.mario_x, row.mario_y
+            if far_mario:                       # plants cycle as if Mario were standing a little way off
+                ox = m.ram[L["Objects_XHi"] + slot] << 8 | m.ram[L["Objects_X"] + slot]
+                mx = ox + 100 if ox + 100 < self.width - 16 else ox - 100     # near enough to matter, not on the pipe
+            for name, value in (("Player_X", mx & 0xFF), ("Player_XHi", mx >> 8),
+                                ("Player_Y", my & 0xFF), ("Player_YHi", my >> 8)):
                 m.ram[L[name]] = value
             for i in range(256):
                 m.ram[L["Sprite_RAM"] + i] = 0xF8 if i % 4 == 0 else 0
@@ -112,11 +120,36 @@ class Runner:
                 break
             oam, banks, _ = self._snapshot(slot, cx)
             out.append((frame, oam, banks, cx, row.camera_y))
+            if keys is not None:
+                keys.append(tuple(m.ram[L[n] + slot] for n in CYCLE_KEY))
         return out
 
 
+def palette_by_tile(records: dict, slot: int, frames: range) -> dict:
+    """tile -> palette select the capture used for this slot's sprites (the most common one)."""
+    from collections import Counter, defaultdict
+    seen: dict = defaultdict(Counter)
+    for f in frames:
+        r = records.get(f)
+        if r is None:
+            continue
+        for i in range(64):
+            if r.oam[4 * i] < 0xEF and r.owners[i][0] == slot:
+                seen[r.oam[4 * i + 1]][r.oam[4 * i + 2] & 3] += 1
+    return {t: c.most_common(1)[0][0] for t, c in seen.items()}
+
+
+def recolour(oam: bytes, mapping: dict) -> bytes:
+    out = bytearray(oam)
+    for k in range(64):
+        t = out[4 * k + 1]
+        if out[4 * k] < 0xEF and t in mapping:
+            out[4 * k + 2] = (out[4 * k + 2] & ~3) | mapping[t]
+    return bytes(out)
+
+
 def build(worker, level: dict, capture: Path, rows: list, first: int, last: int, labels: dict, offsets: dict,
-          snapshots: list, width: int) -> Layers:
+          snapshots: list, width: int, records: dict) -> Layers:
     ram = ec.read_ram_log(capture / "ram.bin")
     by_frame = {r.frame: r for r in rows}
     runner = Runner(worker, labels, offsets, snapshots, ram, by_frame, width)
@@ -129,16 +162,46 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
         if entry["id"] not in ec.ROUTINES or not found:
             continue
         found = sorted(found, key=lambda i: i.first_frame)
+        pal = found[0].normal_frame or found[0].first_frame
         note = {"entry": index, "object": entry.get("name"), "idle_until": None, "continued": [], "ended_by": None}
+        plant = entry["id"] in PLANTS
+        # The plants' palette bits differ in a rerun from a mid-cycle state (the draw routine reads state this tool does
+        # not carry); keep the palette the capture itself drew each tile with.
+        recolour_map = palette_by_tile(records, found[0].slot, range(found[0].first_frame, found[0].first_frame + 400)) \
+            if plant else {}
+        if plant:
+            # Idle plants cycle like living ones: run the cycle from the first captured frame and repeat it backwards.
+            # a little after it spawned: the first frames still carry the spawn-time palette bits
+            start = min(found[0].last_frame - 1, (found[0].normal_frame or found[0].first_frame) + 30)
+            keys: list = []
+            cycle = runner.carry_on(start, found[0].slot, min(last, start + 900), far_mario=True, keys=keys)
+            if cycle:
+                ys = [k[1] for k in keys]
+                sign = lambda v: (v > 0) - (v < 0)
+                period = next((j for j in range(100, len(keys) - 2)
+                               if abs(ys[j] - ys[0]) <= 1 and sign(ys[j + 1] - ys[j]) == sign(ys[1] - ys[0])
+                               and keys[j][2] == keys[0][2]),
+                              len(cycle))     # same height, same direction, same state: the cycle can wrap here
+                for f in range(first, found[0].first_frame):
+                    _, oam, banks, cx, cy = cycle[(f - start - 1) % period]
+                    layers.add(f, recolour(oam, recolour_map) if plant else oam, banks, cx, cy, pal)
+                note["idle_until"] = found[0].first_frame
+                note["cycle_frames"] = period
+                note["attrs_seen"] = sorted({cycle[i][1][4 * k + 2] for i in range(0, len(cycle), 7) for k in range(64) if cycle[i][1][4 * k] < 0xEF})
+                note["tiles_seen"] = sorted({cycle[i][1][4 * k + 1] for i in range(0, len(cycle), 7) for k in range(64) if cycle[i][1][4 * k] < 0xEF})
+                note["y_trace_every_10"] = [k[1] for k in keys[:400:10]]
+                note["var5_trace_every_10"] = [k[3] for k in keys[:400:10]]
         pose = None
         for f in range(found[0].normal_frame or found[0].first_frame, found[0].first_frame + 40):
+            if plant:
+                break
             pose = runner.pose(f, found[0].slot)
             if pose:
                 break
         if pose:
             oam, banks, cx = pose
             for f in range(first, found[0].first_frame):
-                layers.add(f, oam, banks, cx, 239)
+                layers.add(f, oam, banks, cx, 239, pal)
             note["idle_until"] = found[0].first_frame
         for n, inst in enumerate(found):
             nxt_row = by_frame.get(inst.last_frame + 1)
@@ -149,9 +212,9 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
                 note["ended_by"] = "replaced by another object"
                 break
             stop = found[n + 1].first_frame if n + 1 < len(found) else last + 1
-            frames = runner.carry_on(inst.last_frame, inst.slot, stop)
+            frames = runner.carry_on(inst.last_frame, inst.slot, stop, far_mario=plant)
             for frame, oam, banks, cx, cy in frames:
-                layers.add(frame, oam, banks, cx, cy)
+                layers.add(frame, recolour(oam, recolour_map) if plant else oam, banks, cx, cy, pal)
             note["continued"].append({"from": inst.last_frame, "frames": len(frames),
                                       "ended": "removed by the game" if frames and frames[-1][0] + 1 < stop else
                                                ("spawned again by the capture" if n + 1 < len(found) else "end of run")})

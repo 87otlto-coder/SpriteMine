@@ -309,6 +309,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
         records = [r for r in sp.parse((capture / "sprites.bin").read_bytes())
                    if first <= r.frame <= last and r.frame in by_frame]
         picked = records[::step]
+        by_record = {r.frame: r for r in records}
         size = terrain.at(records[0].frame, records[0].banks).size
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
@@ -325,7 +326,7 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
                 for rec in csv.DictReader(handle):
                     snaps.append((int(rec["frame"]), (capture / f"{rec['capture']}_sram.bin").read_bytes()))
             layers = persist_mod.build(worker, level, capture, rows, first, last, labels, worker.assembly.label_offsets,
-                                       snaps, size[0])
+                                       snaps, size[0], by_record)
         totals = {"sprite_pixels": 0, "sprite_equal": 0, "terrain_pixels": 0, "terrain_equal": 0}
         compared = 0
         poses: dict = {}
@@ -338,8 +339,8 @@ def run(rom_path: Path, levels: Path, library: Path, capture: Path, output: Path
             if view == "panorama":
                 image = base.copy()
                 if layers:
-                    for oam, banks, lx, ly in layers.by_frame.get(record.frame, []):
-                        under = SimpleNamespace(oam=oam, banks=banks, palette=record.palette)
+                    for oam, banks, lx, ly, pf in layers.by_frame.get(record.frame, []):
+                        under = SimpleNamespace(oam=oam, banks=banks, palette=by_record.get(pf, record).palette)
                         draw(image, under, won_pixels(under, worker.rom.chr, lambda r, i: True, False), rgb, (lx, ly))
                 shown, shift = driven(record, simulated, by_frame) if drive else (record, 0)
                 largest["shift"] = max(largest["shift"], shift)
