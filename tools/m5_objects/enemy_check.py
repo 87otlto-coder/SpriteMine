@@ -109,9 +109,11 @@ class Stepper:
             m.call(self.state_action)
 
 
-def rollout(stepper: Stepper, labels: dict, ram: dict, frames: list) -> dict:
+def rollout(stepper: Stepper, labels: dict, ram: dict, frames: list, positions: dict | None = None) -> dict:
     """Free-run each enemy from its first normal-state frame: the object's own fields are carried from the
-    simulation, everything else (Mario, scroll, other objects, tiles) is replayed from the capture."""
+    simulation, everything else (Mario, scroll, other objects, tiles) is replayed from the capture. No
+    resynchronisation: an error stays in the simulation (the first divergence is reported).
+    If ``positions`` is given it receives {frame: {slot: [x, y]}} of the simulated positions."""
     state_at, ident_at = labels["Level_ObjectID"], labels["Objects_State"]
     ident_at, state_at = labels["Level_ObjectID"], labels["Objects_State"]
     spawn_at = labels["Objects_SpawnIdx"]
@@ -154,8 +156,10 @@ def rollout(stepper: Stepper, labels: dict, ram: dict, frames: list) -> dict:
             live["max_error_px"] = max(live["max_error_px"], error)
             if error and live["first_divergence"] is None:
                 live["first_divergence"] = frame - live["start"]
-            if error:                       # resynchronise: report each divergence once, keep the recorded state
-                live["carry"] = {n: after[labels[n] + slot] for n in FIELDS}
+            if positions is not None:
+                positions.setdefault(following, {})[slot] = [
+                    m.ram[labels["Objects_XHi"] + slot] << 8 | m.ram[labels["Objects_X"] + slot],
+                    m.ram[labels["Objects_YHi"] + slot] << 8 | m.ram[labels["Objects_Y"] + slot]]
         if live is not None:
             out.setdefault(live["key"][0], []).append(finish(live))
     return out
@@ -169,12 +173,13 @@ def finish(live: dict) -> dict:
 
 
 def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe: Path, rgb_profile: Path,
-        capture: Path | None) -> dict:
+        capture: Path | None, star: bool = True) -> dict:
     if report.exists():
         raise FileExistsError(f"Refusing to overwrite: {report}")
     worker = sprite_run.Worker(rom_path, work, files, exe, rgb_profile)
     labels = {**worker.assembly.constants, **worker.assembly.labels}
     offsets = worker.assembly.label_offsets
+    capture_given = capture
     if capture is None:
         if work.exists():
             raise FileExistsError(f"Refusing to overwrite: {work}")
@@ -183,7 +188,8 @@ def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe
         level_json = next(p for p in sorted(levels.glob("world*/*.json"))
                           if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
         level = json.loads(level_json.read_text("utf-8"))
-        capture = w11.capture_run(worker, level_json, level, work, ram_log=True)
+        capture = w11.capture_run(worker, level_json, level, work, ram_log=True,
+                                  script=w11.SCRIPT if star else w11.SCRIPT_NO_STAR)
     rows = oc.parse_rows((capture / "objects.csv").read_text())
     ram = read_ram_log(capture / "ram.bin")
     # All of WRAM (0x6000 to 0x7FFF) at the level load and every 150 frames: tile memory, the tile attribute
@@ -238,7 +244,8 @@ def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe
                     c["differs_" + n] += 1
                 if len(examples.setdefault(ident, [])) < 6 and any(n in diff for n in POSITION):
                     examples[ident].append({"frame": frame, "slot": s, "diff": diff})
-    rollouts = rollout(stepper, labels, ram, frames)
+    simulated: dict = {}
+    rollouts = rollout(stepper, labels, ram, frames, simulated)
     result = {}
     for ident, c in sorted(stats.items()):
         tested = c["moves_tested"]
@@ -253,9 +260,11 @@ def run(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe
     summary = {"schema": 1, "level": w11.LEVEL, "tool_git_commit": inventory.tool_commit(),
                "method": "the game's object loop body executed from the ROM on spritemine.cpu6502, one frame at a time, "
                          "from the RAM captured at the end of the previous frame; compared with the next frame's RAM",
+               "input_script": (w11.SCRIPT if star else w11.SCRIPT_NO_STAR) if capture_given is None else "reused capture",
                "frames_with_ram": len(ram), "capture": str(capture), "per_object": result,
                "cpu_error_example": examples.get("cpu_error")}
     report.mkdir(parents=True)
+    (report / "sim_positions.json").write_text(json.dumps(simulated, separators=(",", ":")), "utf-8")
     (report / "enemy_check.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
     return summary
 
@@ -268,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("report", type=Path, help="New private directory for enemy_check.json")
     p.add_argument("--mesen", type=Path, required=True)
     p.add_argument("--rgb-profile", type=Path, required=True)
+    p.add_argument("--no-star", action="store_true", help="Make the run without star power (the default has it)")
     p.add_argument("--capture", type=Path, help="Reuse a w101_natural folder that holds ram.bin")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
@@ -276,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
-                      a.rgb_profile, a.capture)
+                      a.rgb_profile, a.capture, not a.no_star)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"enemy_check: {exc}", file=sys.stderr)
         return 2
