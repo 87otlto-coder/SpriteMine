@@ -17,6 +17,12 @@ local RANDOM = number("SM_RANDOM")           -- RandomN
 local PSWITCH = number("SM_PSWITCH")         -- Level_PSwitchCnt
 local RASTER = number("SM_RASTER")           -- Raster_Effect, the split-screen mode
 local seeded = false
+-- Scripted play (SM_INPUT="frames:key+key;...") replaces the drag; SM_SUIT picks Mario's suit.
+local script, suit, queue_suit = {}, nil, nil
+for count, keys in (os.getenv("SM_INPUT") or ""):gmatch("(%d+):([^;]*)") do
+    script[#script + 1] = { tonumber(count), keys }
+end
+if #script > 0 then suit, queue_suit = number("SM_SUIT"), number("SM_QUEUE_SUIT") end
 local waypoints = {}
 for x, y in assert(os.getenv("SM_PATH")):gmatch("(%-?%d+),(%-?%d+)") do
     waypoints[#waypoints + 1] = { tonumber(x), tonumber(y) }
@@ -38,6 +44,16 @@ emu.addEventCallback(function()
     for name in pairs(keys) do keys[name] = false end
     for _, p in ipairs(presses) do
         if frame >= p[1] and frame < p[1] + p[2] then keys[p[3]] = true end
+    end
+    if #script > 0 and hooked and frame >= hooked + 150 then
+        local at = hooked + 150
+        for _, step in ipairs(script) do
+            if frame >= at and frame < at + step[1] then
+                for key in step[2]:gmatch("%a+") do keys[key] = true end
+            end
+            at = at + step[1]
+        end
+        if frame >= at then finished_script = true end
     end
     emu.setInput(keys, 0)
 end, emu.eventType.inputPolled)
@@ -95,8 +111,72 @@ local function screen()
     return table.concat(t)
 end
 
+-- Optional sprite log (SM_SPRITES=1): every SM_SPRITE_EVERY frames, record the hardware sprites on
+-- screen, their palettes and banks, and which game routine or object slot wrote each one.
+local sprite_log, sprite_every, screen_every
+if os.getenv("SM_SPRITES") then
+    sprite_log = assert(io.open(dir .. "/sprites.bin", "wb"))
+    sprite_every, screen_every = number("SM_SPRITE_EVERY"), number("SM_SCREEN_EVERY")
+    local LOOP, LOOP_END = number("SM_OBJECT_LOOP"), number("SM_OBJECT_LOOP_END")
+    local SLOT, IDS = number("SM_SLOT"), number("SM_OBJECT_IDS")
+    local BANKS = number("SM_BANKS")             -- PatTable_BankSel
+    local HIDE_X, HIDE_Y = number("SM_HVIS"), number("SM_VVIS")  -- Objects_SprHVis, Objects_SprVVis
+    local in_loop = false
+    emu.addMemoryCallback(function() in_loop = true end, emu.callbackType.exec, LOOP)
+    emu.addMemoryCallback(function() in_loop = false end, emu.callbackType.exec, LOOP_END)
+
+    local building, shown = {}, {}
+    -- Sprite entries written since the last copy, and object slots whose entries were written over.
+    local wrote, damaged = {}, {}
+    -- The tile byte of each 4-byte sprite entry identifies who drew it.
+    emu.addMemoryCallback(function(address)
+        if not hooked then return end
+        local index = (address - 0x200) // 4
+        if address % 4 ~= 1 then return end
+        local pc = emu.getState()["cpu.pc"]
+        local rom = emu.convertAddress(pc, ram, emu.cpuType.nes)
+        local slot, ident = 0xFF, 0xFF
+        if in_loop then
+            slot = read(SLOT)
+            if slot < 8 then ident = read(IDS + slot) end
+        end
+        local where = rom and rom.address or 0
+        if wrote[index] and wrote[index] < 8 and wrote[index] ~= slot then damaged[wrote[index]] = true end
+        wrote[index] = slot
+        building[index] = string.pack("<BBI4", slot, ident, where)
+    end, emu.callbackType.write, 0x200, 0x2FF)
+
+    -- The sprite buffer is copied to the PPU here; keep the matching owners and banks.
+    emu.addMemoryCallback(function()
+        if not hooked then return end
+        local t = {}
+        for i = 0, 63 do t[#t + 1] = building[i] or string.pack("<BBI4", 0xFF, 0xFF, 0) end
+        local banks = {}
+        for i = 0, 5 do banks[#banks + 1] = string.char(read(BANKS + i)) end
+        -- The game's own flags for object columns or rows that are off screen and not drawn.
+        local clipped = {}
+        for i = 0, 7 do
+            local off_screen = (read(HIDE_X + i) ~= 0 or read(HIDE_Y + i) ~= 0) and 1 or 0
+            clipped[#clipped + 1] = string.char(off_screen | (damaged[i] and 2 or 0))
+        end
+        wrote, damaged = {}, {}
+        shown = { owners = table.concat(t), banks = table.concat(banks), clipped = table.concat(clipped) }
+    end, emu.callbackType.write, 0x4014)
+
+    emu.addEventCallback(function()
+        if not hooked or frame <= hooked + 90 or not shown.owners then return end
+        local with_screen = (frame - hooked) % screen_every == 0
+        if (frame - hooked) % sprite_every ~= 0 and not with_screen then return end
+        sprite_log:write(string.pack("<I4B", frame, with_screen and 1 or 0),
+            block(emu.memType.nesSpriteRam, 0, 256), block(emu.memType.nesPaletteRam, 0, 32),
+            shown.banks, string.char(read(RASTER)), shown.clipped, shown.owners)
+        if with_screen then sprite_log:write(screen()) end
+    end, emu.eventType.endFrame)
+end
+
 local function finish(reason)
     index:close()
+    if sprite_log then sprite_log:close() end
     save("done.txt", reason .. " frames=" .. frame .. " captures=" .. captures .. "\n")
     emu.stop(0)
 end
@@ -108,6 +188,10 @@ end
 
 emu.addEventCallback(function()
     if not hooked or frame < hooked + 90 then return end
+    if #script > 0 then
+        if suit > 0 and frame == hooked + 90 then write(queue_suit, suit + 1) end
+        return
+    end
     if px == nil then
         px = read(0x75) * 256 + read(0x90)
         py = read(0x87) * 256 + read(0xA2)
@@ -141,6 +225,7 @@ emu.addEventCallback(function()
         index:write(string.format("%d,%s,%d,%d,%d\n", frame, name,
             read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC), read(RASTER)))
     end
+    if finished_script then finish("path complete") end
     if px ~= nil and target == #waypoints and px == waypoints[target][1] and py == waypoints[target][2] then
         finished_at = finished_at or frame
         if frame >= finished_at + 2 * every then finish("path complete") end

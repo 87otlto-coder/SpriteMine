@@ -7,6 +7,8 @@ Scope: SMB3 US PRG1 / Revision A only. Headless CLI and the browser asset librar
 
 **Package 2 status (2026-12-13):** implemented as `spritemine.inventory`; see [INVENTORY.md](INVENTORY.md) for the method and measured counts. Awaiting Jason's acceptance. The report is not yet shown inside the browser library (package 8).
 
+**Package 4 status (2026-12-14):** first sprite capture via `tools/m4_sprites`; see [SPRITES.md](SPRITES.md) for counts and gaps. CHR pages are not yet grouped by use from these captures. Awaiting Jason's acceptance.
+
 **Package 6 status (2026-12-13):** headless terrain maps for all 221 pointer-reached level blocks via `spritemine.level_build`; see [LEVELS.md](LEVELS.md). Every built map is compared with MesenCE (tile memory and sampled frames); unseen cells and other limits are listed there. Awaiting Jason's acceptance.
 
 ## Evidence labels
