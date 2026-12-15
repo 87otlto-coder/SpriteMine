@@ -384,3 +384,10 @@ The Mario replay panorama (`world11_playback.py --view panorama --all-sprites`) 
 game spawned or despawned a walking enemy at the edge of its 256 pixel view (25 such events in this run), the library's
 `SObj_Poof` is drawn there instead of the enemy popping in or out, because a panorama has no view edge. Everything else
 is the capture as recorded, including kills and falls. The count is in the report as `authored_puffs`.
+
+**Pipe clipping of the piranha plants.** In the enemy panorama the rising and sinking plants were drawn over the pipe rim.
+Cause: the game hides a plant behind its pipe with a behind-background cover sprite (tile 119) that has a lower sprite
+index than the plant's own sprites, so it wins the sprite-versus-sprite priority and then hides itself behind the pipe.
+That tile lives in the common sprite pattern bank (`PatTable_BankSel+3`), which `Player_DoGameplay` sets to 4 every frame;
+Mario's code is not run in the rebuild, so the bank was 0 and the cover tile was blank. The rebuild now sets that bank as
+the game does (60 in Giant World). The Mario replay panorama uses the captured banks and was already correct.

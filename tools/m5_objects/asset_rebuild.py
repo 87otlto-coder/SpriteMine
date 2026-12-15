@@ -88,6 +88,9 @@ class Rebuild:
         self.poke("Vert_Scroll", cy & 0xFF)
         self.poke("Vert_Scroll_Hi", cy >> 8)
         self.poke("Level_VertScroll", cy & 0xFF)     # the copy the object code measures screen Y from
+        # Player_DoGameplay sets the common sprite pattern bank every frame (4, or 60 in Giant World). Mario's code is
+        # not run here, and the plants' pipe-cover tile lives in that bank, so set it as the game would.
+        self.m.write(self.labels["PatTable_BankSel"] + 3, 60 if self.tileset == 10 else 4)
         for name, value in (("Player_X", row.mario_x & 0xFF), ("Player_XHi", row.mario_x >> 8),
                             ("Player_Y", row.mario_y & 0xFF), ("Player_YHi", row.mario_y >> 8)):
             self.poke(name, value)
