@@ -59,7 +59,10 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     stomped: list = []
     # A Roto-Disc is placed at its pivot but the object is the disc, which starts a radius away from it
     discs = {v for k, v in labels.items() if k.startswith("OBJ_ROTODISC")}      # single and dual discs
-    reach = (96, 96) if entry["id"] in discs else (16, 32)
+    bosses = {v for k, v in labels.items() if k.startswith("OBJ_BOOMBOOM")}
+    # The decoded y of a Boom-Boom is not where the game puts it (measured in 4-F2: decoded 624, spawned at 368), so a
+    # boss is matched by its column only.
+    reach = (96, 96) if entry["id"] in discs else (16, 4000) if entry["id"] in bosses else (16, 32)
 
     def before(slot: int):
         if state["slot"] is not None and slot != state["slot"]:

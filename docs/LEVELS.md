@@ -544,21 +544,26 @@ ran without an error (one name, W504_EndL, is shared by two levels, and the tool
 Terrain colours are the game's own; terrain was compared with the emulator only for 1-5, so for these levels it is looked at, not
 verified. Mario, enemy-made objects and generators are not shown.
 
-| World | Levels run | Entries | Spawned | Not enemies | Blocked | Unexplained |
-|---|---|---|---|---|---|---|
-| 2 | 20 | 154 | 125 | 26 | 3 | 0 |
-| 3 | 35 | 223 | 173 | 40 | 8 | 2 |
-| 4 | 20 | 182 | 151 | 24 | 1 | 6 |
-| 5 | 29 | 250 | 196 | 34 | 6 | 14 |
-| 6 | 29 | 235 | 211 | 12 | 4 | 8 |
-| 7 | 28 | 249 | 188 | 17 | 2 | 42 |
-| 8 | 20 | 266 | 157 | 103 | 0 | 6 |
-| Total | 181 | 1559 | 1201 | 256 | 24 | 78 |
+| World | Levels run | Entries | Spawned | Not enemies | Blocked (Hammer Bro) | Vertical level | Unexplained |
+|---|---|---|---|---|---|---|---|
+| 2 | 20 | 154 | 125 | 26 | 3 | 0 | 0 |
+| 3 | 35 | 223 | 174 | 40 | 8 | 0 | 1 |
+| 4 | 20 | 182 | 152 | 24 | 1 | 3 | 2 |
+| 5 | 29 | 250 | 197 | 34 | 6 | 3 | 10 |
+| 6 | 29 | 235 | 213 | 12 | 4 | 0 | 6 |
+| 7 | 28 | 249 | 189 | 17 | 2 | 22 | 19 |
+| 8 | 20 | 266 | 160 | 103 | 0 | 0 | 3 |
+| Total | 181 | 1559 | 1210 | 256 | 24 | 28 | 41 |
 
 Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench holes), controllers (auto-scroll, pipe-way, bonus) and
-scene objects (treasure boxes, Toad and the King); "blocked" are Hammer Bros, which do not spawn from the object list in this
-rebuild and are not understood yet. "Unexplained" are real enemy entries that never appeared, which I have not diagnosed: 154 of
-181 levels have none. They cluster in the maze levels of World 7 (W701_MazeL 15, W706_MazeL 7), W707L (12, including the end card
-and Paragoombas), Boom-Boom bosses that did not appear (about 9), piranha plants and some troopas. Dual Roto-Discs initially
-failed to match the placement and were fixed by giving every Roto-Disc kind the larger matching radius (the first run had 91
-unexplained, this one 78). The 1,201 spawned entries have only been counted, not watched.
+scene objects (treasure boxes, Toad and the King). "Blocked" are Hammer Bros: in W2HBA the slot that should hold the Hammer
+Bro is filled with object id 0 at its position, so the object list entry is turned into something else by the game; not
+understood yet. "Vertical level" entries are in the four vertically scrolling levels (the 7-x mazes and 5-2 underground are
+among them): the panorama camera only scrolls sideways, so these enemies are never reached; a vertical camera is needed.
+"Unexplained" are real enemy entries that never appeared, not diagnosed: 167 of 181 levels have none. What is left:
+W507L, W707L and W709L end cards, W707L Paragoombas, World 7 and 5 piranhas and Venus fire traps, three Podoboo entries,
+a Dry Bones, and single entries of Spiny, Goomba in shoe, Piledriver, Boo stretch and Nipper.
+
+Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the two single-disc
+kinds (now every Roto-Disc kind); Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is
+matched by its column only. Unexplained went 91 to 78 to 41. The 1,210 spawned entries have only been counted, not watched.

@@ -24,12 +24,15 @@ NOT_ENEMIES = ("CFIRE", "AUTOSCROLL", "TREASURE", "PIPEWAYCONTROLLER", "CLOUDSIN
 BLOCKED = ("HAMMERBRO",)           # does not spawn from the object list in this rebuild (not understood yet)
 
 
-def classify(missing: list[str]) -> dict:
-    out = {"not_enemies": 0, "blocked": 0, "unexplained": []}
+def classify(missing: list[str], vertical: bool = False) -> dict:
+    """vertical: a vertically scrolling level; the panorama camera only scrolls sideways, so its enemies cannot be reached."""
+    out = {"not_enemies": 0, "blocked": 0, "vertical_level": 0, "unexplained": []}
     for m in missing:
         kind = m.split(" ", 1)[1][4:]
         if any(n in kind for n in NOT_ENEMIES):
             out["not_enemies"] += 1
+        elif vertical:
+            out["vertical_level"] += 1
         elif any(n in kind for n in BLOCKED):
             out["blocked"] += 1
         else:
@@ -50,9 +53,11 @@ def main(argv=None) -> int:
             raise FileExistsError(f"Refusing to overwrite: {target}")
     a.report.mkdir(parents=True)
     names = []
+    vertical = {}
     for w in a.worlds:
         for f in sorted((a.levels / f"world{w}").glob("*.json")):
             d = json.loads(f.read_text("utf-8"))
+            vertical[d["name"]] = bool(d["vertical"])
             if sum(len(o["objects"]) for o in d["object_lists"]):
                 names.append((w, d["name"]))
     if len({n for _, n in names}) != len(names):
@@ -82,15 +87,15 @@ def main(argv=None) -> int:
         if not s["error"]:
             d = json.loads((a.report / s["level"] / "asset_enemies.json").read_text("utf-8"))
             row.update(tileset=d["tileset"], entries=d["decoded_entries"], spawned=d["entries_with_an_instance"],
-                       **classify(d["entries_without_an_instance"]))
+                       **classify(d["entries_without_an_instance"], vertical[s["level"]]))
         rows.append(row)
     (a.report / "coverage.json").write_text(json.dumps(rows, indent=1) + "\n", "utf-8")
-    lines = ["| World | Levels run | Failed | Entries | Spawned | Not enemies | Blocked | Unexplained |", "|---|---|---|---|---|---|---|---|"]
+    lines = ["| World | Levels run | Failed | Entries | Spawned | Not enemies | Blocked | Vertical level | Unexplained |", "|---|---|---|---|---|---|---|---|---|"]
     for w in sorted({r["world"] for r in rows}):
         rs = [r for r in rows if r["world"] == w]
         ok = [r for r in rs if not r["error"]]
         lines.append(f"| {w} | {len(rs)} | {len(rs) - len(ok)} | {sum(r['entries'] for r in ok)} | {sum(r['spawned'] for r in ok)} | "
-                     f"{sum(r['not_enemies'] for r in ok)} | {sum(r['blocked'] for r in ok)} | {sum(len(r['unexplained']) for r in ok)} |")
+                     f"{sum(r['not_enemies'] for r in ok)} | {sum(r['blocked'] for r in ok)} | {sum(r['vertical_level'] for r in ok)} | {sum(len(r['unexplained']) for r in ok)} |")
     (a.report / "coverage.md").write_text("\n".join(lines) + "\n", "utf-8")
     print("\n".join(lines))
     return 0
