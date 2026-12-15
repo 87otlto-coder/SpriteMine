@@ -35,49 +35,84 @@ from PIL import Image  # noqa: E402
 from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as sp  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
-MAX_LIFE = 900           # frames of one enemy's life that are kept
+MAX_LIFE = 600           # frames of one enemy's life that are kept
+POOF_FRAMES = 31         # the SObj_Poof animation length in the library
+PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def walk(game: ar.Rebuild, width: int, labels: dict) -> list[dict]:
-    """Scroll the camera along the level; return one record per enemy instance with its sprites on every frame."""
+def load_poof(library: Path, chr_rom: bytes) -> list[list]:
+    """The 31 frames of the library's SObj_Poof routine, each a list of (dx, dy, 16 rows of RGB-index) sprites.
+    Colours are NES palette indexes the capture recorded; pixel 0 is transparent."""
+    entry = next(e for e in json.loads((library / "catalogue.json").read_text("utf-8")) if e.get("name") == "SObj_Poof")
+    poses = entry["poses"]
+    steps = max(entry["animations"], key=lambda a: a["frames"])["steps"]
+    out = []
+    for step in steps:
+        pose = poses[step["pose"]]
+        sprites = []
+        for sprite in pose["sprites"]:
+            tiles = chr_rom[sprite["chr_offset_top"]:sprite["chr_offset_top"] + 16] + \
+                chr_rom[sprite["chr_offset_bottom"]:sprite["chr_offset_bottom"] + 16]
+            rows = sp.sprite_pixels(tiles, (0x40 if sprite["flip_h"] else 0) | (0x80 if sprite["flip_v"] else 0))
+            sprites.append((sprite["dx"], sprite["dy"], rows, sprite["colours"]))
+        out.extend([sprites] * step["frames"])
+    return out
+
+
+def life(make_game, entry: dict, width: int, labels: dict) -> dict | None:
+    """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
+    spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
+    Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
+    game = make_game()
     m, L = game.m, labels
-    alive: dict = {}                      # slot -> instance
-    done: list = []
-    current = {"slots": {}}
+    ex, ey = entry["x"] * 16, entry["y"] * 16
+    state = {"slot": None, "snap": None}
 
     def before(slot: int):
-        for i in range(256):
-            m.write(L["Sprite_RAM"] + i, 0xF8 if i % 4 == 0 else 0)
+        if state["slot"] is not None and slot != state["slot"]:
+            m.write(L["Objects_State"] + slot, 0)
+        else:
+            for i in range(256):
+                m.write(L["Sprite_RAM"] + i, 0xF8 if i % 4 == 0 else 0)
 
     def after(slot: int):
-        state, ident = m.read(L["Objects_State"] + slot), m.read(L["Level_ObjectID"] + slot)
-        if state == 2 and ident in ec.ROUTINES:
-            oam = bytes(m.read(L["Sprite_RAM"] + i) for i in range(256))
-            banks = bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8))
-            current["slots"][slot] = (ident, oam, banks,
-                                      m.read(L["Objects_XHi"] + slot) << 8 | m.read(L["Objects_X"] + slot),
-                                      m.read(L["Objects_YHi"] + slot) << 8 | m.read(L["Objects_Y"] + slot))
+        st, ident = m.read(L["Objects_State"] + slot), m.read(L["Level_ObjectID"] + slot)
+        x = m.read(L["Objects_XHi"] + slot) << 8 | m.read(L["Objects_X"] + slot)
+        y = m.read(L["Objects_YHi"] + slot) << 8 | m.read(L["Objects_Y"] + slot)
+        if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= 16 and abs(y - ey) <= 32:
+            state["slot"] = slot
+        if slot == state["slot"]:
+            state["snap"] = (st, ident, x, y,
+                             bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
+                             bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)))
 
-    for tick in range(width * SPEED):
-        cx = tick // SPEED
+    cx = max(0, ex - 300)
+    frames: list = []
+    natural = False
+    for tick in range(4000):
         row = SimpleNamespace(camera_x=cx, camera_y=239, mario_x=cx + 8, mario_y=384)
-        current["slots"] = {}
+        state["snap"] = None
         game.frame(row, hooks=(before, after))
-        seen = current["slots"]
-        for slot in list(alive):
-            if slot not in seen or alive[slot]["id"] != seen[slot][0]:
-                done.append(alive.pop(slot))
-        for slot, (ident, oam, banks, x, y) in seen.items():
-            inst = alive.get(slot)
-            if inst is None:
-                inst = alive[slot] = {"id": ident, "slot": slot, "first_tick": tick, "start": (x, y), "frames": []}
-            if len(inst["frames"]) < MAX_LIFE:
-                inst["frames"].append({"camera_x": cx, "oam": oam, "banks": banks, "x": x, "y": y})
-    done.extend(alive.values())
-    return done
+        snap = state["snap"]
+        if state["slot"] is None:
+            if tick % SPEED == 0:
+                cx = min(cx + 1, width - 256)
+            continue
+        if snap is None or snap[0] != 2 or snap[1] != entry["id"]:
+            natural = True
+            break
+        frames.append({"camera_x": cx, "x": snap[2], "y": snap[3], "oam": snap[4], "banks": snap[5]})
+        target = max(0, min(width - 256, snap[2] - 128))
+        cx += max(-1, min(1, target - cx))          # the camera follows at up to a pixel a frame
+        if len(frames) >= MAX_LIFE:
+            break
+    if not frames:
+        return None
+    return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
+            "removed_by_game": natural}
 
 
-def run(rom_path: Path, levels: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
+def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
         rgb_profile: Path, step: int) -> dict:
     for target in (output, report):
         if target.exists():
@@ -91,16 +126,20 @@ def run(rom_path: Path, levels: Path, movie_capture: Path | None, output: Path, 
                           if json.loads(p.read_text("utf-8"))["name"] == w11.LEVEL)
         level = json.loads(level_json.read_text("utf-8"))
         seed = bytes.fromhex((movie_capture / "seed.txt").read_text().strip()) if movie_capture else b"\x00" * 8
-        game = ar.Rebuild(worker.rom.prg, worker.assembly, level, level["object_lists"][0]["prg_offset"], 0, seed)
+        game = None
         labels = {**worker.assembly.constants, **worker.assembly.labels}
         width = len(level["tiles"][0]) * 16
-        lives = [i for i in walk(game, width - 256, labels) if len(i["frames"]) > 1]
-        # Which decoded entry each instance is: same id and spawn tile.
         entries = level["object_lists"][0]["objects"]
-        for inst in lives:
-            x, y = inst["start"]
-            inst["entry"] = next((n for n, e in enumerate(entries)
-                                  if e["id"] == inst["id"] and abs(e["x"] * 16 - x) <= 16 and abs(e["y"] * 16 - y) <= 32), None)
+
+        def make_game():
+            return ar.Rebuild(worker.rom.prg, worker.assembly, level, level["object_lists"][0]["prg_offset"], 0, seed)
+
+        lives = []
+        for n, entry in enumerate(entries):
+            inst = life(make_game, entry, width, labels)
+            if inst:
+                inst["entry"] = n
+                lives.append(inst)
         grid = lb.run_loader(worker.rom.prg, worker.assembly, level["prg_offset"], level["tileset"],
                              max((level["world"] or 1) - 1, 0), seed)["grid"]
         shown = dict(level, grid=grid)
@@ -116,16 +155,47 @@ def run(rom_path: Path, levels: Path, movie_capture: Path | None, output: Path, 
 
         size = terrain(anim[0]).size
         cy = min(239, size[1] - pb.VIEW_H)
-        palette = game.palette
+        palette = make_game().palette
         quant = Image.new("P", (1, 1))
         quant.putpalette(list(rgb[:192]) + [0] * 576)
-        longest = max(len(i["frames"]) for i in lives)
-        total = max(longest, 60)
+        total = PERIOD
+        poof_poses = load_poof(library, worker.rom.chr)
+        card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
 
-        def render(g: int, ground: bool = True) -> Image.Image:
+        def centre(f):
+            xs, ys = [], []
+            for i in range(64):
+                if f["oam"][4 * i] < 0xEF:
+                    xs.append(f["oam"][4 * i + 3]); ys.append(f["oam"][4 * i])
+            if not xs:                                 # nothing drawn that frame: use the object position
+                return f["x"] + 8, f["y"] + 8
+            return f["camera_x"] + (min(xs) + max(xs) + 8) // 2, cy + (min(ys) + max(ys) + 16) // 2 + 1
+
+        def poof(image, g: int, f):
+            x, y = centre(f)
+            for dx, dy, pixels, cols in poof_poses[g]:
+                for r, row in enumerate(pixels):
+                    for c, colour in enumerate(row):
+                        if colour:
+                            n = cols[colour - 1] & 0x3F
+                            image.putpixel((x - 8 + dx + c, y - 8 + dy + r), tuple(rgb[3 * n:3 * n + 3]) + (255,))
+
+        def render(g: int) -> Image.Image:
             image = terrain(anim[(g >> 3) & 3]).copy()
             for inst in lives:
-                f = inst["frames"][g % len(inst["frames"])]
+                frames, n = inst["frames"], len(inst["frames"])
+                if inst["id"] == card_id:                      # a roulette card: its own loop, no respawn needed
+                    f = frames[g % n]
+                elif g < n:
+                    f = frames[g]
+                elif not inst["removed_by_game"] and n <= g < n + POOF_FRAMES:
+                    poof(image, g - n, frames[-1])             # authored: puff where the loop took it away
+                    continue
+                elif g >= PERIOD - POOF_FRAMES:
+                    poof(image, g - (PERIOD - POOF_FRAMES), frames[0])   # authored: puff where it comes back
+                    continue
+                else:
+                    continue
                 rec = SimpleNamespace(oam=f["oam"], banks=f["banks"], palette=palette)
                 won = pb.won_pixels(rec, worker.rom.chr, lambda r, i: True, False)
                 pb.draw(image, rec, won, rgb, (f["camera_x"], cy))
@@ -154,7 +224,10 @@ def run(rom_path: Path, levels: Path, movie_capture: Path | None, output: Path, 
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
                            "spawn_xy": list(i["start"]), "life_frames": len(i["frames"])} for i in lives],
-            "loop_frames": total, "frames_in_gif": len(indexes), "gif_bytes": gif.stat().st_size}
+            "loop_frames": total,
+            "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
+                        "panorama; the game has no such respawn. Movement before that is the game's",
+            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "gif_bytes": gif.stat().st_size}
         (report / "asset_enemies.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
         return summary
     finally:
@@ -165,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("rom", type=Path)
     p.add_argument("levels", type=Path)
+    p.add_argument("library", type=Path, help="Sprite library folder (catalogue.json) for the SObj_Poof puff")
     p.add_argument("output", type=Path)
     p.add_argument("report", type=Path)
     p.add_argument("--rgb-profile", type=Path, required=True)
@@ -176,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

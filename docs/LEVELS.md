@@ -371,3 +371,11 @@ Goomba faces him when it spawns).
   Super Leaf, the kicked shell and every other captured sprite. This is captured, not rebuilt from assets.
 - `asset_rebuild.py` (the earlier rebuild that follows the run with the enemies left alone) is kept as the measurement of
   how far the game's routines alone match the run.
+
+Update to the enemy panorama: each enemy is now run on its own (every other object slot is cleared as soon as it is spawned
+by the game) with a camera that follows it, so the game never despawns it for being off screen. It walks, turns at walls,
+hops or falls into pits by the game's own routines (a Goomba and three hopping ParaTroopas were removed by the game in
+the pits within 600 frames). The loop is **authored** to fit a panorama: at 600 frames an enemy still alive is replaced by
+the library's `SObj_Poof` puff where it stands, and a puff at its spawn point brings it back as the loop restarts. The game
+has no such respawn. The roulette card just loops. Not shown: objects the enemies make themselves (plant fire).
+Run: `asset_enemies.py <rom> <levels> <library> <output> <report> --seed-from <capture> --rgb-profile ...`.
