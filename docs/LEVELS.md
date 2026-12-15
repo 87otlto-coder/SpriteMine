@@ -536,3 +536,29 @@ Known limits: levels with auto-scroll are shown with the same parked camera, so 
 on the scroll; objects the game removes within the recording (the first Goombas and Koopas of 1-3) loop for a shorter time, so
 when the cycles do not divide the loop (up to 2400 frames) they restart with a seam; Mario, projectiles made by enemies and
 generators are not shown.
+
+## Enemy-only build, Worlds 2 to 8
+
+Run with `tools/m5_objects/enemy_batch.py`, which runs `asset_enemies.py` for every decoded level that has objects. 181 levels
+ran without an error (one name, W504_EndL, is shared by two levels, and the tool picks by name, so only one of them is run).
+Terrain colours are the game's own; terrain was compared with the emulator only for 1-5, so for these levels it is looked at, not
+verified. Mario, enemy-made objects and generators are not shown.
+
+| World | Levels run | Entries | Spawned | Not enemies | Blocked | Unexplained |
+|---|---|---|---|---|---|---|
+| 2 | 20 | 154 | 125 | 26 | 3 | 0 |
+| 3 | 35 | 223 | 173 | 40 | 8 | 2 |
+| 4 | 20 | 182 | 151 | 24 | 1 | 6 |
+| 5 | 29 | 250 | 196 | 34 | 6 | 14 |
+| 6 | 29 | 235 | 211 | 12 | 4 | 8 |
+| 7 | 28 | 249 | 188 | 17 | 2 | 42 |
+| 8 | 20 | 266 | 157 | 103 | 0 | 6 |
+| Total | 181 | 1559 | 1201 | 256 | 24 | 78 |
+
+Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench holes), controllers (auto-scroll, pipe-way, bonus) and
+scene objects (treasure boxes, Toad and the King); "blocked" are Hammer Bros, which do not spawn from the object list in this
+rebuild and are not understood yet. "Unexplained" are real enemy entries that never appeared, which I have not diagnosed: 154 of
+181 levels have none. They cluster in the maze levels of World 7 (W701_MazeL 15, W706_MazeL 7), W707L (12, including the end card
+and Paragoombas), Boom-Boom bosses that did not appear (about 9), piranha plants and some troopas. Dual Roto-Discs initially
+failed to match the placement and were fixed by giving every Roto-Disc kind the larger matching radius (the first run had 91
+unexplained, this one 78). The 1,201 spawned entries have only been counted, not watched.

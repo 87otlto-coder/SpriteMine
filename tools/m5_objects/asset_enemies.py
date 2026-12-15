@@ -58,7 +58,8 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     state = {"slot": None, "snap": None}
     stomped: list = []
     # A Roto-Disc is placed at its pivot but the object is the disc, which starts a radius away from it
-    reach = (96, 96) if entry["id"] in (90, 91) else (16, 32)
+    discs = {v for k, v in labels.items() if k.startswith("OBJ_ROTODISC")}      # single and dual discs
+    reach = (96, 96) if entry["id"] in discs else (16, 32)
 
     def before(slot: int):
         if state["slot"] is not None and slot != state["slot"]:
