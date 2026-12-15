@@ -30,6 +30,7 @@ import world11_objects as w11  # noqa: E402
 import world11_playback as pb  # noqa: E402
 import enemy_check as ec  # noqa: E402
 import asset_rebuild as ar  # noqa: E402
+import loop_config as lc  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as sp  # noqa: E402
@@ -129,7 +130,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0) -> dict:
+        rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0, loops: Path | None = None) -> dict:
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -181,53 +182,65 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         quant.putpalette(list(rgb[:192]) + [0] * 576)
         smooth = level_name != w11.LEVEL      # other levels: a plain loop of each enemy, no respawn puff
         total = PERIOD
+        loop_specs: dict = {}
         if smooth:
-            total = LOOP
             consts = worker.assembly.constants
             ids = {"podoboo": consts.get("OBJ_PODOBOO"), "boss": consts.get("OBJ_BOOMBOOMJUMP"),
                    "discs": (consts.get("OBJ_ROTODISCCLOCKWISE"), consts.get("OBJ_ROTODISCCCLOCKWISE"))}
+            overrides = lc.load(loops)["entries"] if loops else {}
 
             def visible(f):
                 return any(f["oam"][4 * k] < 0xEF for k in range(64))
 
-            for n_, inst in enumerate(lives):
-                fr, cyc, how = inst["frames"], None, None
+            def measure(inst) -> dict:
+                """The loop the game's own recording suggests, with the reason; the user's settings are laid over it."""
+                fr = inst["frames"]
                 if inst["id"] == DRY_BONES:
-                    # Tune the authored stomp so that the walk, collapse, stand-up and walk back fill the loop exactly.
-                    at = STOMPS[0]
-                    for _ in range(6):
-                        if inst["loop_closed_by_walking_back"] and abs(len(fr) - LOOP) <= 4:
-                            break
-                        at += (LOOP - len(fr)) if inst["loop_closed_by_walking_back"] else -60
-                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),))
-                        if again:
-                            inst["frames"] = fr = again["frames"]
-                            inst["loop_closed_by_walking_back"] = again["loop_closed_by_walking_back"]
-                            inst["authored_stomps_at_life_frame"] = again["authored_stomps_at_life_frame"]
-                    if inst["loop_closed_by_walking_back"] and abs(len(fr) - LOOP) <= 4:
-                        cyc = (fr + [fr[-1]] * LOOP)[:LOOP]       # a few frames more or less than 640: hold or trim
-                        how = "walks, collapses, stands up and walks back; its own loop"
-                elif inst["id"] in ids["discs"] and len(fr) >= 60 + ROTO_CYCLE:
-                    cyc, how = fr[60:60 + ROTO_CYCLE], f"the orbit repeats every {ROTO_CYCLE} frames (measured)"
-                elif inst["id"] == ids["podoboo"]:
+                    return {"mode": "own_life", "length": LOOP, "pad_to": LOOP, "stomp_at": None,
+                            "source": "decoded: walk, collapse, stand-up and walk back by the game's routine; authored: the one stomp"}
+                if inst["id"] in ids["discs"] and len(fr) >= 60 + ROTO_CYCLE:
+                    return {"mode": "cycle", "start": 60, "length": ROTO_CYCLE,
+                            "source": f"decoded; the orbit was measured to repeat every {ROTO_CYCLE} frames"}
+                if inst["id"] == ids["podoboo"]:
                     rises = [k for k in range(1, len(fr)) if visible(fr[k]) and not visible(fr[k - 1])]
                     if len(rises) >= 2 and rises[1] - rises[0] <= ROTO_CYCLE:
-                        cyc = fr[rises[0]:rises[1]]
-                        cyc = cyc + [cyc[-1]] * (ROTO_CYCLE - len(cyc))   # wait in the lava a few frames longer to fill the cycle
-                        how = f"one jump and wait ({rises[1] - rises[0]} frames in the game), held in the lava to {ROTO_CYCLE}"
-                elif inst["id"] == ids["boss"]:
+                        return {"mode": "cycle", "start": rises[0], "length": rises[1] - rises[0], "pad_to": ROTO_CYCLE,
+                                "source": f"decoded jump ({rises[1] - rises[0]} frames in the game); authored: the wait in the lava is held to {ROTO_CYCLE}"}
+                if inst["id"] == ids["boss"]:
                     best = None
-                    for a in range(300, len(fr) - BOOM_CYCLE):
-                        miss = abs(fr[a]["x"] - fr[a + BOOM_CYCLE]["x"]) + abs(fr[a]["y"] - fr[a + BOOM_CYCLE]["y"]) \
-                            + (0 if fr[a]["oam"] == fr[a + BOOM_CYCLE]["oam"] else 4)
+                    for a_ in range(300, len(fr) - BOOM_CYCLE):
+                        miss = abs(fr[a_]["x"] - fr[a_ + BOOM_CYCLE]["x"]) + abs(fr[a_]["y"] - fr[a_ + BOOM_CYCLE]["y"]) \
+                            + (0 if fr[a_]["oam"] == fr[a_ + BOOM_CYCLE]["oam"] else 4)
                         if best is None or miss < best[0]:
-                            best = (miss, a)
+                            best = (miss, a_)
                     if best and best[0] <= 8:
-                        cyc = fr[best[1]:best[1] + BOOM_CYCLE]
-                        how = f"its running and crouching from frame {best[1]} on, looped ({best[0]} px/pose mismatch at the seam)"
-                if cyc is None:
-                    cyc, how = fr[:LOOP], "cut to the loop length (no cycle of its own found)"
-                inst["frames"], inst["loop_how"] = cyc, how
+                        return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
+                                "source": f"decoded; start and end poses match to {best[0]} px"}
+                return {"mode": "cut", "length": LOOP, "source": "decoded; cut to the loop length, no cycle of its own found"}
+
+            for inst in lives:
+                if inst["id"] == worker.assembly.constants["OBJ_ENDLEVELCARD"]:
+                    continue
+                spec = lc.merge(measure(inst), overrides.get(str(inst["entry"])))
+                if spec["mode"] == "own_life" and inst["id"] == DRY_BONES:
+                    at = spec["stomp_at"] or STOMPS[0]
+                    for _ in range(6):                   # tune the authored stomp so the whole life fills the loop
+                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),))
+                        if not again:
+                            break
+                        inst["frames"], inst["loop_closed_by_walking_back"] = again["frames"], again["loop_closed_by_walking_back"]
+                        inst["authored_stomps_at_life_frame"] = again["authored_stomps_at_life_frame"]
+                        if spec["stomp_at"] or (again["loop_closed_by_walking_back"] and abs(len(again["frames"]) - LOOP) <= 4):
+                            break
+                        at += (LOOP - len(again["frames"])) if again["loop_closed_by_walking_back"] else -60
+                    spec["stomp_at"] = max(at, 20)
+                inst["spec"] = spec
+                inst["frames"] = lc.apply(inst["frames"], spec)
+                loop_specs[str(inst["entry"])] = {"object": entries[inst["entry"]]["name"], **spec}
+            lengths = [len(i["frames"]) for i in lives if "spec" in i]
+            total, seams = lc.loop_length(lengths, int((loops and lc.load(loops).get("loop_frames")) or 0))
+            if seams:
+                print(f"note: {len(seams)} loop(s) do not divide the {total}-frame loop and restart with a seam")
         poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
 
@@ -305,10 +318,12 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
                            "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"),
                            "frames_with_behind_background_sprites": sum(any(f["oam"][4 * k + 2] & 0x20 for k in range(64) if f["oam"][4 * k] < 0xEF) for f in i["frames"])} for i in lives],
-            "loop_frames": total,
+            "loop_frames": total, "loop_settings": loop_specs,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
                         "panorama; the game has no such respawn. Movement before that is the game's",
             "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "stacked_gif": stacked.name if stacked else None, "gif_bytes": gif.stat().st_size}
+        if smooth:
+            lc.dump(report / f"{level_name}_loops.json", level_name, total, loop_specs)
         (report / "asset_enemies.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
         return summary
     finally:
@@ -326,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed-from", type=Path, help="Capture folder with seed.txt (the run's random decorations)")
     p.add_argument("--every", type=int, default=2)
     p.add_argument("--stack", type=int, default=0, help="Also write the panorama cut into this many strips laid one under another")
+    p.add_argument("--loops", type=Path, help="Loop settings JSON (as written to the report folder) laid over the measured loops")
     p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
@@ -333,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack, a.loops)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
