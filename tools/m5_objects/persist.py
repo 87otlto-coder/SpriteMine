@@ -131,17 +131,18 @@ class Runner:
         return out
 
 
-def palette_by_tile(records: dict, slot: int, frames: range) -> dict:
-    """tile -> palette select the capture used for this slot's sprites (the most common one)."""
+def palette_by_tile(records: dict, spans: list) -> dict:
+    """tile -> palette select the capture used for these (slot, frames) sprites (the most common one)."""
     from collections import Counter, defaultdict
     seen: dict = defaultdict(Counter)
-    for f in frames:
-        r = records.get(f)
-        if r is None:
-            continue
-        for i in range(64):
-            if r.oam[4 * i] < 0xEF and r.owners[i][0] == slot:
-                seen[r.oam[4 * i + 1]][r.oam[4 * i + 2] & 3] += 1
+    for slot, frames in spans:
+        for f in frames:
+            r = records.get(f)
+            if r is None:
+                continue
+            for i in range(64):
+                if r.oam[4 * i] < 0xEF and r.owners[i][0] == slot:
+                    seen[r.oam[4 * i + 1]][r.oam[4 * i + 2] & 3] += 1
     return {t: c.most_common(1)[0][0] for t, c in seen.items()}
 
 
@@ -163,6 +164,12 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
     seen = oc.instances([r for r in rows if r.frame <= last])
     pairs = oc.match(entries, seen)["pairs"]
     layers = Layers()
+    # one palette map for every entry of the same kind: a single stomped or flashing frame must not recolour a Goomba
+    by_kind: dict = {}
+    for index, found in pairs.items():
+        kind = entries[index]["id"]
+        for inst in found:
+            by_kind.setdefault(kind, []).append((inst.slot, range(inst.first_frame, min(inst.last_frame + 1, inst.first_frame + 400))))
     for index, found in pairs.items():
         entry = entries[index]
         if entry["id"] not in ec.ROUTINES or not found:
@@ -173,8 +180,9 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
         plant = entry["id"] in PLANTS
         # The plants' palette bits differ in a rerun from a mid-cycle state (the draw routine reads state this tool does
         # not carry); keep the palette the capture itself drew each tile with.
-        recolour_map = palette_by_tile(records, found[0].slot, range(found[0].first_frame, found[0].first_frame + 400)) \
-            if plant else {}
+        # The same goes for the others: the idle Goombas came out red because a rerun from a spawn-time state leaves
+        # the palette bits unset. Every enemy keeps the palette its own tiles had in the capture.
+        recolour_map = palette_by_tile(records, by_kind.get(entry["id"], []))
         if plant:
             # Idle plants cycle like living ones: run the cycle from the first captured frame and repeat it backwards.
             # a little after it spawned: the first frames still carry the spawn-time palette bits
@@ -190,13 +198,14 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
                               len(cycle))     # same height, same direction, same state: the cycle can wrap here
                 for f in range(first, found[0].first_frame):
                     _, oam, banks, cx, cy = cycle[(f - start - 1) % period]
-                    layers.add(f, recolour(oam, recolour_map) if plant else oam, banks, cx, cy, pal)
+                    layers.add(f, recolour(oam, recolour_map), banks, cx, cy, pal)
                 note["idle_until"] = found[0].first_frame
                 note["cycle_frames"] = period
                 note["attrs_seen"] = sorted({cycle[i][1][4 * k + 2] for i in range(0, len(cycle), 7) for k in range(64) if cycle[i][1][4 * k] < 0xEF})
                 note["tiles_seen"] = sorted({cycle[i][1][4 * k + 1] for i in range(0, len(cycle), 7) for k in range(64) if cycle[i][1][4 * k] < 0xEF})
                 note["y_trace_every_10"] = [k[1] for k in keys[:400:10]]
                 note["var5_trace_every_10"] = [k[3] for k in keys[:400:10]]
+        note["palette_by_tile"] = {str(t): v for t, v in sorted(recolour_map.items())}
         pose = None
         for f in range(found[0].normal_frame or found[0].first_frame, found[0].first_frame + 40):
             if plant:
@@ -207,7 +216,7 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
         if pose:
             oam, banks, cx, cy0 = pose
             for f in range(first, found[0].first_frame):
-                layers.add(f, oam, banks, cx, cy0, pal)
+                layers.add(f, recolour(oam, recolour_map), banks, cx, cy0, pal)
             note["idle_until"] = found[0].first_frame
         for n, inst in enumerate(found):
             nxt_row = by_frame.get(inst.last_frame + 1)
@@ -220,7 +229,7 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
             stop = found[n + 1].first_frame if n + 1 < len(found) else last + 1
             frames = runner.carry_on(inst.last_frame, inst.slot, stop, far_mario=plant)
             for frame, oam, banks, cx, cy in frames:
-                layers.add(frame, recolour(oam, recolour_map) if plant else oam, banks, cx, cy, pal)
+                layers.add(frame, recolour(oam, recolour_map), banks, cx, cy, pal)
             note["continued"].append({"from": inst.last_frame, "frames": len(frames),
                                       "ended": "removed by the game" if frames and frames[-1][0] + 1 < stop else
                                                ("spawned again by the capture" if n + 1 < len(found) else "end of run")})
@@ -244,7 +253,7 @@ def build(worker, level: dict, capture: Path, rows: list, first: int, last: int,
                 full = sum(1 for k in range(64) if shown[0][4 * k] < 0xEF)
                 got = sum(1 for k in range(64) if record.oam[4 * k] < 0xEF and record.owners[k][0] == inst.slot)
                 if full > got:
-                    layers.add(f, recolour(shown[0], recolour_map) if plant else shown[0], shown[1], shown[2],
+                    layers.add(f, recolour(shown[0], recolour_map), shown[1], shown[2],
                                shown[3], pal)
                     layers.suppress.setdefault(f, set()).add(inst.slot)
                     swapped += 1

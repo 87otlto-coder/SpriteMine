@@ -433,3 +433,10 @@ the terrain drawn with it showed a placeholder texture for the last 134 frames o
 uses the page the game's own rule gives, `PT2_Anim[(Counter_1 & $18) >> 3]`, with `Counter_1` from the capture's RAM log, so
 bricks and coins keep animating normally until the loop resets (the report lists `terrain_page_overrides`). The course clear
 screen itself (black background, text) is not part of the panorama.
+
+**Colour of idle enemies (Mario replay panorama, `--persist`).** Enemies waiting before they were seen, or continuing after
+leaving the view, are drawn by rerunning the game's routine, which leaves the sprite palette bits unset when started from a
+spawn-time state; some Goombas came out red instead of tan, and the single stomped frame of one Goomba also skewed its own
+map. Every enemy now takes the palette select its tiles had in the capture, pooled over all captured instances of the same
+kind (the most common value per tile; listed per enemy as `palette_by_tile` in the report). Para-Goombas stay red because
+the capture draws them with that palette.
