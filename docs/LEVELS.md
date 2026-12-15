@@ -178,3 +178,26 @@ How the page is labelled:
   lists that use the second lead byte or vertical levels are not covered.
 - The `star` key changes Mario's survival, so what happens to enemies he touches is not play as a
   person would play it.
+
+### Animated replay prototype (`tools/m5_objects/world11_playback.py`)
+
+Replays the run captured above as an animation (`world11_playback.gif`, `.png` as APNG, and
+`frames.json`). No emulator is needed: it reads the capture folder. Each frame is the decoded terrain
+cropped at the game's camera on that frame, with every hardware sprite the game had in sprite memory
+on that frame drawn over it from CHR ROM tiles and that frame's palettes (first sprite on top, eight
+per line, behind-background flag honoured). That includes Mario and effects. `frames.json` lists per
+frame the camera, Mario, and each object slot's id, state, position and library pose number.
+
+**Movement is captured from one scripted run (with star power), not decoded movement rules.**
+
+Measured against the emulator's screen on 70 saved frames (columns 16 to 239, lines 0 to 175):
+
+| Pixels | Equal |
+| --- | --- |
+| Covered by a sprite: 33,464 | 32,528 (97.2%) |
+| Terrain: 2,726,216 | 2,572,979 (94.4%) |
+
+The terrain differences seen so far are the question blocks, which the game animates and the
+decoded map draws in one state, and blocks Mario hit. The status bar (below line 192) is not rebuilt.
+Not decoded: any rule that says where an enemy walks, turns or jumps; all movement shown is what
+the game did in this run, so it changes if the keys change.
