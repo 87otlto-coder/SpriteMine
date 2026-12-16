@@ -571,3 +571,17 @@ earlier enemies that are still alive can keep a later one from ever spawning. An
 time with every other object removed (`spawned_alone` in the report). That recovered about 25 entries in Worlds 2 to 8; in
 play, such an entry may not appear if the slots are full. The loop of 5-2 underground is 2400 frames (a seam is possible).
 The spawned entries have only been counted, not watched.
+
+### Check in the emulator with a star bot
+
+`tools/m5_objects/star_bot.py` loads a level in MesenCE, drags Mario through every entry with the star timer held (so the
+game's own star contact kills what he touches and frees slots) and records which entries appear. It was run on the 14 levels
+that had unexplained misses before the "alone" retrace. Of those 29 previously unexplained entries, 20 appeared in the game,
+including the 7-1 red troopa that the rebuild still misses. 4 could not be tested (the camera never leaves the first screen
+in 5-2's alternate room, W5F2_AltL). 5 did not appear: a flipped red piranha in W606_UnderL, a Podoboo in W8H2L, the
+sideways piranha in the 4-F2 bonus room (also missed by the rebuild), and two Cheep swarm triggers (events, not objects).
+The 5-7 end card was not seen either, as expected for a card past the level width. So the retrace with other objects removed
+agrees with the game: those enemies do appear once earlier ones are gone.
+Limits: Mario is moved by position writes, not played; autoscroll is off; hazards a star cannot kill keep their slots; some
+rooms lock the camera (W5F2_AltL, the far end of W80F_AltL), so their later entries are not tested and are reported as
+`not_reached`. The camera reach was computed for the recorded runs after the fact.
