@@ -49,6 +49,13 @@ def test_loop_must_cover_half():
 
 
 def test_find_settle():
-    assert t.find_settle([((1, 1),), ((1, 2),)] + [((1, 3),)] * 5) == 2
+    assert t.find_settle([((1, 1),), ((1, 2),)] + [((1, 3),)] * 200) == 2
+    assert t.find_settle([((1, 1),), ((1, 2),)] + [((1, 3),)] * 5) is None   # too short to be a settled state
     assert t.find_settle([((1, 1),), ((1, 2),), ((1, 3),)]) is None
     assert t.find_settle([()]) is None
+
+
+def test_idle_state_is_not_a_loop():
+    stream = [((0x4000, i),) for i in range(20)] + [((0x4000, 7),)] * 200
+    assert t.find_loop(stream) is None
+    assert t.find_settle(stream) == 20

@@ -65,7 +65,7 @@ def find_loop(stream: list, *, min_cycles: int = 2, min_coverage: float = 0.5) -
     the stream (so two equal last frames are not mistaken for a loop), and writes inside the cycle.
     None if there is none. The caller must trace long enough to hold several cycles."""
     n = len(stream)
-    for period in range(1, n // min_cycles + 1):
+    for period in range(2, n // min_cycles + 1):  # period 1 is the idle state of a finished sound, see find_settle
         last_bad = -1
         for i in range(n - period - 1, -1, -1):
             if stream[i] != stream[i + period]:
@@ -81,16 +81,17 @@ def find_loop(stream: list, *, min_cycles: int = 2, min_coverage: float = 0.5) -
     return None
 
 
-def find_settle(stream: list) -> int | None:
+def find_settle(stream: list, *, min_frames: int = 120) -> int | None:
     """First frame from which every later frame has identical writes (a one-shot sound has finished and the
-    engine only repeats its idle writes). None if the stream never settles over its last frame."""
+    engine only repeats its idle writes), provided that state lasts at least `min_frames` frames. None otherwise,
+    which is what a looping song gives."""
     n = len(stream)
     if n < 2:
         return None
     i = n - 1
     while i > 0 and stream[i - 1] == stream[n - 1]:
         i -= 1
-    return i if i < n - 1 else None
+    return i if n - i >= min_frames else None
 
 
 def main():
