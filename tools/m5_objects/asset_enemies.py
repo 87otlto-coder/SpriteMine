@@ -49,7 +49,9 @@ PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
-         height: int = 0) -> dict | None:
+         height: int = 0, alone: bool = False) -> dict | None:
+    # alone: also remove every other object while waiting for this one. The game has five enemy slots and spawns an entry
+    # only on the frame its column is looked at, so earlier enemies still alive can keep a later one from ever appearing.
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
     spawned) and a camera that scrolls up to it, then follows it so the game never despawns it for being off screen.
     Returns its life from spawn until the game removes it (walked off a ledge, killed by the level) or MAX_LIFE."""
@@ -87,6 +89,9 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
         st, ident = m.read(L["Objects_State"] + slot), m.read(L["Level_ObjectID"] + slot)
         x = m.read(L["Objects_XHi"] + slot) << 8 | m.read(L["Objects_X"] + slot)
         y = m.read(L["Objects_YHi"] + slot) << 8 | m.read(L["Objects_Y"] + slot)
+        if alone and state["slot"] is None and st == 2 and (ident != entry["id"] or abs(x - ex) > reach[0] or abs(y - ey) > reach[1]):
+            m.write(L["Objects_State"] + slot, 0)
+            return
         if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= reach[0] and abs(y - ey) <= reach[1]:
             state["slot"] = slot
         if slot == state["slot"]:
@@ -171,6 +176,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         lives = []
         for n, entry in enumerate(entries):
             inst = life(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
+            if not inst and level_name != w11.LEVEL:      # a second try only for misses, so earlier outputs do not change
+                inst = life(make_game, entry, width, labels, True, height=height, alone=True)
+                if inst:
+                    inst["alone"] = True
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
@@ -242,7 +251,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 if spec["mode"] == "own_life" and inst["id"] == DRY_BONES:
                     at = spec["stomp_at"] or STOMPS[0]
                     for _ in range(6):                   # tune the authored stomp so the whole life fills the loop
-                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),), height)
+                        again = life(make_game, entries[inst["entry"]], width, labels, True, (max(at, 20),), height, inst.get("alone", False))
                         if not again:
                             break
                         inst["frames"], inst["loop_closed_by_walking_back"] = again["frames"], again["loop_closed_by_walking_back"]
@@ -334,7 +343,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "entries_beyond_level_width": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if entries[n]["x"] * 16 >= width],
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
-                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"),
+                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"), "spawned_alone": i.get("alone", False),
                            "frames_with_behind_background_sprites": sum(any(f["oam"][4 * k + 2] & 0x20 for k in range(64) if f["oam"][4 * k] < 0xEF) for f in i["frames"])} for i in lives],
             "loop_frames": total, "loop_settings": loop_specs,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "

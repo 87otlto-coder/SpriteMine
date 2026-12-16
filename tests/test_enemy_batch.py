@@ -15,3 +15,7 @@ def test_classify_separates_generators_blocked_and_unexplained():
 def test_classify_counts_entries_placed_past_the_level_width():
     out = eb.classify(["14 OBJ_ENDLEVELCARD", "3 OBJ_REDPIRANHA"], beyond=["14 OBJ_ENDLEVELCARD"])
     assert out["beyond_width"] == 1 and out["unexplained"] == ["3 OBJ_REDPIRANHA"]
+
+
+def test_classify_treats_cheep_swarm_events_as_generators():
+    assert eb.classify(["1 OBJ_GREENCHEEPBEGIN"])["not_enemies"] == 1

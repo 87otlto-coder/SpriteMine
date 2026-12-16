@@ -546,31 +546,28 @@ verified. Mario, enemy-made objects and generators are not shown.
 
 | World | Levels run | Entries | Spawned | Not enemies | Beyond level width | Unexplained |
 |---|---|---|---|---|---|---|
+| 1 | 20 | 148 | 119 | 29 | 0 | 0 |
 | 2 | 20 | 154 | 128 | 26 | 0 | 0 |
-| 3 | 35 | 223 | 182 | 40 | 0 | 1 |
-| 4 | 20 | 182 | 155 | 24 | 0 | 3 |
-| 5 | 29 | 250 | 206 | 34 | 1 | 9 |
-| 6 | 29 | 235 | 217 | 12 | 0 | 6 |
-| 7 | 28 | 249 | 212 | 17 | 13 | 7 |
-| 8 | 20 | 266 | 160 | 103 | 0 | 3 |
-| Total | 181 | 1559 | 1260 | 256 | 14 | 29 |
+| 3 | 35 | 223 | 183 | 40 | 0 | 0 |
+| 4 | 20 | 182 | 157 | 24 | 0 | 1 |
+| 5 | 29 | 250 | 215 | 34 | 1 | 0 |
+| 6 | 29 | 235 | 223 | 12 | 0 | 0 |
+| 7 | 28 | 249 | 216 | 19 | 13 | 1 |
+| 8 | 20 | 266 | 163 | 103 | 0 | 0 |
+| Total (1 to 8) | 201 | 1707 | 1404 | 287 | 14 | 2 |
 
-Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench holes), controllers (auto-scroll, pipe-way, bonus) and
-scene objects (treasure boxes, Toad and the King). "Beyond level width" are entries placed past the level's last screen (the
-end cards of 5-7, 7-7 and 7-9, and 7-7's Paragoombas): the game spawns by scrolling and the camera cannot scroll that far,
-so they never appear in the real game either, as far as the data shows (the decoded level width, from the game's loader, is
-what they exceed). "Unexplained" are real enemy entries that never appeared, not diagnosed: 169 of 181 levels have none. What is
-left: some piranha plants and Venus fire traps, three Podoboo entries, a Dry Bones, and single entries of Spiny, Goomba in shoe,
-Piledriver, Boo stretch, Nipper, Big Green Piranha, Fire Jet and Spike.
+This table replaces the earlier World 1 table above. Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench
+holes, Cheep swarm events), controllers (auto-scroll, pipe-way, bonus) and scene objects (treasure boxes, Toad and the King).
+"Beyond level width" are entries placed past the level's last screen (the end cards of 5-7, 7-7 and 7-9, and 7-7's
+Paragoombas): the game spawns by scrolling and the camera cannot scroll that far, according to the decoded level width (not
+an emulator test). "Unexplained" are two entries in vertical levels: a sideways piranha in the 4-F2 bonus room and a red
+troopa at the end of the 7-1 maze.
 
-Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the two single-disc
-kinds (now every Roto-Disc kind); Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is
-matched by its column only; the four vertically scrolling levels (4-F2 bonus, 5-2 underground, the 7-1 and 7-6 mazes) needed a
-vertical camera (the rebuild sets `Level_7Vertical` and `Level_VertScrollH` so the game spawns by the vertical scroll, and the
-camera goes down to each enemy and follows it; the panorama is a tall picture 256 pixels wide); and the Hammer Bros (and the
-Boomerang, Heavy and Fire Bros) were removed by the game because `ObjInit_HammerBro` checks `Map_EnterViaID` against
-`BattleEnemy_ByEnterID` (the object only stays when the room was entered through that battle), so the rebuild now sets
-that value for the Bro being traced (3 Hammer, 4 Boomerang, 5 Heavy, 6 Fire). Unexplained went 91, 78, 41, 29. The loop of 5-2
-underground is 2400 frames because its cycles do not divide a shorter loop (seam possible). The 1,260 spawned entries have
-only been counted, not watched; the Hammer Bro rooms were looked at in stills and the pink sky of W2HBA was not compared
-with the emulator.
+Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the single-disc kinds;
+Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is matched by its column; vertical
+levels needed a vertical camera (`Level_7Vertical` and `Level_VertScrollH`); Hammer, Boomerang, Heavy and Fire Bros are removed
+unless `Map_EnterViaID` matches their battle; and the game has only five enemy slots and looks at an entry's column once, so
+earlier enemies that are still alive can keep a later one from ever spawning. An entry that is missed is now traced a second
+time with every other object removed (`spawned_alone` in the report). That recovered about 25 entries in Worlds 2 to 8; in
+play, such an entry may not appear if the slots are full. The loop of 5-2 underground is 2400 frames (a seam is possible).
+The spawned entries have only been counted, not watched.

@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # Entries that are generators, controllers or scene objects rather than enemies: not expected to have a drawn instance.
 NOT_ENEMIES = ("CFIRE", "AUTOSCROLL", "TREASURE", "PIPEWAYCONTROLLER", "CLOUDSINBG", "BONUSCONTROLLER", "CANCELEVENT",
-               "CHEEPCHEEPBEGIN", "TOADANDKING", "LAKITUFLEE")
+               "CHEEPBEGIN", "CHEEPCHEEPBEGIN", "TOADANDKING", "LAKITUFLEE")
 BLOCKED = ("HAMMERBRO",)           # does not spawn from the object list in this rebuild (not understood yet)
 
 
