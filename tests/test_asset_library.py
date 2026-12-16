@@ -133,3 +133,14 @@ def test_export_video(tmp_path):
     root=tmp_path/'root'; root.mkdir(); fixture(root); a.write_library(root)
     out=tmp_path/'preview.mp4'; a.export_video(root,out,1)
     assert out.stat().st_size>0
+
+
+def test_audio_loop_settings_in_library(tmp_path):
+    fixture(tmp_path)
+    c=a.write_library(tmp_path)
+    e=next(x for x in c['assets'] if x['id']=='audio:world_1_loop.wav')
+    assert e['provenance']['label']=='captured' and e['provenance']['loop_settings']['loop']['source']=='none'
+    assert 'data-loop=' in (tmp_path/'index.html').read_text(encoding='utf-8')
+    (tmp_path/'audio/loops_override.json').write_text(json.dumps({'schema':1,'assets':{'world_1_loop.wav':{'enabled':True}}}))
+    e=next(x for x in a.write_library(tmp_path)['assets'] if x['id']=='audio:world_1_loop.wav')
+    assert e['provenance']['loop_settings']['loop']['source']=='user'

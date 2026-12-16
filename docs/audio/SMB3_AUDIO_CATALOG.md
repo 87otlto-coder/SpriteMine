@@ -55,3 +55,17 @@ loop data and WAV hashes are unchanged. An existing catalog can be upgraded
 using `apply_presentation_metadata` and `make_index` without re-rendering.
 Owner approval covers the creative usefulness of the library, not exhaustive
 per-asset listening, exact APU state continuity or native Windows DLL playback.
+
+## Loop settings as data and native self-check (PR A of the audio workbench)
+
+`python -m spritemine.audio_loops <catalog dir> [--override file.json]` writes `audio_loops.json`: one record per exported WAV with `label` (`captured`: a render of the original sound engine through GME; nothing is `decoded`), `loop.enabled/start_sample/end_sample/source`, and for intro files the file that follows (`then`). Overrides use `{"schema":1,"assets":{"<file>.wav":{"enabled":true,"start_sample":0,"end_sample":null}}}`, are validated against the file length, and are marked `source: "user"`. The unified library reads `audio/loops_override.json` if present, puts the resulting settings in each asset's provenance, and the page honours them (`data-loop`, applied in the browser by the audio element; whole-file loops use the native `loop` attribute, sub-ranges are approximate to the browser's `timeupdate` rate). WAV files are never changed.
+
+Windows native GME check (headless; prints JSON; exit code 0 only if all checks pass):
+
+```powershell
+Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
+$env:PYTHONPATH = 'src'
+.\.venv\Scripts\python.exe -m spritemine.audio_selfcheck 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' --gme 'F:\Dev\ROMMAGE\TOOLS\GameMusicEmu\gme.dll' --report 'F:\Dev\ROMMAGE\REPORTS\gme_selfcheck.json'
+```
+
+Expected: `"passed": true`; the render hashes depend on the GME version and are for comparison only.
