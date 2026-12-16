@@ -35,3 +35,20 @@ def test_find_loop_none_and_silence():
     assert t.find_loop([((0x4000, i),) for i in range(20)]) is None
     assert t.find_loop([()] * 50) is None
     assert t.find_loop([((0x4000, 1), )] * 4 + [((0x4000, 2),)] * 4 + [((0x4000, 3),)]) is None
+
+
+def test_two_equal_last_frames_are_not_a_loop():
+    stream = [((0x4000, i),) for i in range(50)] + [((0x4000, 99),)] * 2
+    assert t.find_loop(stream) is None
+
+
+def test_loop_must_cover_half():
+    stream = [((0x4000, i),) for i in range(30)] + [((0x4002, 1),), ((0x4002, 2),)] * 3
+    assert t.find_loop(stream) is None
+    assert t.find_loop(stream, min_coverage=0.1)['period_frames'] == 2
+
+
+def test_find_settle():
+    assert t.find_settle([((1, 1),), ((1, 2),)] + [((1, 3),)] * 5) == 2
+    assert t.find_settle([((1, 1),), ((1, 2),), ((1, 3),)]) is None
+    assert t.find_settle([()]) is None

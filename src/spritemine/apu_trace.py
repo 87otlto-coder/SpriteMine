@@ -59,9 +59,11 @@ def trace(prg: bytes, queue: int, value: int, frames: int) -> list[tuple[tuple[i
     return out
 
 
-def find_loop(stream: list, *, min_cycles: int = 2) -> dict | None:
+def find_loop(stream: list, *, min_cycles: int = 2, min_coverage: float = 0.5) -> dict | None:
     """Smallest period P such that the write stream is exactly periodic from some frame `start` to the end,
-    with at least `min_cycles` whole cycles after `start` and writes inside the cycle. None if there is none."""
+    with at least `min_cycles` whole cycles after `start`, the repeating part covering at least `min_coverage` of
+    the stream (so two equal last frames are not mistaken for a loop), and writes inside the cycle.
+    None if there is none. The caller must trace long enough to hold several cycles."""
     n = len(stream)
     for period in range(1, n // min_cycles + 1):
         last_bad = -1
@@ -70,13 +72,25 @@ def find_loop(stream: list, *, min_cycles: int = 2) -> dict | None:
                 last_bad = i
                 break
         start = last_bad + 1
-        if n - start < min_cycles * period:
+        if n - start < min_cycles * period or n - start < min_coverage * n:
             continue
         if not any(stream[start:start + period]):
             continue
         return {'start_frame': start, 'period_frames': period, 'cycles_observed': (n - start) // period,
                 'seconds': period * audio.PERIOD_US / 1e6}
     return None
+
+
+def find_settle(stream: list) -> int | None:
+    """First frame from which every later frame has identical writes (a one-shot sound has finished and the
+    engine only repeats its idle writes). None if the stream never settles over its last frame."""
+    n = len(stream)
+    if n < 2:
+        return None
+    i = n - 1
+    while i > 0 and stream[i - 1] == stream[n - 1]:
+        i -= 1
+    return i if i < n - 1 else None
 
 
 def main():
@@ -92,7 +106,7 @@ def main():
     stream = trace(raw[16:16 + 262144], req.queue, req.value, args.frames)
     loop = find_loop(stream)
     report = {'name': req.name, 'queue': req.queue, 'value': req.value, 'frames': len(stream),
-              'writes': sum(map(len, stream)), 'loop': loop, 'rom_sha256': audio.sha(raw),
+              'writes': sum(map(len, stream)), 'loop': loop, 'settles_from_frame': find_settle(stream), 'rom_sha256': audio.sha(raw),
               'label': 'captured', 'method': 'ROM sound engine on spritemine.cpu6502, APU writes logged'}
     print(json.dumps(report, indent=2))
     if args.out:
