@@ -408,6 +408,7 @@ emu.addEventCallback(function()
     write(0xA2, py); write(0x87, py >> 8)
     write(0xBD, 0); write(0xCF, 0)                  -- no velocity
     write(0x552, 100)                               -- flashing invincibility
+    if os.getenv("SM_STAR") then write(0x553, 0xFF) end   -- star: the game's own contact kills what Mario touches
     write(0x3EE, 1)                                 -- free vertical scroll
     if AUTOSCROLL then write(AUTOSCROLL, 0) end
 end, emu.eventType.startFrame)

@@ -544,30 +544,44 @@ ran without an error (one name, W504_EndL, is shared by two levels, and the tool
 Terrain colours are the game's own; terrain was compared with the emulator only for 1-5, so for these levels it is looked at, not
 verified. Mario, enemy-made objects and generators are not shown.
 
-| World | Levels run | Entries | Spawned | Not enemies | Blocked (Hammer Bro) | Unexplained |
+| World | Levels run | Entries | Spawned | Not enemies | Beyond level width | Unexplained |
 |---|---|---|---|---|---|---|
-| 2 | 20 | 154 | 125 | 26 | 3 | 0 |
-| 3 | 35 | 223 | 174 | 40 | 8 | 1 |
-| 4 | 20 | 182 | 154 | 24 | 1 | 3 |
-| 5 | 29 | 250 | 200 | 34 | 6 | 10 |
-| 6 | 29 | 235 | 213 | 12 | 4 | 6 |
-| 7 | 28 | 249 | 210 | 17 | 2 | 20 |
-| 8 | 20 | 266 | 160 | 103 | 0 | 3 |
-| Total | 181 | 1559 | 1236 | 256 | 24 | 43 |
+| 1 | 20 | 148 | 119 | 29 | 0 | 0 |
+| 2 | 20 | 154 | 128 | 26 | 0 | 0 |
+| 3 | 35 | 223 | 183 | 40 | 0 | 0 |
+| 4 | 20 | 182 | 157 | 24 | 0 | 1 |
+| 5 | 29 | 250 | 215 | 34 | 1 | 0 |
+| 6 | 29 | 235 | 223 | 12 | 0 | 0 |
+| 7 | 28 | 249 | 216 | 19 | 13 | 1 |
+| 8 | 20 | 266 | 163 | 103 | 0 | 0 |
+| Total (1 to 8) | 201 | 1707 | 1404 | 287 | 14 | 2 |
 
-Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench holes), controllers (auto-scroll, pipe-way, bonus) and
-scene objects (treasure boxes, Toad and the King). "Blocked" are Hammer Bros: in W2HBA the slot that should hold the Hammer
-Bro is filled with object id 0 at its position, so the object list entry is turned into something else; not
-understood yet. "Unexplained" are real enemy entries that never appeared, not diagnosed: 165 of 181 levels have none. What is
-left: the end cards of 5-7, 7-7 and 7-9, 7-7's Paragoombas, some piranha plants and Venus fire traps, three Podoboo entries,
-a Dry Bones, and single entries of Spiny, Goomba in shoe, Piledriver, Boo stretch and Nipper.
+This table replaces the earlier World 1 table above. Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench
+holes, Cheep swarm events), controllers (auto-scroll, pipe-way, bonus) and scene objects (treasure boxes, Toad and the King).
+"Beyond level width" are entries placed past the level's last screen (the end cards of 5-7, 7-7 and 7-9, and 7-7's
+Paragoombas): the game spawns by scrolling and the camera cannot scroll that far, according to the decoded level width (not
+an emulator test). "Unexplained" are two entries in vertical levels: a sideways piranha in the 4-F2 bonus room and a red
+troopa at the end of the 7-1 maze.
 
-Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the two single-disc
-kinds (now every Roto-Disc kind); Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is
-matched by its column only; and the four vertically scrolling levels (4-F2 bonus, 5-2 underground, the 7-1 and 7-6 mazes)
-needed a vertical camera. For these the rebuild sets `Level_7Vertical` and `Level_VertScrollH` so the game spawns by the
-vertical scroll (`Level_ObjectsSpawnByScrollV`), and the camera goes down to each enemy and follows it; the panorama is then
-a tall picture 256 pixels wide. This moved 26 of their 30 entries from missing to spawned (the table above is from the full run
-before this fix, adjusted for those four levels, which were re-run on their own). The loop of 5-2 underground is 2400 frames
-because its cycles do not divide a shorter loop (seam possible). Unexplained went 91 to 78 to 41 to 43 (two of the vertical
-levels' entries still do not appear and are counted there). The 1,236 spawned entries have only been counted, not watched.
+Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the single-disc kinds;
+Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is matched by its column; vertical
+levels needed a vertical camera (`Level_7Vertical` and `Level_VertScrollH`); Hammer, Boomerang, Heavy and Fire Bros are removed
+unless `Map_EnterViaID` matches their battle; and the game has only five enemy slots and looks at an entry's column once, so
+earlier enemies that are still alive can keep a later one from ever spawning. An entry that is missed is now traced a second
+time with every other object removed (`spawned_alone` in the report). That recovered about 25 entries in Worlds 2 to 8; in
+play, such an entry may not appear if the slots are full. The loop of 5-2 underground is 2400 frames (a seam is possible).
+The spawned entries have only been counted, not watched.
+
+### Check in the emulator with a star bot
+
+`tools/m5_objects/star_bot.py` loads a level in MesenCE, drags Mario through every entry with the star timer held (so the
+game's own star contact kills what he touches and frees slots) and records which entries appear. It was run on the 14 levels
+that had unexplained misses before the "alone" retrace. Of those 29 previously unexplained entries, 20 appeared in the game,
+including the 7-1 red troopa that the rebuild still misses. 4 could not be tested (the camera never leaves the first screen
+in 5-2's alternate room, W5F2_AltL). 5 did not appear: a flipped red piranha in W606_UnderL, a Podoboo in W8H2L, the
+sideways piranha in the 4-F2 bonus room (also missed by the rebuild), and two Cheep swarm triggers (events, not objects).
+The 5-7 end card was not seen either, as expected for a card past the level width. So the retrace with other objects removed
+agrees with the game: those enemies do appear once earlier ones are gone.
+Limits: Mario is moved by position writes, not played; autoscroll is off; hazards a star cannot kill keep their slots; some
+rooms lock the camera (W5F2_AltL, the far end of W80F_AltL), so their later entries are not tested and are reported as
+`not_reached`. The camera reach was computed for the recorded runs after the fact.
