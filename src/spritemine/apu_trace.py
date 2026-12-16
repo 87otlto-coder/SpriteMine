@@ -74,7 +74,8 @@ def find_loop(stream: list, *, min_cycles: int = 2, min_coverage: float = 0.5) -
         start = last_bad + 1
         if n - start < min_cycles * period or n - start < min_coverage * n:
             continue
-        if not any(stream[start:start + period]):
+        cycle = stream[start:start + period]
+        if not any(cycle) or len(set(cycle)) == 1:   # silent or constant: an idle state, not a loop
             continue
         return {'start_frame': start, 'period_frames': period, 'cycles_observed': (n - start) // period,
                 'seconds': period * audio.PERIOD_US / 1e6}
