@@ -64,6 +64,8 @@ def merge(auto: dict, override: dict | None) -> dict:
         if not isinstance(lp['enabled'], bool):
             raise ValueError('enabled must be true or false')
         end = total if lp['end_sample'] is None else lp['end_sample']
+        if end is None:
+            continue  # length unknown (manifest lacks it): nothing to check against
         if total is None:
             total = end
         if not (isinstance(lp['start_sample'], int) and isinstance(end, int) and isinstance(total, int)
