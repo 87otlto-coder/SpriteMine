@@ -110,3 +110,10 @@ python tools\m4_levels\link_probe.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3
 ```
 
 Results are written to `link_probe.json` in the report folder. See the PR for the first run.
+
+### Probe finding: doors never exit to the map
+
+The first probe run (346 entrances: 221 match, 40 differ, 85 not entered) showed the decoder wrongly called doors in
+Bowser's castle (W80FL and W80F_AltL) map exits. In the code, a door only sets `Level_JctCtl` (1 when the level's pipes
+exit, else 3); only `Level_PipeEnter`, reached by pipes, sets `Level_ExitToMap`. Control 1 runs `Level_JctInit`, the
+alternate area. Doors and the P-switch door are therefore always `alt_area` links, and each two-tile-tall door is listed once.

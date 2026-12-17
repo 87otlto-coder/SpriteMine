@@ -110,9 +110,12 @@ CONTROL_OF = {"exit_to_map": 1, "big_question_area": 2, "big_question_return": 2
 def judge(edge: dict, seen: dict) -> dict:
     """Compare one decoded link with what the game did."""
     expected = CONTROL_OF[edge["type"]]
+    # A door in a level whose pipes exit to the map sets Level_JctCtl = 1, which the junction code runs as
+    # Level_JctInit (alternate area); it does not set Level_ExitToMap.
+    accepted = {expected, 1} if edge["type"] == "alt_area" and edge.get("trigger", {}).get("entry") in ("door", "p_switch_door") else {expected}
     if not seen["pipe_or_door_entered"]:
         return {"verdict": "not_entered"}
-    checks = {"jct_ctl": expected in seen["level_jct_ctl_values"]}
+    checks = {"jct_ctl": bool(accepted & set(seen["level_jct_ctl_values"]))}
     if edge["type"] == "exit_to_map":
         checks["exit_to_map"] = seen["exit_to_map"]
     else:

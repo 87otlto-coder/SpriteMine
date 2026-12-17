@@ -196,6 +196,8 @@ def group_mouths(cells: list[dict]) -> list[dict]:
         key = (c["x"], c["y"], c["entry"], c["kind"])
         if key in taken:
             continue
+        if c["entry"] == "door" and (c["x"], c["y"] - 1, c["entry"], c["kind"]) in index:
+            continue  # a door is two tiles tall; list it once, by its top tile
         width = 1
         if c["entry"] in ("vertical", "door"):
             while (c["x"] + width, c["y"], c["entry"], c["kind"]) in index and width < 2:
@@ -463,7 +465,7 @@ def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
         elif kind == "alt":
             if node["in_big_question_area"]:
                 kind = "big_question"
-            elif not header["pipe_not_exit"]:
+            elif not header["pipe_not_exit"] and mouth["entry"] != "door":
                 edges.append({**base, "type": "exit_to_map", "to": None})
                 continue
             else:
@@ -471,7 +473,10 @@ def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
                         "to_object_list": alt["object_list"] if alt else None}
                 if alt is None:
                     edge["unresolved"] = {"alt_layout": header["alt_layout"], "alt_tileset": header["alt_tileset"]}
-                edge["arrival"] = arrival_for(an, node, 3, mouth, (worlds[0] or 1) - 1)
+                # A door sets Level_JctCtl = 1 when pipes exit to the map, and the junction code treats 1 as
+                # Level_JctInit (alternate area); only a pipe reaches Level_PipeEnter, which flags exit to map.
+                control = 1 if (mouth["entry"] == "door" and not header["pipe_not_exit"]) else 3
+                edge["arrival"] = arrival_for(an, node, control, mouth, (worlds[0] or 1) - 1)
                 edge["arrival_from_entry"] = mouth["has_start_entry"]
                 edges.append(edge)
                 continue
@@ -756,8 +761,9 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict, *, rgb_pr
     for key, node in sorted(nodes.items()):
         edges += links_for_node(an, node, big_q_blocks)
         for item in exit_objects(an, key[0]):
-            if item["kind"] == "p_switch_door" and node["header"]["pipe_not_exit"]:
-                # ObjNorm_PDoor: Level_JctCtl = 3 (general junction) when the level's pipes do not exit
+            if item["kind"] == "p_switch_door":
+                # ObjNorm_PDoor: Level_JctCtl = 3 when the level's pipes do not exit, else 1 (Level_JctInit):
+                # either way the alternate area is loaded, not the map
                 alt = resolve_alt(an, node)
                 mouth = {"x": item["x"], "y": item["y"], "screen": departure_screen(item["x"], item["y"], node["vertical"])}
                 world = (node["worlds"] or [1])[0] - 1
@@ -765,7 +771,7 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict, *, rgb_pr
                               "to": [alt["prg_offset"], alt["tileset"]] if alt else None,
                               "trigger": {**item, "screen": mouth["screen"], "entry": "p_switch_door",
                                           "width": 1, "tiles": []},
-                              "arrival": arrival_for(an, node, 3, mouth, world),
+                              "arrival": arrival_for(an, node, 3 if node["header"]["pipe_not_exit"] else 1, mouth, world),
                               "arrival_from_entry": mouth["screen"] in node["junction_starts_by_int"]})
             else:
                 edges.append({"type": "exit_to_map", "from": list(key), "to": None, "trigger": item,
