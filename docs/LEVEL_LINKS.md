@@ -87,10 +87,26 @@ No World 8 map table in the reference names `W8HBA` or `W8HBB`. That is a statem
 
 ## Not verified
 
-- No pipe, door or junction has been observed in the emulator. The rules are the disassembly's; the junction code ran on
+- Until the probe below is run, no pipe, door or junction has been observed in the emulator. The rules are the disassembly's; the junction code ran on
   the project's 6502 core, which has no PPU and no interrupts. Observation in MesenCE is the next step.
 - Where a pipe sits inside a level (which tile a player stands on) and whether a player can reach it is not checked.
 - In-level transit pipes: only their positions are listed.
 - Vertical levels use the game's screen index formula from `LevelJct_GetVScreenH`, applied to the pipe's row.
-- Map objects that start areas (airship, coin ship, King's room, white Toad House tables) are read from their tables
-  in the reference but are not yet edges in `level_links.json`.
+- Table-started areas (airship, coin ship, King's room, Toad shop, junction tables, Vs, bonus) are `table_entry` edges
+  read from the reference tables. Which of them the game really starts, and when, is not observed.
+
+## Emulator probe (MesenCE)
+
+`tools/m4_levels/link_probe.py` and `link_probe.lua` try each pipe and door link in the emulator and compare what
+the game does (`Level_JctCtl`, `Level_PipeMove`, `Level_ExitToMap`, tileset, arrival position, layout pointer)
+with the decoded edge. Each attempt loads the level the way `capture_level.lua` does, places the player beside the
+entrance, holds a direction and logs the watched bytes per frame. Verdicts: `match`, `differs` (the game did
+something else, a finding about the decoder), `not_entered` (no junction began; says nothing about the edge).
+Player placement is a heuristic and is not a claim about gameplay. Only non-vertical levels are probed.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+python tools\m4_levels\link_probe.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_links.json> <work dir> <report dir> --mesen <Mesen.exe> --fetch-reference --only W101L
+```
+
+Results are written to `link_probe.json` in the report folder. See the PR for the first run.

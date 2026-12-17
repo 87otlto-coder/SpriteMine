@@ -503,6 +503,32 @@ def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
     return edges
 
 
+def table_entries(an: Analysis) -> list[dict]:
+    """Layouts that the game picks from a table instead of from a map slot or a header.
+
+    Airship, coin ship, King's room, white Toad House, 2P Vs, the bonus game, and the per-world
+    Big [?] and generic end areas. Each row names the table, the index and the block, read from the ROM.
+    The special warp-whistle Toad House is set by code (``TOAD_SpecL``) and is listed with its own note.
+    """
+    rows = []
+    for table, count, how, fixed, tileset_label in POINTER_TABLES:
+        if table not in an.asm.label_offsets:
+            continue
+        tilesets = an.table_bytes(tileset_label, count) if tileset_label else [fixed] * count
+        for index, address in enumerate(an.table_words(table, count)):
+            target = an.pointers.layout(tilesets[index], address)
+            rows.append({"type": "table_entry", "table": table, "index": index,
+                         "world": index + 1 if count == 8 else None, "how": how,
+                         "to": [target, tilesets[index]] if target is not None else None,
+                         "layout_address": address, "evidence": "decoded"})
+    if "TOAD_SpecL" in an.asm.label_offsets:
+        target = an.asm.label_offsets["TOAD_SpecL"]
+        rows.append({"type": "code_entry", "table": None, "how": "special Toad House for the 1-3 warp whistle "
+                     "(ObjNorm in PRG001 sets Level_LayPtr to TOAD_SpecL and Level_JctCtl = 5; tileset 7)",
+                     "to": [target, 7], "evidence": "decoded"})
+    return rows
+
+
 def exit_objects(an: Analysis, offset: int) -> list[dict]:
     wanted = {an.constants[name]: (label, status) for name, label, status in EXIT_OBJECTS if name in an.constants}
     return [{"object": item["name"], "kind": wanted[item["id"]][0], "evidence": wanted[item["id"]][1],
@@ -739,6 +765,8 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict, *, rgb_pr
             else:
                 edges.append({"type": "exit_to_map", "from": list(key), "to": None, "trigger": item,
                               "evidence": item["evidence"]})
+
+    edges += table_entries(an)
 
     # 3. blocks that no map slot or header reaches
     built_offsets = {k[0] for k in nodes}
