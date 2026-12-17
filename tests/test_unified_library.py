@@ -206,6 +206,7 @@ def test_build_plan_commands(tmp_path):
     assert str(tmp_path / "old/levels") in plans["sprites"].commands[0]            # reused levels feed later stages
     assert plans["panoramas"].commands[0][-5:-2] == ["--worlds", "1", "2"] or "--worlds" in plans["panoramas"].commands[0]
     assert [c[2] for c in plans["audio"].commands if c[1] == "-m"] == ["spritemine.audio_catalog", "spritemine.apu_trace", "spritemine.audio_loops"]
+    assert plans["audio"].commands[0][-3:] == ["--stems", "overworld", "underground"]   # solo voices, as in docs/audio
 
 
 def test_build_stops_when_input_missing(tmp_path, rom):
