@@ -105,6 +105,8 @@ a wrong map:
 - **2 bonus rooms**: the dragged player pressed a P-switch. The capture script now keeps the
   P-switch timer at zero.
 
+See [LEVEL_LINKS.md](LEVEL_LINKS.md) for level-to-level links (pipes, doors, alternate areas, exits) and the 40 other layout blocks.
+
 ## Not verified or not covered
 
 - 17% of map cells were never in a compared frame. In locked rooms and short areas the scripted

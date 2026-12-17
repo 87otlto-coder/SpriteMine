@@ -96,7 +96,7 @@ def test_loader_output_is_read_back_and_random_cells_are_marked():
 def test_layout_outside_the_tileset_bank_is_refused():
     prg, assembly = fake_game()
     with pytest.raises(cpu6502.CpuError, match="not in the bank"):
-        level_build.build_level(prg, assembly, BANK + 5, 1, 0)
+        level_build.build_level(prg, assembly, 2 * BANK + 5, 1, 0)   # neither the A000 nor the C000 bank
 
 
 def scene(width: int = 420, height: int = 216) -> Image.Image:
