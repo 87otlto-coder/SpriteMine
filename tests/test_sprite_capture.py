@@ -226,3 +226,6 @@ def test_hangs_needs_most_sightings_to_be_flipped_throughout():
     assert sprites.hangs([(30, flipped), (5, upright)])
     assert not sprites.hangs([(30, upright), (5, flipped)])          # a killed enemy is flipped for a moment only
     assert not sprites.hangs([(3, flipped + upright)])               # flipped in part only
+    behind = ((0, 0, 0, 1, 0xA0, ()), (0, 8, 0, 1, 0x80, ()))         # a plant: its pipe-mouth sprite is behind and not flipped
+    assert sprites.hangs([(10, behind + ((0, 16, 0, 1, 0x20, ()),))])
+    assert not sprites.hangs([(10, ((0, 0, 0, 1, 0x20, ()),))])      # nothing in front: not decided by it

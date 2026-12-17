@@ -332,13 +332,18 @@ def draw(sprites: tuple, chr_rom: bytes, rgb: bytes) -> Image.Image:
 
 
 def hangs(poses: list) -> bool:
-    """True when an owner mostly hangs: most of its poses (weighted by times seen) are drawn vertically flipped throughout.
+    """True when an owner mostly hangs: most of its poses (weighted by times seen) are drawn vertically flipped throughout (sprites behind the background aside).
 
     ``poses`` holds (times seen, sprites). The ceiling piranha plants and other upside-down objects are anchored by their top
     edge (the pipe or block they hang from stays still while the rest moves). A right-way-up object that is drawn flipped for a
     moment (a killed enemy) is not a hanging one, because most of its poses are not flipped.
     """
-    flipped = sum(seen for seen, sprites in poses if sprites and all(s[4] & 0x80 for s in sprites))
+    def upside_down(sprites: tuple) -> bool:
+        # Sprites drawn behind the background (the part of a plant at the pipe's mouth) are not flipped with the rest.
+        shown = [s for s in sprites if not s[4] & 0x20]
+        return bool(shown) and all(s[4] & 0x80 for s in shown)
+
+    flipped = sum(seen for seen, sprites in poses if upside_down(sprites))
     return flipped * 2 > sum(seen for seen, _ in poses)
 
 
