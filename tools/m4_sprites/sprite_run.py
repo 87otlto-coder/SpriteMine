@@ -19,6 +19,7 @@ import os
 import sys
 import tarfile
 import zipfile
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -26,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "m4_levels"))
 
 import native_check  # noqa: E402
-from spritemine import draw_reach, inventory, inventory_decode as dec, refasm, sprite_capture as sprites  # noqa: E402
+from spritemine import inventory, inventory_decode as dec, refasm, sprite_capture as sprites, sprite_leftovers  # noqa: E402
 from spritemine.rom import load_rom  # noqa: E402
 
 BANK = 8192
@@ -51,6 +52,26 @@ STAGE_LIST_ADDRESS = 0x7800    # above World 1-1's tile memory, which ends below
 # overwrite each other's.
 STAGE_BATCHES = ((0x81,), (0x53,), (0xD5,), (0xB6,), (0x2E,), (0x08,))
 STAGE_SCRIPT = "600:"
+# Kuribo's shoe. A Goomba in a shoe is staged on top of the brick arch at the left of World 5-3's inner map
+# (columns 6 to 9, row 22; ground at row 25), three tiles up, and Mario starts under it. The "shoe" key bumps the block to
+# throw the Goomba out and then drops Mario into the empty shoe. A Hammer Bro further right is what
+# takes the shoe away again.
+SHOE_LEVEL = "W503_InsideL"
+SHOE_STAGE, SHOE_START = "43,7,20;129,22,23", "112,368"
+SHOE_SCRIPT = ("600:shoe;40:;60:right;60:left;30:;20:a;40:;40:right+a;40:;40:down;20:;30:b;30:;"
+               "30:left+a;40:;" + "24:right+a;6:right;" * 40 + "200:right")
+# (run name, object id, column, row, script, Mario start position or None). All on World 1-1.
+LEFTOVER_STAGES = (
+    ("pswitchdoor", 0x08, 12, 24, "300:pswitch", None),
+    ("invisiblelift", 0x2E, 9, 23, "300:", "144,320"),
+    ("object_AB", 0xAB, 12, 20, "600:", None),
+    ("cheep_event", 0xB4, 12, 20, "900:", None),
+    ("spikecheep_event", 0xB5, 12, 20, "900:", None),
+    ("lakituflee_event", 0xB6, 12, 20, "300:", None),
+    ("clouds_event", 0xB8, 12, 20, "1800:", None),
+    ("treasurebox_event", 0xBA, 12, 20, "600:", None),
+    ("cancel_event", 0xBB, 12, 20, "300:", None),
+)
 # Enemies that can be stomped, kicked or killed. Each is staged four times in World 1-1 and Mario plays
 # against them with reactive keys (see capture_level.lua): "auto" runs right and jumps when an object
 # is ahead, "firing" taps B, "star" keeps the star timer full. The game's own code then moves each
@@ -80,13 +101,15 @@ WATER_SCRIPT = ("60:;" + "8:a;16:;" * 6 + "8:right+a;16:right;" * 6 + "8:left+a;
 
 def jobs_for(levels: Path, only: list[str]) -> list[dict]:
     """One run per object list of each map, then the scripted Mario runs."""
-    found, scripted, slopes = [], {}, {}
+    found, scripted, slopes, shoes = [], {}, {}, {}
     for path in sorted(levels.glob("world*/*.json")):
         level = json.loads(path.read_text("utf-8"))
         if level["name"] in (LAND_LEVEL, WATER_LEVEL):
             scripted.setdefault(level["name"], path)
         if level["name"] == SLOPE_LEVEL:
             slopes.setdefault(level["name"], path)
+        if level["name"] == SHOE_LEVEL:
+            shoes.setdefault(level["name"], path)
         if only and level["name"] not in only:
             continue
         for n, objects in enumerate(level["object_lists"]):
@@ -115,6 +138,16 @@ def jobs_for(levels: Path, only: list[str]) -> list[dict]:
                           "stage": "114,8,20", "suit": 0, "script": "40:;300:right"})
             found.append({"id": "mario_statue_tanooki", "level": scripted[LAND_LEVEL], "objects": None,
                           "stage": "", "suit": 5, "script": STATUE_SCRIPT})
+    if (not only or "shoe" in only) and SHOE_LEVEL in shoes:
+        found += [{"id": f"mario_shoe_{name}", "level": shoes[SHOE_LEVEL], "objects": None, "stage": SHOE_STAGE,
+                   "start": SHOE_START, "suit": suit, "script": SHOE_SCRIPT} for suit, name in enumerate(SUITS)]
+    if (not only or "leftover" in only) and LAND_LEVEL in scripted:
+        for name, ident, column, row, script, start in LEFTOVER_STAGES:
+            job = {"id": f"leftover_{name}", "level": scripted[LAND_LEVEL], "objects": None,
+                   "stage": f"{ident},{column},{row}", "script": script, "suit": 1}
+            if start:
+                job["start"] = start
+            found.append(job)
     if not only or "player" in only:
         for name, script, scene in ((LAND_LEVEL, LAND_SCRIPT, "land"), (WATER_LEVEL, WATER_SCRIPT, "water")):
             if name in scripted:
@@ -163,7 +196,9 @@ class Worker:
                     "SM_HVIS": labels["Objects_SprHVis"], "SM_VVIS": labels["Objects_SprVVis"],
                     "SM_AUTOSCROLL": labels["Level_AScrlConfig"],
                     "SM_OBJECT_STATE": labels["Objects_State"], "SM_OBJECT_FRAME": labels["Objects_Frame"],
-                    "SM_PLAYER_FRAME": labels["Player_Frame"], "SM_PLAYER_SUIT": labels["Player_Suit"]}
+                    "SM_PLAYER_FRAME": labels["Player_Frame"], "SM_PLAYER_SUIT": labels["Player_Suit"],
+                    "SM_CANNON": labels["CannonFire_ID"], "SM_EVENT": labels["Level_Event"],
+                    "SM_KURIBO": labels["Player_Kuribo"], "SM_VAR4": labels["Objects_Var4"]}
         if job.get("stage"):
             settings.update(SM_STAGE=job["stage"], SM_INPUT=job.get("script", STAGE_SCRIPT), SM_SUIT=job.get("suit", 0),
                             SM_QUEUE_SUIT=labels["Player_QueueSuit"], SM_SPRITE_EVERY=1)
@@ -191,13 +226,19 @@ class Worker:
         found: dict = {}
         timeline: list = []
         alive: set = set()
+        cannons: set = set()
+        events: set = set()
+        in_shoe: set = set()
         try:
             native_check.capture(self.exe, self.work / "replay.nes", folder, self.settings(job))
-            mario_frames = {int(f): int(p) for f, p, _ in
-                            (line.split(",") for line in (folder / "player.csv").read_text().splitlines()[1:])}
-            for line in (folder / "slots.csv").read_text().splitlines()[1:]:
-                _, states, ids, _ = line.split(",")
-                alive.update(int(i, 16) for s, i in zip(states.split(), ids.split()) if s != "00")
+            mario_frames = {}
+            for line in (folder / "player.csv").read_text().splitlines()[1:]:
+                frame, player_frame, _, kuribo = line.split(",")
+                mario_frames[int(frame)] = int(player_frame)
+                if kuribo != "0":
+                    in_shoe.add(int(frame))
+            ran, cannons, events = slot_history((folder / "slots.csv").read_text())
+            alive.update(ran)
             log = folder / "sprites.bin"
             data = log.read_bytes()
             first = None
@@ -223,13 +264,14 @@ class Worker:
                     if key not in found:
                         found[key] = {"sprites": pose, "seen": 0, "run": job["id"], "frame": record.frame,
                                       "checked": 0, "wrong": 0, "colours": {}, "states": {},
-                                      "frames": {}, "shape": key[1]}
+                                      "frames": {}, "shoe": 0, "shape": key[1]}
                     found[key]["seen"] += 1
                     if state is not None:
                         found[key]["states"][state] = found[key]["states"].get(state, 0) + 1
                     if owner[0] == "player":
                         pf = mario_frames.get(record.frame)
                         found[key]["frames"][pf] = found[key]["frames"].get(pf, 0) + 1
+                        found[key]["shoe"] += record.frame in in_shoe
                     version = tuple(sorted((s[0], s[1], s[5]) for s in pose))
                     found[key]["colours"].setdefault(version, [0, pose])[0] += 1
                     compared = sum(counts[i][0] for i in where if i in counts)
@@ -242,6 +284,7 @@ class Worker:
         except (OSError, RuntimeError, ValueError, KeyError, IndexError) as exc:
             entry["error"] = str(exc)
         spans = [dict(s, run=job["id"]) for s in sprites.segments(timeline)]
+        entry.update(frames_in_shoe=len(in_shoe), cannon_fires=sorted(cannons), level_events=sorted(events))
         return {"entry": entry, "found": found, "segments": spans, "alive": sorted(alive)}
 
 
@@ -257,12 +300,25 @@ def _run(job: dict) -> dict:
     return _worker.run(job)
 
 
+def slot_history(text: str) -> tuple[set, set, set]:
+    """From slots.csv: object ids that ran in a slot, cannon-fire ids and level events that were set."""
+    ran, cannons, events = set(), set(), set()
+    for line in text.splitlines()[1:]:
+        _, states, ids, _, fires, event = line.split(",")
+        ran.update(int(i, 16) for s, i in zip(states.split(), ids.split()) if s != "00")
+        cannons.update(int(f, 16) for f in fires.split() if f != "00")
+        if event != "00":
+            events.add(int(event, 16))
+    return ran, cannons, events
+
+
 def merge(library: dict, found: dict) -> None:
     for key, pose in found.items():
         if key in library:
             library[key]["seen"] += pose["seen"]
             library[key]["checked"] = max(library[key]["checked"], pose["checked"])
             library[key]["wrong"] += pose["wrong"]
+            library[key]["shoe"] = library[key].get("shoe", 0) + pose.get("shoe", 0)
             for state, count in pose["states"].items():
                 library[key]["states"][state] = library[key]["states"].get(state, 0) + count
             for frame, count in pose["frames"].items():
@@ -343,24 +399,6 @@ def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 
     return out[:keep]
 
 
-def account(files: dict, ident: int, name: str | None, ran: bool) -> dict:
-    """Evidence for one placed object id that no run captured a sprite for."""
-    out = {"id": f"{ident:02X}", "name": name, "ran_in_an_object_slot": ran}
-    out.update(draw_reach.account(files, ident))
-    if name:
-        out["code_references"] = draw_reach.references(files, f"OBJ_{name}")
-    if out.get("in_object_tables") and not out["drawers_reached"]:
-        out["conclusion"] = "its code cannot reach a sprite-drawing routine: it draws nothing of its own"
-    elif not out.get("in_object_tables"):
-        out["conclusion"] = ("not in the object tables: no object routine of its own; "
-                             "see code_references for where the game handles the id")
-    else:
-        out["conclusion"] = ("its code can reach a drawing routine; "
-                             + ("it ran in a slot and drew nothing in these runs" if ran
-                                else "it never ran in a slot in these runs") + ": not shown to draw nothing")
-    return out
-
-
 def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict,
                   spans: list | None = None, pf_names: dict | None = None) -> tuple[list[dict], dict]:
     """One sheet of poses per owner, a catalogue and an index page."""
@@ -429,6 +467,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
                        "runs": len(p["runs"]), "sheet_rect": rects.get(n),
                        "object_states": {STATE_NAMES.get(s, str(s)): c for s, c in sorted(p["states"].items())},
                        "mario_frames": mario_frame_names(p["frames"], pf_names),
+                       "times_seen_in_kuribo_shoe": p.get("shoe", 0),
                        "screen_pixels_checked": p["checked"], "screen_pixels_wrong": p["wrong"],
                        "colour_versions": [{"times_seen": n, "colours": [list(s[5]) for s in pictured]}
                                            for n, pictured in sorted(p["colours"].values(), key=lambda v: -v[0])],
@@ -464,6 +503,8 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
     (work / "replay.nes").write_bytes(rom.image)
     library: dict = {}
     entries, spans, alive = [], [], set()
+    cannon_runs: dict = {}
+    event_runs: dict = {}
     with ProcessPoolExecutor(max_workers=jobs, initializer=_start,
                              initargs=(rom_path, work, files, exe, rgb_profile)) as pool:
         for result in pool.map(_run, todo):
@@ -471,6 +512,10 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
             merge(library, result["found"])
             spans += result["segments"]
             alive.update(result["alive"])
+            for value in result["entry"].get("cannon_fires", []):
+                cannon_runs.setdefault(value, []).append(result["entry"]["run"])
+            for value in result["entry"].get("level_events", []):
+                event_runs.setdefault(value, []).append(result["entry"]["run"])
             print(json.dumps({k: result["entry"][k] for k in ("run", "error") if k in result["entry"]}
                              | {"poses": len(result["found"])}), flush=True)
 
@@ -492,6 +537,10 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
     used = {s[half] // 16 for c in catalogue for p in c["poses"] for s in p["sprites"]
             for half in ("chr_offset_top", "chr_offset_bottom")}
 
+    routines = sorted(c["name"] for c in catalogue if c["owner"] == "routine")
+    leftovers = [sprite_leftovers.outcome(files, i, names, i in alive, captured, routines, cannon_runs, event_runs)
+                 for i in sorted(placed - captured)]
+
     def total(key):
         return sum(e[key] for e in entries)
 
@@ -506,8 +555,10 @@ def run(rom_path: Path, levels: Path, work: Path, output: Path, report: Path, fi
         "object_ids_placed_and_captured": len(placed & captured),
         "object_ids_captured_not_placed": len(captured - placed),
         "object_ids_placed_not_captured": sorted(f"{i:02X} {names.get(i, '')}".strip() for i in placed - captured),
-        "uncaptured_object_evidence": [account(files, i, names.get(i), i in alive) for i in sorted(placed - captured)],
-        "routines_captured": sorted(c["name"] for c in catalogue if c["owner"] == "routine"),
+        "uncaptured_object_evidence": leftovers,
+        "uncaptured_outcomes": dict(sorted(Counter(row["outcome"] for row in leftovers).items())),
+        "poses_seen_in_kuribo_shoe": sum(bool(p["times_seen_in_kuribo_shoe"]) for c in catalogue for p in c["poses"]),
+        "routines_captured": routines,
         "player_suits_captured": sorted(c["name"] for c in catalogue if c["owner"] == "player"),
         "poses": sum(len(c["poses"]) for c in catalogue),
         "poses_not_shown": not_shown,

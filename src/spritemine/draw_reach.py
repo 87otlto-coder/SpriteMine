@@ -15,7 +15,7 @@ import re
 LABEL = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*):", re.M)
 CALL = re.compile(r"\b(?:JSR|JMP|BEQ|BNE|BCC|BCS|BPL|BMI|BVC|BVS|BLT|BGE|BRA)\s+([A-Za-z_][A-Za-z0-9_]*)")
 WORD = re.compile(r"\.word\s+([^;\n]+)")
-TABLE = re.compile(r"\.word\s+([A-Za-z_][A-Za-z0-9_]*)[^;\n]*;\s*Object \$([0-9A-Fa-f]{2}) - (\w+)")
+TABLE = re.compile(r"\.word\s+([A-Za-z_][A-Za-z0-9_]*)[^;\n]*;\s*Object \$([0-9A-Fa-f]{2})(?: - (\w+))?")
 ENDS = ("RTS", "RTI", "JMP")
 
 
