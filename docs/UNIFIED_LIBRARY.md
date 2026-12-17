@@ -1,7 +1,7 @@
 # Unified asset library
 
-Status: draft, 2026-12-17. Implemented in `spritemine.unified`; run on synthetic fixtures and on the real catalog JSON shapes
-only. It has **not** yet been run end to end on the project PC (see "Not verified").
+Status: 2026-12-17. Implemented in `spritemine.unified`; `library build` has been run end to end once on the project PC
+(see "First full build").
 
 ## Why
 
@@ -128,7 +128,8 @@ One command from the ROM ZIP (runs every stage, including MesenCE for sprites; h
   --rom 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' --out $out `
   --rgb-profile 'F:\Dev\ROMMAGE\FIXTURE\SMB3\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin' `
   --graphics-zip 'F:\Dev\ROMMAGE\OUTPUT\SMB3\World11M1\World11_Frame450840_Graphics.zip' `
-  --mesen 'F:\Dev\ROMMAGE\TOOLS\<MesenCE folder>\Mesen.exe' --gme 'F:\Dev\ROMMAGE\TOOLS\GameMusicEmu\gme.dll' --dry-run
+  --map-package 'F:\Dev\ROMMAGE\FIXTURE\packages\SpriteMine_World1_Map_Animated_Private.zip' `
+  --mesen 'F:\Dev\ROMMAGE\TOOLS\Mesence\Mesen.exe' --gme 'F:\Dev\ROMMAGE\TOOLS\GameMusicEmu\gme.dll' --dry-run
 ```
 
 `--dry-run` prints the exact stage commands and stops; drop it to run. `--reuse levels=<path> sprites=<path> ...` uses a
@@ -136,16 +137,22 @@ finished folder instead of running that stage (roles: `levels` (the `levels` fol
 `panoramas`, `panorama_reports`, `audio`); `--skip` leaves a stage out. Intermediate folders go to `<out>.work`.
 A failing stage stops the build before assembling.
 
+## First full build (2026-12-17, project PC, commit b233b2b)
+
+Times: levels 57 s, links 22 s, sprites 14 min 14 s, graphics 13 s, panoramas 25 min 5 s (`--jobs 4`), audio 34 s,
+assembly 11 s. `verify`: 1,921 files checked, no problems. `validate`: no problems. 1,285 entries: graphics 351
+(144 raw, 180 rendered, 27 decoded), sprites 174 captured, levels 423 (222 decoded maps, 201 composed panoramas),
+links 262 decoded, audio 75 captured; `missing` empty. The `resume` sound request produces no signal and has no entry.
+
+Compared with the earlier `AllWorlds-20261217-112820` run: all 201 GIFs and 362 stills are byte-identical, and every
+field of every `asset_enemies.json` except `tool_git_commit` is equal.
+
+That build left out the ten solo voice files of the overworld and underground themes (the build did not pass `--stems`).
+The build now passes them.
+
 ## Not verified
 
-- Never run on the real PC folders or with real files. Adapters were checked against the real catalog JSON structures
-  (all 174 sprites, 222 areas, 40 special blocks, 85 audio files, 207 graphics entries parsed) with stub image files, and
-  against synthetic fixtures with real files in `tests/test_unified_library.py`.
-- The `build` stage commands are built from each tool's documented arguments; the whole chain has not been executed.
-  In particular the panorama stage uses `enemy_batch.py` as it is; whether it reproduces the existing `AllWorlds` run
-  (star bot, Hammer Bros, per-level loop overrides) is unchecked.
 - The viewer was exercised in headless Chromium on a synthetic library (tabs, search, detail dialog, audio loop
-  controls, no console errors), not on a full-size one. A full library has about 1,500 entries and hundreds of
-  multi-megabyte GIFs, which load only when an entry is opened or scrolled to.
+  controls, no console errors), not on the full-size one.
 - Disk use: files are copied (or hard-linked with `--link` on the same drive), so a library is as large as its parts
-  (audio and GIFs dominate).
+  (audio and GIFs dominate). The first full library is about 610 MB, plus 1.5 GB of intermediate folders.
