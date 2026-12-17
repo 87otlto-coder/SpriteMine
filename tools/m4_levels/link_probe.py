@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from spritemine import inventory, level_links, refasm
@@ -139,7 +140,7 @@ def probe_jobs(links: dict, only: set, kinds: set) -> list[dict]:
 
 
 def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dict, exe: Path, only: list[str],
-          kinds: list[str], limit: int) -> dict:
+          kinds: list[str], limit: int, workers: int = 1) -> dict:
     for target in (work, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -159,8 +160,9 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
     work.mkdir(parents=True)
     (work / "replay.nes").write_bytes(rom.image)
     watch = ";".join(f"{name}={labels[name]}" for name in WATCH)
-    results = []
-    for number, job in enumerate(jobs):
+
+    def run_job(item):
+        number, job = item
         node, edge = job["node"], job["edge"]
         trigger = edge["trigger"]
         entry = {"level": node["label"], "prg_offset": node["prg_offset"], "tileset": node["tileset"],
@@ -185,8 +187,11 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
         decided = [t for t in entry["tries"] if t.get("verdict") in ("match", "differs")]
         entry["verdict"] = decided[-1]["verdict"] if decided else (
             "error" if all("error" in t for t in entry["tries"]) else "not_entered")
-        results.append(entry)
-        print(json.dumps({k: entry[k] for k in ("level", "link", "verdict")}), flush=True)
+        print(json.dumps({"job": number, **{k: entry[k] for k in ("level", "link", "verdict")}}), flush=True)
+        return entry
+
+    with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:    # each job is its own emulator process
+        results = list(pool.map(run_job, enumerate(jobs)))
     counts = {}
     for r in results:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
@@ -210,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--only", nargs="+", default=[], help="Level labels to probe, for example W101L")
     p.add_argument("--kinds", nargs="+", default=[], choices=sorted(CONTROL_OF), help="Link types to probe")
     p.add_argument("--limit", type=int, default=0, help="Probe only the first N entrances")
+    p.add_argument("--jobs", type=int, default=1, help="Emulator processes to run at once")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
@@ -217,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = probe(a.rom, a.links, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
-                        a.only, a.kinds, a.limit)
+                        a.only, a.kinds, a.limit, a.jobs)
     except (OSError, ValueError, RuntimeError, KeyError, tarfile.TarError) as exc:
         print(f"link_probe: {exc}", file=sys.stderr)
         return 2
