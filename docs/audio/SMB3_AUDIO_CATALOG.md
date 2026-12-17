@@ -74,3 +74,25 @@ Expected: `"passed": true`; the render hashes depend on the GME version and are 
 
 - `p_meter` ($04F1/$40, `SND_PLAYERPOWER`): the game re-queues it every frame while Mario has full power (`Sound_FullPowerRing` in prg008; the one use in prg003 is commented as barely audible). A single request, as first exported, was silent. The request is now rendered with the queue re-written before every engine call for 3 s (`sustain`, recorded as `sustained: true` in the manifest). This models the game's own behavior; the ring ends when the requests stop, so the exported length is a render window, not a native sound length.
 - `unknown_level1` ($04F2/$90, `SND_LEVELUNK`): no PRG file (all 32 banks of the pinned disassembly, searched by symbol and by the `Sound_QLevel1` store pattern) requests it. The sound routine still holds its data. It is labelled an unused sound; whether it was ever used in an earlier build is not established. `lost_shoe` ($A0) and `tail_wag` ($B0) are requested by prg000 and prg008 respectively and now carry their source symbols.
+
+## Trace-confirmed loop lengths and rebuilding the catalog (2026-12-17)
+
+`python -m spritemine.apu_trace <rom> --all-music <summary.json>` runs the ROM's own sound engine for every music request (trace lengths 4,000, then 9,000, then 20,000 frames until an exact period shows up) and writes a small frame-count summary: start frame, exact loop period in game frames, cycles observed. No register data is stored in it. The ending theme needs the longest trace (it settles into its loop at frame 2221).
+
+`python -m spritemine.audio_loops <catalog dir> --trace <summary.json> --review "<note>"` uses the summary: for each looped music WAV (and its solo stems) where the exact period fits inside the file, `loop.end_sample` becomes the period converted at the NSF play period (16,639 us per frame, 48 kHz), `loop.source` becomes `apu-trace`, and the record carries a `trace` block (`period_frames`, `start_frame`, `marker_ticks`, `agrees_with_markers`, `fits_file`). Where the period would not fit, or no exact loop was found, the 2 ms marker loop stays and `trace` says why. The unified library reads the summary from `audio/apu_loops.json` if present.
+
+Known correction: the Ending Theme loop is 3,072 frames by the trace; the GME marker inference had recorded 3,073 ticks (2 ms marker resolution). With the trace, the loop is 3,072 frames. The WAV is unchanged; only the loop settings move.
+
+`--review` stores one top-level note in `audio_loops.json`. The current owner review is informal (the owner listened to the loops and found them fine on 2026-12-17); it is not a per-asset approval. Every asset stays `captured`.
+
+Rebuild of the full catalog from `main` (p_meter now sustained), into a new folder, never over an old one:
+
+```powershell
+Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
+$env:PYTHONPATH = 'src'
+$ts = Get-Date -Format 'yyyyMMdd-HHmmss'
+$out = "F:\Dev\ROMMAGE\OUTPUT\SMB3\Audio-Catalog-$ts"
+.\.venv\Scripts\python.exe -m spritemine.audio_catalog 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' $out --gme 'F:\Dev\ROMMAGE\TOOLS\GameMusicEmu\gme.dll' --stems overworld underground
+.\.venv\Scripts\python.exe -m spritemine.apu_trace 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' --all-music "$out\apu_loops.json"
+.\.venv\Scripts\python.exe -m spritemine.audio_loops $out --trace "$out\apu_loops.json" --review 'Owner listened to the loops on 2026-12-17 and found them fine (informal, not per asset).'
+```

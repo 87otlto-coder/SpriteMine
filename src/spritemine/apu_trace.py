@@ -95,14 +95,51 @@ def find_settle(stream: list, *, min_frames: int = 120) -> int | None:
     return i if n - i >= min_frames else None
 
 
+SCHEMA = 1
+ESCALATION = (4000, 9000, FRAME_LIMIT)   # trace lengths tried in turn; the ending needs more than 8,000 frames
+
+
+def confirm_loops(prg: bytes, requests, escalation=ESCALATION) -> dict:
+    """Exact loop length in game frames for each music request, from the register-write stream.
+
+    Returns {name: {start_frame, period_frames, cycles_observed, seconds, frames_traced}} or, when no exact loop
+    shows up within the longest trace, {name: {period_frames: None, frames_traced}}. Frame counts only (no register
+    data), so the result is small. It is a *captured* fact about the engine, not decoded music."""
+    out = {}
+    for req in requests:
+        if req.category != 'music':
+            continue
+        for frames in escalation:
+            loop = find_loop(trace(prg, req.queue, req.value, frames))
+            if loop:
+                out[req.name] = {**loop, 'frames_traced': frames}
+                break
+        else:
+            out[req.name] = {'period_frames': None, 'frames_traced': escalation[-1]}
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('rom', type=Path)
-    p.add_argument('--name', required=True, help='request name from spritemine.audio_catalog')
+    p.add_argument('--name', help='request name from spritemine.audio_catalog')
+    p.add_argument('--all-music', type=Path, metavar='SUMMARY_JSON',
+                   help='confirm the exact loop of every music request and write a small frame-count summary')
     p.add_argument('--frames', type=int, default=7200)
     p.add_argument('--out', type=Path, help='write the register log as JSON (private; never commit)')
     args = p.parse_args()
     from . import audio_catalog
+    if args.all_music:
+        raw = audio.read_rom(args.rom)
+        loops = confirm_loops(raw[16:16 + 262144], audio_catalog.REQUESTS)
+        summary = {'schema': SCHEMA, 'rom_sha256': audio.sha(raw), 'play_period_us': audio.PERIOD_US,
+                   'label': 'captured', 'method': 'ROM sound engine on spritemine.cpu6502, exact register-stream period',
+                   'loops': loops}
+        args.all_music.write_text(json.dumps(summary, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        print(f"{sum(v['period_frames'] is not None for v in loops.values())} of {len(loops)} music loops confirmed")
+        return
+    if not args.name:
+        p.error('give --name or --all-music')
     req = next(r for r in audio_catalog.REQUESTS if r.name == args.name)
     raw = audio.read_rom(args.rom)
     stream = trace(raw[16:16 + 262144], req.queue, req.value, args.frames)
