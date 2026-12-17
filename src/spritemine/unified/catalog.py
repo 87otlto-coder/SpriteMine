@@ -8,12 +8,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-SCHEMA = 2
-SECTIONS = ("graphics", "sprites", "levels", "links", "audio")
-# raw: bytes copied from the ROM. decoded: a ROM decoder validated against the ROM. captured: observed in an emulator run
-# (or the game's own code run on the project's 6502 core). rendered: a decoded or captured asset drawn with a stated palette.
-# composed: assembled by hand/authored on top of game data.
-LABELS = ("raw", "decoded", "captured", "rendered", "composed")
+from .schema import LABELS, SCHEMA, SECTIONS, validate_catalog, validate_entry  # noqa: F401  (re-exported)
 LOOPS_SCHEMA = 1
 
 
@@ -110,6 +105,9 @@ class Builder:
                  "meta": meta or {}}
         if loop:
             entry["loop"] = loop
+        problems = validate_entry(entry)
+        if problems:
+            raise LibraryError("; ".join(problems))
         self.entries.append(entry)
         self.ids.add(id)
         return entry
@@ -129,6 +127,9 @@ class Builder:
     def finish(self, extra_report: dict | None = None) -> dict:
         from . import viewer
         self.entries.sort(key=lambda e: (SECTIONS.index(e["section"]), e["id"]))
+        problems = validate_catalog({"schema": SCHEMA, "rom_sha256": self.rom_sha256, "entries": self.entries}, self.loops)
+        if problems:
+            raise LibraryError(f"{len(problems)} schema problem(s), first: {problems[0]}")
         catalog = {"schema": SCHEMA, "rom_sha256": self.rom_sha256, "labels": list(LABELS), "sections": list(SECTIONS),
                    "entries": self.entries, "detail_files": self.detail_files}
         report = {"schema": SCHEMA, "rom_sha256": self.rom_sha256, "builder_commit": self.tool_commit,
@@ -217,7 +218,8 @@ def verify(library: Path) -> dict:
     """Re-hash every file named in catalog.json and compare with catalog.sqlite. Returns {'checked', 'problems'}."""
     library = Path(library)
     catalog = json.loads((library / "catalog.json").read_text("utf-8"))
-    problems, checked = [], 0
+    loops = json.loads((library / "loops.json").read_text("utf-8")) if (library / "loops.json").is_file() else None
+    problems, checked = list(validate_catalog(catalog, loops)), 0
     seen = set()
     for e in catalog["entries"]:
         for f in e["files"]:

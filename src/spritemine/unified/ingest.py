@@ -177,7 +177,8 @@ def ingest_panoramas(b: Builder, out_dir: Path, report_dir: Path | None) -> dict
             missing_reports += 1
         b.add(_unique(b, f"level:panorama:{level}"), "levels", "panorama", f"{level} enemy panorama", "composed", files,
               tags=["level", "panorama", "enemies", level],
-              provenance={"stage": "panoramas", "parts": parts or "no report found"}, meta=meta, loop=loop_key)
+              provenance={"stage": "panoramas", "source_file": f"{level}/{gifs[0].name}",
+                          "parts": parts or "no report found"}, meta=meta, loop=loop_key)
         n += 1
     return {"stage": "panoramas", "panoramas": n, "without_report": missing_reports}
 
@@ -221,8 +222,10 @@ def ingest_links(b: Builder, src: Path) -> dict:
                 files = [b.copy(src / blk["image"], "links/" + blk["image"])]
             meta = {k: blk.get(k) for k in ("category", "built_tileset", "screens", "size", "vertical", "reference_file",
                                              "prg_offset", "bank")}
-            b.add(_unique(b, f"special:{blk['label']}:{blk['prg_offset']:x}"), "links", "special-block", blk["label"],
-                  "decoded", files, tags=["links", "special block", blk["label"], blk.get("category")],
+            lbl = blk.get("label") or "unlabelled"          # some unreached blocks have no label in the disassembly
+            b.add(_unique(b, f"special:{lbl}:{blk['prg_offset']:x}"), "links", "special-block",
+                  blk.get("label") or f"unlabelled block at PRG offset {blk['prg_offset']:#x}",
+                  "decoded", files, tags=["links", "special block", blk.get("label"), blk.get("category")],
                   provenance={"stage": "links", "source_file": "special_blocks.json"}, meta=meta)
             blocks += 1
     return {"stage": "links", "areas": n, "edges": len(links["edges"]), "special_blocks": blocks}

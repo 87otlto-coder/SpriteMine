@@ -56,6 +56,50 @@ Rules:
 Not included yet (still only in their stage folders): the links stage's palette images and `_inventory`, the old per-level
 terrain palettes, Mario-persist and other one-off research outputs, and the inventory report (`spritemine.inventory`).
 
+## Catalogue and provenance schema (version 2)
+
+One schema for every category, in `src/spritemine/unified/schema.py`. It is enforced three ways: `Builder.add` refuses an
+invalid entry, `finish` validates the whole catalog (ids, paths, loop keys) before writing, and `library verify` /
+`library validate` re-check a finished library, so an edited or older catalog is caught too.
+
+Catalog: `{schema: 2, rom_sha256, labels, sections, entries[], detail_files[]}`. `schema` is an integer. An optional new
+field keeps it; renaming, removing or re-meaning a field, label, id prefix or required key bumps it, and a reader refuses a
+schema it does not know.
+
+Entry (all keys required except `loop`; no other keys):
+
+| Key | Rule |
+|---|---|
+| `id` | `<prefix>:<name>`, unique. Prefix fixes the section: `chr`, `stage`, `map` (graphics); `sprite`; `level` (terrain, panorama); `link`, `special`; `audio`. `~N` marks a source name that had to be de-duplicated |
+| `section` | `graphics`, `sprites`, `levels`, `links`, `audio` |
+| `kind` / `name` | non-empty strings (`kind` examples: `chr-page`, `terrain-map`, `panorama`, `area`, `special-block`, `music`, `effect`) |
+| `label` | exactly one of `raw`, `decoded`, `captured`, `rendered`, `composed`, and it must be allowed for the producing stage (table below) |
+| `files` | list of `{path, sha256, bytes}`: relative forward-slash path inside the library, 64-hex SHA-256 of the copied file. A `captured` or `composed` entry needs at least one file; link `area` entries are table rows with none |
+| `tags` | list of non-empty strings, used by search |
+| `provenance` | see below |
+| `meta` | object; required keys per kind: terrain-map and area `prg_offset`, `tileset`; panorama `level`; special-block `prg_offset`; chr `size_bytes`; sprites `object_id`; audio `request` |
+| `loop` | optional key into `loops.json`: `audio:<file>` or `panoramas:<level>`; must exist there |
+
+Provenance (required on every entry): `rom_sha256` (64 hex, equal to the catalog's), `builder_commit` (key required, null when
+unknown), `stage`, and `source_file` (the file name inside the stage folder it came from). Raw CHR entries instead carry
+`chr_offset` and `raw_bytes_sha256` (hash of the exact ROM bytes the picture shows). Stage-specific evidence is kept
+alongside (graphics library: `stage_provenance`; sprites: `arrangement`, `palette`, `tiles`; audio: queue, value,
+source symbol, NSF hash, GME library; panoramas: `parts`).
+
+| Stage | Section | Allowed labels |
+|---|---|---|
+| `chr` | graphics | raw |
+| `graphics-library` | graphics | decoded, captured, rendered, composed (the producer's own label is kept) |
+| `sprites` | sprites | captured, decoded, rendered |
+| `levels` | levels | decoded |
+| `panoramas` | levels | composed |
+| `links` | links | decoded |
+| `audio` | audio | captured |
+
+Enforcement already found real data the adapters had not handled: unreached special blocks with no label (now
+`special:unlabelled:<offset>`), and a panorama with no source file name. Checked against the real PC catalog JSON (174
+sprites, 222 areas, 40 special blocks, 85 audio files, 207 graphics entries) with stub files: all pass.
+
 ## Commands (PowerShell)
 
 Assemble what already exists (no emulator, minutes; this is the first thing to try):

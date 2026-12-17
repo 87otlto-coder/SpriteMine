@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import catalog, pipeline
+from . import catalog, pipeline, schema
 from .assemble import assemble
 
 
@@ -51,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--label", choices=catalog.LABELS)
     s.add_argument("--limit", type=int, default=25)
 
+    sv = sub.add_parser("validate", help="Check catalog.json against the schema only (no file hashing)")
+    sv.add_argument("library", type=Path)
+
     v = sub.add_parser("verify", help="Re-hash every file against catalog.json and cross-check catalog.sqlite")
     v.add_argument("library", type=Path)
 
@@ -83,6 +86,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{r['id']}\t{r['label']}\t{r['name']}\t{', '.join(f['path'] for f in r['files'][:2])}")
             print(f"{len(rows)} result(s)", file=sys.stderr)
             return 0
+        if args.cmd == "validate":
+            lib = args.library
+            lp = lib / "loops.json"
+            probs = schema.validate_catalog(json.loads((lib / "catalog.json").read_text("utf-8")),
+                                            json.loads(lp.read_text("utf-8")) if lp.is_file() else None)
+            print(json.dumps({"problems": probs}, indent=1))
+            return 1 if probs else 0
         r = catalog.verify(args.library)
         print(json.dumps(r, indent=1))
         return 1 if r["problems"] else 0

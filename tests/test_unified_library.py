@@ -218,3 +218,94 @@ def test_build_dry_run_runs_nothing(tmp_path, rom, capsys):
                "--mesen", "m", "--gme", "g", "--dry-run"])
     assert rc == 0 and not (tmp_path / "o").exists()
     assert "[sprites]" in capsys.readouterr().out
+
+
+# --- schema enforcement ------------------------------------------------------------------------------------------------
+from spritemine.unified import schema  # noqa: E402
+
+
+def good_entry():
+    return {"id": "audio:coin.wav", "section": "audio", "kind": "effect", "name": "Coin", "label": "captured",
+            "files": [{"path": "audio/coin.wav", "sha256": "a" * 64, "bytes": 5}], "tags": ["audio"],
+            "provenance": {"rom_sha256": "b" * 64, "builder_commit": None, "stage": "audio", "source_file": "coin.wav"},
+            "meta": {"request": "coin"}}
+
+
+def test_good_entry_is_valid():
+    assert schema.validate_entry(good_entry()) == []
+
+
+@pytest.mark.parametrize("change,fragment", [
+    (lambda e: e.update(id="coin.wav"), "id must be"),
+    (lambda e: e.update(id="sprite:coin"), "belongs to section"),
+    (lambda e: e.update(label="guess"), "unknown label"),
+    (lambda e: e.update(label="decoded"), "may only produce labels"),
+    (lambda e: e.update(section="sprites"), "produces section"),
+    (lambda e: e["provenance"].pop("rom_sha256"), "rom_sha256"),
+    (lambda e: e["provenance"].pop("builder_commit"), "builder_commit"),
+    (lambda e: e["provenance"].update(stage="magic"), "provenance.stage"),
+    (lambda e: e["provenance"].pop("source_file"), "source_file"),
+    (lambda e: e["files"][0].update(sha256="xyz"), "sha256"),
+    (lambda e: e["files"][0].update(path="../x.wav"), "relative"),
+    (lambda e: e["files"][0].update(path="C:/x.wav"), "relative"),
+    (lambda e: e["meta"].pop("request"), "meta.request"),
+    (lambda e: e.update(files=[]), "needs at least one file"),
+    (lambda e: e.update(tags="audio"), "tags"),
+    (lambda e: e.update(surprise=1), "unknown keys"),
+    (lambda e: e.update(loop="audio:nope.wav"), "not in loops.json"),
+])
+def test_entry_rules(change, fragment):
+    e = good_entry()
+    change(e)
+    probs = schema.validate_entry(e, {"audio": {"assets": {}}, "panoramas": {}})
+    assert any(fragment in p for p in probs), probs
+
+
+def test_chr_entries_need_offsets():
+    e = {"id": "chr:page:000", "section": "graphics", "kind": "chr-page", "name": "p", "label": "raw",
+         "files": [{"path": "graphics/chr/a.png", "sha256": "a" * 64, "bytes": 1}], "tags": [],
+         "provenance": {"rom_sha256": "b" * 64, "builder_commit": None, "stage": "chr"}, "meta": {"size_bytes": 1024}}
+    assert any("chr_offset" in p for p in schema.validate_entry(e))
+    e["provenance"].update(chr_offset=0, raw_bytes_sha256="c" * 64)
+    assert schema.validate_entry(e) == []
+
+
+def test_catalog_rules():
+    c = {"schema": schema.SCHEMA, "rom_sha256": "b" * 64, "entries": [good_entry(), good_entry()]}
+    assert any("duplicate id" in p for p in schema.validate_catalog(c))
+    c["entries"][1]["id"] = "audio:other.wav"
+    assert any("listed by" in p for p in schema.validate_catalog(c))      # same file path twice
+    c["entries"][1]["files"][0]["path"] = "audio/other.wav"
+    assert schema.validate_catalog(c) == []
+    c["entries"][1]["provenance"]["rom_sha256"] = "d" * 64
+    assert any("different ROM" in p for p in schema.validate_catalog(c))
+    assert "unsupported catalog schema" in schema.validate_catalog({"schema": 1})[0]
+
+
+def test_builder_refuses_invalid_entry(tmp_path, rom_sha):
+    b = catalog.Builder(tmp_path / "x", rom_sha256=rom_sha)
+    f = b.write(b"abc", "audio/a.wav")
+    with pytest.raises(catalog.LibraryError, match="stage"):
+        b.add("audio:a.wav", "audio", "effect", "a", "captured", [f], meta={"request": "a"},
+              provenance={"source_file": "a.wav"})
+
+
+def test_validate_command_catches_edited_catalog(tmp_path, rom, stages, capsys):
+    out = tmp_path / "lib"
+    assemble(rom, out, **stages)
+    assert main(["validate", str(out)]) == 0
+    c = json.loads((out / "catalog.json").read_text())
+    c["entries"][0]["label"] = "guess"
+    (out / "catalog.json").write_text(json.dumps(c))
+    assert main(["validate", str(out)]) == 1
+    assert main(["verify", str(out)]) == 1
+
+
+def test_unlabelled_special_block_is_kept(tmp_path, rom, stages):
+    f = stages["links"] / "special_blocks.json"
+    d = json.loads(f.read_text())
+    d["blocks"].append({"label": None, "prg_offset": 0x1bd88, "image": None, "category": "not_reached", "built_tileset": 1})
+    f.write_text(json.dumps(d))
+    assemble(rom, tmp_path / "lib", **stages)
+    ids = {e["id"] for e in json.loads((tmp_path / "lib/catalog.json").read_text())["entries"]}
+    assert "special:unlabelled:1bd88" in ids
