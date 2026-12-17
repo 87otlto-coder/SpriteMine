@@ -421,6 +421,7 @@ def analyse_node(an: Analysis, offset: int, tileset: int, worlds: list[int], *,
         "prg_offset": offset, "label": an.block_name(offset), "reference_file": record["reference_file"],
         "tileset": tileset, "worlds": worlds, "screens": level["screens"], "vertical": level["vertical"],
         "header": header, "junction_starts": {str(k): v for k, v in sorted(starts.items())},
+        "object_lists": list(record.get("object_lists", [])),       # PRG offsets of the lists paired with it
         "entrances": mouths,
         "in_big_question_area": in_big_q,
     }
