@@ -674,7 +674,12 @@ def links_page(nodes: list[dict], edges: list[dict], map_entries: list[dict], na
         arrival = edge.get("arrival") or {}
         arr = (f"screen {arrival['x_hi']} x {arrival['x']} y {arrival['y']}, exits {arrival['exit_direction']}"
                if arrival and "x" in arrival else "")
-        rows.append(f"<tr><td>{label(edge['from'])}</td><td>{html.escape(edge['type'])}</td><td>{label(edge.get('to'))}</td>"
+        if "from" in edge:
+            source = label(edge["from"])
+        else:                           # table and code entries have no departing level
+            table, index = edge.get("table"), edge.get("index")
+            source = html.escape(f"{table}[{index}]" if table else "code")
+        rows.append(f"<tr><td>{source}</td><td>{html.escape(edge['type'])}</td><td>{label(edge.get('to'))}</td>"
                     f"<td>{where}</td><td>{arr}</td><td>{html.escape(edge.get('evidence', ''))}</td></tr>")
     return page("SMB3 level links", "<p>Private output derived from the user's ROM.</p><table>"
                 "<tr><th>from</th><th>link</th><th>to</th><th>trigger</th><th>arrival</th><th>evidence</th></tr>"
