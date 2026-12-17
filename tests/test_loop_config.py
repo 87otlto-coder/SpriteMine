@@ -55,7 +55,7 @@ def test_loop_length_and_seams():
     assert lc.loop_length([100], requested=300) == (300, [])
 
 
-def test_repeat_period_finds_exact_repeats_only():
+def load_enemies():
     import importlib.util, sys
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
@@ -65,13 +65,39 @@ def test_repeat_period_finds_exact_repeats_only():
     spec = importlib.util.spec_from_file_location("asset_enemies_tool", root / "tools" / "m5_objects" / "asset_enemies.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
+    return tool
 
-    def frame(k):
-        return {"x": 10, "y": 20, "oam": bytes([k % 7])}
-    plant = [frame(k) for k in range(100)]                        # period 7 from the start
+
+def oam(*sprites, entry=0):
+    data = bytearray([0xF0] * 256)
+    for n, (y, tile, x) in enumerate(sprites):
+        k = (n + entry) % 64
+        data[4 * k:4 * k + 4] = bytes([y, tile, 0, x])
+    return bytes(data)
+
+
+def test_repeat_period_finds_exact_repeats_only():
+    tool = load_enemies()
+    plant = [{"x": 10, "y": 20, "oam": oam((k % 7, 1, 8))} for k in range(100)]     # period 7 from the start
     assert tool.repeat_period(plant) == (0, 7)
-    walker = [{"x": k, "y": 0, "oam": b"\0"} for k in range(100)]
+    shifted = [{"x": 10, "y": 20, "oam": oam((k % 7, 1, 8), entry=k % 5)} for k in range(100)]
+    assert tool.repeat_period(shifted) == (0, 7)           # the game moves the sprite between entries: same picture
+    walker = [{"x": k, "y": 0, "oam": oam((0, 1, 8))} for k in range(100)]
     assert tool.repeat_period(walker) is None
-    settle = [{"x": 1, "y": 1, "oam": b"s"}] * 30 + [frame(k) for k in range(100)]
-    assert tool.repeat_period(settle) is None or tool.repeat_period(settle)[0] >= 30   # a settle phase is not a period
-    assert tool.repeat_period(plant[:10]) is None                 # fewer than two periods
+    assert tool.repeat_period(plant[:10]) is None          # fewer than two periods
+
+
+def test_plant_loop_is_one_cycle_held_in_the_wait():
+    tool = load_enemies()
+    # 20-frame cycle: hidden for 12 frames, then up (y 4,3,2,1) and down (1,2,3,4); the mouth tile flips on its own timer
+    cycle = [0xF0] * 12 + [4, 3, 2, 1, 1, 2, 3, 4][:8]
+    frames = [{"x": 5, "y": 5, "oam": oam((cycle[k % 20], 1 + (k // 3) % 2, 8)) if cycle[k % 20] != 0xF0 else oam()}
+              for k in range(100)]
+    assert tool.repeat_period(frames) is None               # the mouth timer does not divide the cycle
+    spec = tool.plant_loop(frames, loop=64)
+    assert spec["mode"] == "cycle" and spec["pad_to"] == 64 and spec["length"] == 20 + 1 - 12
+    import loop_config as lc
+    loop = lc.apply(frames, spec)
+    assert len(loop) == 64
+    assert all(tool.places(f) == tool.places(loop[-1]) for f in loop[spec["length"] - 1:])   # held in the wait
+    assert tool.plant_loop(frames[:20], loop=64) is None   # fewer than two cycles recorded

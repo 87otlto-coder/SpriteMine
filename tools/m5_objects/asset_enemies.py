@@ -39,6 +39,7 @@ SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
 SLACK = 1100             # extra frames recorded when the first ones may be trimmed away
 CARD_SKIP = 30           # frames of a new card (empty box, half drawn) left out of its loop
+PLANT_NAMES = ("PIRANHA", "VENUSFIRETRAP")   # every OBJ_ constant with one of these in it is a plant, flipped ones included
 DRY_BONES = 63           # OBJ_DRYBONES
 LOOP = 640               # frames of the loop of the other levels (a multiple of every enemy cycle below)
 ROTO_CYCLE = 160         # a Roto-Disc is back at the same place every 160 frames (measured)
@@ -48,20 +49,61 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-def repeat_period(frames: list, starts=(0, 60), longest: int = 320) -> tuple[int, int] | None:
+def looks(f) -> tuple:
+    """What a recorded frame shows: its visible sprites as (y, tile, attributes, x), whichever sprite entries hold them
+    (the game moves an object between entries from frame to frame, so raw sprite memory differs without the picture doing so)."""
+    o = f["oam"]
+    return tuple(sorted((o[4 * k], o[4 * k + 1], o[4 * k + 2], o[4 * k + 3]) for k in range(64) if o[4 * k] < 0xEF))
+
+
+def places(f) -> tuple:
+    """Where the visible sprites are, whatever they show (a plant's mouth animates on a timer of its own)."""
+    return tuple(sorted((y, x) for y, _, _, x in looks(f)))
+
+
+def repeat_period(frames: list, starts=(0, 60), longest: int = 320, key=looks) -> tuple[int, int] | None:
     """(start, period) of the shortest exact repeat of a recording, or None.
 
-    Exact means the object position and every sprite in sprite memory match one period later, from ``start`` to the end of
-    the recording, and the recording holds at least two periods. Plants and bouncing flyers repeat like this; an enemy that
-    walks away never does.
+    Exact means the object position and ``key`` of the frame (by default every visible sprite) match one period later, from
+    ``start`` to the end of the recording, and the recording holds at least two periods. Plants and bouncing flyers repeat
+    like this; an enemy that walks away never does.
     """
     for start in starts:
         rest = frames[start:]
+        marks = [(f["x"], f["y"], key(f)) for f in rest]
         for period in range(1, min(longest, len(rest) // 2) + 1):
-            if all(rest[k]["x"] == rest[k + period]["x"] and rest[k]["y"] == rest[k + period]["y"]
-                   and rest[k]["oam"] == rest[k + period]["oam"] for k in range(len(rest) - period)):
+            if all(marks[k] == marks[k + period] for k in range(len(rest) - period)):
                 return start, period
     return None
+
+
+def plant_loop(frames: list, loop: int = LOOP) -> dict | None:
+    """Loop settings for a piranha plant: one cycle of its own, held in the waiting pose to ``loop`` frames.
+
+    The plant's up and down movement repeats on its own timer (measured by where its sprites are). The cycle is cut where the
+    longest still stretch (the wait, usually hidden in the pipe) ends and run on into the next wait, whose first frame is
+    held for as long as it takes to make every entry of the level the same length. The hold is authored; the movement is the game's.
+    """
+    again = repeat_period(frames, key=places)
+    if not again:
+        return None
+    start, period = again
+    window = [places(f) for f in frames[start:start + 2 * period]]
+    best, at = None, 0
+    while at < period:
+        end = at
+        while end < len(window) and window[end] == window[at]:
+            end += 1
+        if best is None or end - at > best[1] - best[0]:
+            best = (at, end)
+        at = end
+    first, last = best
+    length = period + 1 - (last - first)
+    if length < 2 or length > loop:
+        return None
+    return {"mode": "cycle", "start": start + last, "length": length, "pad_to": loop,
+            "source": f"decoded: the plant's cycle repeats every {period} frames; authored: its wait ({last - first} frames "
+                      f"in the recording) is held so the loop is {loop} frames long"}
 
 
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
@@ -255,6 +297,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         loop_specs: dict = {}
         if smooth:
             consts = worker.assembly.constants
+            plants = {v for k, v in consts.items() if k.startswith("OBJ_") and any(n in k for n in PLANT_NAMES)}
             ids = {"podoboo": consts.get("OBJ_PODOBOO"), "boss": consts.get("OBJ_BOOMBOOMJUMP"),
                    "discs": (consts.get("OBJ_ROTODISCCLOCKWISE"), consts.get("OBJ_ROTODISCCCLOCKWISE"))}
             overrides = lc.load(loops)["entries"] if loops else {}
@@ -286,6 +329,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     if best and best[0] <= 8:
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
+                if inst["id"] in plants:
+                    plant = plant_loop(fr)
+                    if plant:
+                        return plant
                 again = repeat_period(fr)
                 if again:
                     return {"mode": "cycle", "start": again[0], "length": again[1],
