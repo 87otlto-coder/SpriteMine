@@ -33,7 +33,7 @@ import asset_rebuild as ar  # noqa: E402
 import loop_config as lc  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as sp  # noqa: E402
+from spritemine import cpu6502, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
@@ -340,6 +340,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                        "colours from Setup_PalData"},
             "camera_speed": "0.5 px per frame, Mario parked at the screen's left edge",
             "decoded_entries": len(entries), "entries_with_an_instance": len(found),
+            "entries_unreachable_by_spawn_walk": [f"{n} {entries[n]['name']}"
+                                                  for n in object_spawn.unreachable(entries, bool(level["vertical"]))],
             "entries_beyond_level_width": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if entries[n]["x"] * 16 >= width],
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],

@@ -24,15 +24,17 @@ NOT_ENEMIES = ("CFIRE", "AUTOSCROLL", "TREASURE", "PIPEWAYCONTROLLER", "CLOUDSIN
 BLOCKED = ("HAMMERBRO",)           # does not spawn from the object list in this rebuild (not understood yet)
 
 
-def classify(missing: list[str], vertical: bool = False, beyond: list[str] = ()) -> dict:
+def classify(missing: list[str], vertical: bool = False, beyond: list[str] = (), unreachable: list[str] = ()) -> dict:
     """vertical: a vertically scrolling level; the panorama camera only scrolls sideways, so its enemies cannot be reached."""
-    out = {"not_enemies": 0, "blocked": 0, "vertical_level": 0, "beyond_width": 0, "unexplained": []}
+    out = {"not_enemies": 0, "blocked": 0, "vertical_level": 0, "beyond_width": 0, "out_of_order": 0, "unexplained": []}
     for m in missing:
         kind = m.split(" ", 1)[1][4:]
         if m in beyond:
             out["beyond_width"] += 1          # placed past the level's last screen: the game's scroll never reaches it
         elif any(n in kind for n in NOT_ENEMIES):
             out["not_enemies"] += 1
+        elif m in unreachable:
+            out["out_of_order"] += 1          # out of screen order in the list: the game's spawn walk never visits it
         elif vertical:
             out["vertical_level"] += 1
         elif any(n in kind for n in BLOCKED):
@@ -49,6 +51,7 @@ def main(argv=None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--worlds", type=int, nargs="+", required=True)
     p.add_argument("--jobs", type=int, default=6)
+    p.add_argument("--only", nargs="+", default=[], help="Level names to run; default is every level of the worlds")
     a = p.parse_args(argv)
     for target in (a.output, a.report):
         if target.exists():
@@ -60,7 +63,7 @@ def main(argv=None) -> int:
         for f in sorted((a.levels / f"world{w}").glob("*.json")):
             d = json.loads(f.read_text("utf-8"))
             vertical[d["name"]] = bool(d["vertical"])
-            if sum(len(o["objects"]) for o in d["object_lists"]):
+            if sum(len(o["objects"]) for o in d["object_lists"]) and (not a.only or d["name"] in a.only):
                 names.append((w, d["name"]))
     if len({n for _, n in names}) != len(names):
         dup = [n for n, c in collections.Counter(n for _, n in names).items() if c > 1]
@@ -89,15 +92,16 @@ def main(argv=None) -> int:
         if not s["error"]:
             d = json.loads((a.report / s["level"] / "asset_enemies.json").read_text("utf-8"))
             row.update(tileset=d["tileset"], entries=d["decoded_entries"], spawned=d["entries_with_an_instance"],
-                       **classify(d["entries_without_an_instance"], False, d.get("entries_beyond_level_width", [])))
+                       **classify(d["entries_without_an_instance"], False, d.get("entries_beyond_level_width", []),
+                                  d.get("entries_unreachable_by_spawn_walk", [])))
         rows.append(row)
     (a.report / "coverage.json").write_text(json.dumps(rows, indent=1) + "\n", "utf-8")
-    lines = ["| World | Levels run | Failed | Entries | Spawned | Not enemies | Blocked | Beyond width | Unexplained |", "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| World | Levels run | Failed | Entries | Spawned | Not enemies | Blocked | Beyond width | Out of order | Unexplained |", "|---|---|---|---|---|---|---|---|---|---|"]
     for w in sorted({r["world"] for r in rows}):
         rs = [r for r in rows if r["world"] == w]
         ok = [r for r in rs if not r["error"]]
         lines.append(f"| {w} | {len(rs)} | {len(rs) - len(ok)} | {sum(r['entries'] for r in ok)} | {sum(r['spawned'] for r in ok)} | "
-                     f"{sum(r['not_enemies'] for r in ok)} | {sum(r['blocked'] for r in ok)} | {sum(r['beyond_width'] for r in ok)} | {sum(len(r['unexplained']) for r in ok)} |")
+                     f"{sum(r['not_enemies'] for r in ok)} | {sum(r['blocked'] for r in ok)} | {sum(r['beyond_width'] for r in ok)} | {sum(r['out_of_order'] for r in ok)} | {sum(len(r['unexplained']) for r in ok)} |")
     (a.report / "coverage.md").write_text("\n".join(lines) + "\n", "utf-8")
     print("\n".join(lines))
     return 0

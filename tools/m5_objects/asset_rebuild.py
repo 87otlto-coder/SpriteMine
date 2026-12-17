@@ -101,7 +101,10 @@ class Rebuild:
             self.poke(name, value)
         along = cy if self.vertical else cx          # the scroll the game looks ahead of
         if self.last_camera is not None:
-            self.poke("Scroll_LastDir", 1 if along < self.last_camera else 0)
+            if not self.vertical:
+                self.poke("Scroll_LastDir", 1 if along < self.last_camera else 0)
+            elif along != self.last_camera:          # vertically the game has 1 = scrolled down (prg008)
+                self.poke("Scroll_LastDir", 1 if along > self.last_camera else 0)
         self.last_camera = along
         self.poke("Counter_1", (self.peek("Counter_1") + 1) & 0xFF)
         seven = self.peek("Counter_7to0") - 1
