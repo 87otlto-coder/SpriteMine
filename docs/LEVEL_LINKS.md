@@ -1,0 +1,96 @@
+# SMB3 level links and unreached layout blocks
+
+`spritemine.level_links` decodes how areas lead to one another in SMB3 US PRG1 and what the 40
+"special" layout blocks are. Outputs contain game data and stay private. Evidence labels:
+`decoded` (read from ROM bytes by a rule taken from the disassembly, or produced by running the game's own
+routine on `spritemine.cpu6502`) and `hypothesis` (consistent with the code, not confirmed in play).
+The pinned [Southbird disassembly](https://github.com/captainsouthbird/smb3/tree/09b1bd81a788de8ceec664a34094e84ddb463117)
+is read at run time only, after every byte is checked against the ROM; no source text is written out.
+
+## Run
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+$fixture = "F:\Dev\ROMMAGE\FIXTURE\SMB3"
+python -m spritemine.level_links "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" "F:\Dev\ROMMAGE\OUTPUT\SMB3\Links-$stamp" "F:\Dev\ROMMAGE\REPORTS\SMB3\Links-$stamp" --fetch-reference --rgb-profile "$fixture\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin"
+```
+
+It takes about half a minute. Output: `level_links.json` (nodes and edges, the data a map UI needs),
+`links.html` (every link in a table), `special_blocks.json` and `special_blocks.html` (the 40 blocks, drawn
+when `--rgb-profile` is given), and the report folder's `level_links_report.json`. Optional test:
+set `SPRITEMINE_TEST_ROM` and `SPRITEMINE_TEST_REFERENCE` (a checkout of the pinned disassembly) and run `python -m pytest tests\test_level_links.py`.
+
+## Level header (9 bytes), decoded
+
+`inventory_decode.level_header` read byte 6 incompletely; `level_links.decode_header` takes every field from the
+`LEVEL1_` to `LEVEL5_` constants and `LevelLoad` (PRG030): alternate layout and objects pointers, alternate tileset
+(low nibble of byte 6), vertical flag (bit 4), vertical scroll mode (bits 5-6), **pipes do not exit (bit 7)**, size,
+start row, the 2P Vs flag, palettes, start column, background bank, initial action, music and clock. In all 222
+built maps the header decodes. The block's own tileset is not in its bytes; it comes from the map slot or the
+table that reaches it.
+
+## How areas connect (all read from the code)
+
+| Link | Trigger | Rule |
+| --- | --- | --- |
+| Map slot to level | world map tile | `Wn_ByRowType` (tileset), `Wn_LevelLayout`, `Wn_ObjSets` tables, from the earlier inventory |
+| Alternate area ("alt") | enterable pipe tile or door in a level whose header has bit 7 of byte 6 set | `Level_JctCtl = 3`; the destination is the header's alternate layout, objects and tileset (`Level_JctInit`) |
+| Exit to map | the same pipe or door when bit 7 is clear | `PipeEntryPrepare` action 1: `Level_JctCtl = 1`, `Level_ExitToMap` (`Level_PipeEnter`) |
+| Big [?] area | pipe tile `TILE1_PIPETB2` | `Level_JctCtl = 2`; per world `LevelJctBQ_Layout`, tileset from `LevelJctBQ_Tileset`; inside it every such pipe toggles back |
+| Generic end area | `TILE3_PIPETB5` (tileset mask bit 7) or `TILE8_PIPEH3_B` (bit 6) | `Level_JctCtl = 4`; `LevelJctGE_Layout` by world (World 4 has its own, `GenericW4L`) |
+| In-level transit | `TILE1_PIPETB4`, or `TILE8_SCENPIPE_ENDV*` and `_ENDH1B` in vertical levels | action 5; the far end is not resolved here |
+| Doors | `TILEA_DOOR2` anywhere, `TILEA_DOOR1` only in tileset 2 | same two outcomes as an alt pipe (`Player_DoSpecialTiles`) |
+| End of level | end-of-level card object, treasure box (hypothesis), P-switch door object | `EndLevelCard_Exit`, `LevelEvent_TreasureBox`, `ObjNorm_PDoor`, each present in the reference and listed in the report |
+
+Tile identity follows the game exactly: the tile ids are tested without regard to what the tile looks like in a
+tileset, gated only by the vertical flag, `PipeTile_EnableByTileset` (read from the ROM) and the door tileset rule.
+The same rules are unit tested with synthetic data.
+
+**Arrival position.** After a level is loaded by its own loader, the game's `Level_JctCtl_Do` is run on the 6502
+core for every pipe, door or object, with `Player_XHi` set to the entrance's screen. Destination pointers, tileset,
+player x/y, vertical scroll and exit direction are what that code produced, not a transcription. The per-screen start
+table (`Level_JctXLHStart` / `Level_JctYLHStart`) is filled by the departing level's own commands
+(`LoadLevel_StoreJctStart`, commands whose top three bits are set); layout commands differ in length, so the tool
+preloads the arrays with values the loader cannot write and sees which entries the loader replaced.
+For World 1-1: the pipe on screen 8 leads to `W101_BonusL`, arriving on screen 0 at x $88, y $F0, coming out of the
+bottom of a pipe, and the bonus area's header points back to `W101L`.
+
+## Result (2026-12-17, from the ROM on this machine; not yet seen in the emulator)
+
+| Measure | Result |
+| --- | --- |
+| Level maps analysed (block and tileset) | 222 of 222, no failures |
+| Map slots | 340; 320 resolve to a level, 20 do not (19 are `$0000` placeholders; one, World 3 screen 1 row 7 column 8, points at the World 3 Hammer Bro layout under a Hills tileset and lands inside `W703L`, so it is not a block start) |
+| Junction links with an arrival decoded by the game's code | 264 of 264, no errors |
+| Links using the per-screen start table whose screen has an entry | 255 of 256; the exception is `BigQBlock8L`, screen 1: the game then uses whatever entry is left in RAM from the previous area (hypothesis, not tested) |
+| Alt-area links | 229; 183 lead into an area whose own alt pointer returns to the origin, 41 into an area with no alt pointer, 5 are neither: chains through three areas (`W503L`, `W5T1L`, `W5T2L`) and one end area whose alt pointer does not resolve to a block (`W309_EndL`) |
+| Other links | 11 into the Big [?] area, 16 returns from it, 8 generic end area, 105 in-level transit, 179 exits to the map |
+| Exit to map by cause | end card objects, treasure box objects (hypothesis), pipes and doors in levels whose header says pipes exit |
+
+Pipe tiles of the kinds above also occur in levels the player cannot use them in; the list is what the game's
+tile test accepts, not a statement about reachability in play.
+
+## The 40 other layout blocks
+
+The earlier inventory left 151 of 372 layout blocks unattempted: 102 empty placeholders (header only), 9
+byte-identical copies in the Underground bank, and 40 others. The tool classifies all 151 with three independent
+checks: a label search of the pinned reference (tokens only), the ROM tables that name each block, and a scan of the
+whole PRG for any 16-bit word equal to the block's address (a lead, not proof: operands in code collide).
+
+- **Reached by a table (7)**: the 2P Vs battlefields `Vs_BattlefieldTypical` (entries 0-6 and 8-10), `Vs_BattlefieldLadders` (11) and `Vs_BattlefieldFountain` (7) through `Vs_Battlefields` (tileset 18); `GenericW4L` through `LevelJctGE_Layout[3]`; and three bonus-game layouts in `Bonus_LayoutData`. The code that reads that table fixes the index at 0, so only `BonusLayout_Typical` is used (reference comment, `MO_NSpade`).
+- **No table reaches it (33)**: the Hammer Bro arenas `W8HBA`, `W8HBB`, `W2HBU` and `WxHBx`, `Vs_Unused`, `EmptyAirshipL`, and the `Unused*` levels. Several are linked to each other by header pointers (for example `Unused4L` and `Unused4_InnerL`, `Unused3L` and `Unused3_CHL`), so they form small pairs that nothing else enters. `UnusedPipeJc1L` and `UnusedPipeJc2L` are byte-identical to each other.
+- Their tileset is a guess: the block's bytes do not name one. The tool tries every tileset whose A000 page holds the block (`PAGE_A000_ByTileset`) and draws the first that loads; the page states which. Three blocks (the Underground-bank duplicates of `Unused2E`, `Generic4` and `WxHBx`) cannot be loaded there and are drawn only through their twins.
+- "Not reached" means no pointer table, label reference or header link in the pinned reference reaches the block. It does not prove the game never loads it: code that builds an address by arithmetic is not searched, and the byte scan lists leads for each block (`byte_pointer_hits`).
+
+No World 8 map table in the reference names `W8HBA` or `W8HBB`. That is a statement about the reference tables, not an observation of the game.
+
+## Not verified
+
+- No pipe, door or junction has been observed in the emulator. The rules are the disassembly's; the junction code ran on
+  the project's 6502 core, which has no PPU and no interrupts. Observation in MesenCE is the next step.
+- Where a pipe sits inside a level (which tile a player stands on) and whether a player can reach it is not checked.
+- In-level transit pipes: only their positions are listed.
+- Vertical levels use the game's screen index formula from `LevelJct_GetVScreenH`, applied to the pipe's row.
+- Map objects that start areas (airship, coin ship, King's room, white Toad House tables) are read from their tables
+  in the reference but are not yet edges in `level_links.json`.

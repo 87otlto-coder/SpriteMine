@@ -6,6 +6,10 @@
 
 **Updated: 2026-11-22 — owner-approved creative production realignment.** GitHub is authoritative. This file distinguishes merged code, unmerged evidence and actual creative outputs.
 
+## Level links and special blocks (2026-12-17, PR open)
+
+`spritemine.level_links` decodes every level header, the pipe, door and exit links between areas, and classifies the 151 layout blocks the map tables do not reach (40 of them non-trivial). Arrival positions come from running the game's own junction routine. Not yet observed in the emulator. See [LEVEL_LINKS.md](LEVEL_LINKS.md).
+
 ## M4 direction (proposed 2026-12-13)
 
 Jason approved broadening headless extraction toward all SMB3 assets instead of starting the desktop UI now; the UI is M5. Ordered work packages, gates and the coverage inventory method are in [M4_FULL_GAME_COVERAGE.md](M4_FULL_GAME_COVERAGE.md). Package 1 (one-command library build) is in a separate code PR. Nothing in M4 is complete yet and no coverage is claimed.

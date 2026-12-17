@@ -45,9 +45,12 @@ def run_loader(prg: bytes, assembly: refasm.Assembly, offset: int, tileset: int,
 
     a000 = prg[assembly.label_offsets["PAGE_A000_ByTileset"] + tileset]
     c000 = prg[assembly.label_offsets["PAGE_C000_ByTileset"] + tileset]
-    if offset // cpu6502.BANK != a000:
+    if offset // cpu6502.BANK == a000:
+        address = 0xA000 + offset % cpu6502.BANK
+    elif offset // cpu6502.BANK == c000:        # e.g. 2P Vs and bonus-game layouts sit in the C000 page
+        address = 0xC000 + offset % cpu6502.BANK
+    else:
         raise cpu6502.CpuError(f"Layout is not in the bank of tileset {tileset}")
-    address = 0xA000 + offset % cpu6502.BANK
     poke("Level_Tileset", tileset)
     poke("World_Num", world)
     poke("Level_LayPtr_AddrL", address & 0xFF)
