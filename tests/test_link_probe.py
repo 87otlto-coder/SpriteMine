@@ -59,8 +59,22 @@ def test_an_exit_long_after_the_junction_is_not_the_entrance_exiting():
     assert probe.judge({"type": "exit_to_map"}, seen)["verdict"] == "differs"
 
 
+def test_retry_takes_only_unentered_entrances_and_keeps_the_first_verdict():
+    def result(x, verdict, link="alt_area"):
+        return {"prg_offset": 1, "tileset": 2, "link": link, "trigger": {"x": x, "y": 3, "entry": "door"},
+                "verdict": verdict}
+    earlier = [result(1, "match"), result(2, "not_entered"), result(3, "not_entered", "big_question_return")]
+    keys = probe.retry_keys({}, {"rom_sha256": probe.inventory.ROM_SHA256, "results": earlier})
+    assert keys == {(1, 2, "alt_area", 2, 3, "door")}
+    merged = probe.merge_retry(earlier, [result(2, "match")])
+    assert [(r["verdict"], r["original_verdict"], r["mode"]) for r in merged] == [
+        ("match", "match", "drop"), ("match", "not_entered", "star_drag"),
+        ("not_entered", "not_entered", "drop")]
+
+
 def test_attempts_drop_the_player_above_the_entrance():
     tries = list(probe.attempts({"x": 10, "y": 20, "entry": "vertical"}))
     assert tries[0] == (176, 272, "down") and tries[3] == (168, 320, "up,a") and len(tries) == 6
     assert [(t[0], t[2]) for t in probe.attempts({"x": 10, "y": 20, "entry": "door"})] == [(160, "up"), (164, "up"), (156, "up")]
+    assert next(probe.attempts({"x": 10, "y": 20, "entry": "door"}))[1] == 320
     assert [t[2] for t in probe.attempts({"x": 10, "y": 20, "entry": "horizontal"})] == ["right", "left"]

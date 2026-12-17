@@ -10,7 +10,12 @@ game did with the decoded link:
 * ``Level_ExitToMap``,
 * after the junction: the original layout pointer (alternate areas only), tileset and the player's screen and x position.
 
-Only the player's position is written. A probe where no pipe was entered is reported as
+``--retry`` takes an earlier link_probe.json and tries its ``not_entered`` entrances again the way
+``star_bot.py`` moves Mario: the star timer is held, he is dragged through the level to the entrance so
+the camera follows, autoscroll is off, and then he is let go. Big [?] return pipes are skipped. Each
+result keeps ``original_verdict`` and says in ``mode`` how its ``verdict`` was reached.
+
+Apart from that, only the player's position is written. A probe where no pipe was entered is reported as
 ``not_entered`` (the probe failed to trigger the entrance, which says nothing about the decode).
 Vertical levels and in-level transit pipes are not probed. Captures are game data and stay private.
 """
@@ -57,9 +62,9 @@ def attempts(mouth: dict):
             yield x + dx, drop, "down"
         for dx in (8, 4, 12):           # a ceiling pipe: stand just below it and jump up into it
             yield x + dx, y, "up,a"
-    elif mouth["entry"] == "door":      # a door is one tile wide
+    elif mouth["entry"] == "door":      # a door is one tile wide and listed by its top tile: stand in it
         for dx in (0, 4, -4):
-            yield x + dx, drop, "up"
+            yield x + dx, y, "up"
     else:                               # horizontal pipe mouth: walk into it from the left or the right
         yield x - 24, drop, "right"
         yield x + 40, drop, "left"
@@ -150,8 +155,34 @@ def probe_jobs(links: dict, only: set, kinds: set) -> list[dict]:
     return jobs
 
 
+def retry_keys(links: dict, earlier: dict) -> set:
+    """The (layout, tileset, link, x, y, entry) of entrances an earlier run could not trigger."""
+    if earlier.get("rom_sha256") != inventory.ROM_SHA256:
+        raise ValueError("The earlier report is for another ROM")
+    return {job_key(r["prg_offset"], r["tileset"], r["link"], r["trigger"]) for r in earlier["results"]
+            if r["verdict"] == "not_entered" and r["link"] != "big_question_return"}
+
+
+def job_key(offset: int, tileset: int, link: str, trigger: dict) -> tuple:
+    return offset, tileset, link, trigger["x"], trigger["y"], trigger["entry"]
+
+
+def merge_retry(earlier: list[dict], retried: list[dict]) -> list[dict]:
+    """Every earlier result, with retried ones updated; the first verdict and the mode stay visible."""
+    again = {job_key(r["prg_offset"], r["tileset"], r["link"], r["trigger"]): r for r in retried}
+    out = []
+    for r in earlier:
+        new = again.get(job_key(r["prg_offset"], r["tileset"], r["link"], r["trigger"]))
+        if new:
+            out.append({**new, "original_verdict": r["verdict"], "mode": "star_drag"})
+        else:
+            out.append({**r, "original_verdict": r["verdict"], "mode": r.get("mode", "drop")})
+    return out
+
+
 def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dict, exe: Path, only: list[str],
-          kinds: list[str], limit: int, workers: int = 1) -> dict:
+          kinds: list[str], limit: int, workers: int = 1,
+          retry: Path | None = None) -> dict:
     for target in (work, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -164,6 +195,11 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
     labels = {**assembly.constants, **assembly.labels}
     links = json.loads(links_file.read_text("utf-8"))
     jobs = probe_jobs(links, set(only), set(kinds))
+    earlier = json.loads(retry.read_text("utf-8")) if retry else None
+    if earlier:
+        wanted = retry_keys(links, earlier)
+        jobs = [j for j in jobs
+                if job_key(j["node"]["prg_offset"], j["node"]["tileset"], j["edge"]["type"], j["edge"]["trigger"]) in wanted]
     if limit:
         jobs = jobs[:limit]
     if not jobs:
@@ -185,6 +221,8 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
                 "SM_WORLD": max((node["worlds"] or [1])[0] - 1, 0), "SM_HOOK": labels["PRG030_893F"],
                 "SM_LOADER": labels["LevelLoad_ByTileset"], "SM_PX": x, "SM_PY": y, "SM_KEYS": keys,
                 "SM_HOLD_FRAMES": HOLD_FRAMES, "SM_WATCH": watch}
+            if earlier:
+                settings.update(SM_STAR=1, SM_AUTOSCROLL=labels["Level_AScrlConfig"])
             try:
                 rows = run_one(exe, work / "replay.nes", work / f"p{number:04d}_{n}", settings)
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
@@ -203,12 +241,15 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
 
     with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:    # each job is its own emulator process
         results = list(pool.map(run_job, enumerate(jobs)))
+    if earlier:
+        results = merge_retry(earlier["results"], results)
     counts = {}
     for r in results:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
     summary = {"schema": 1, "rom_sha256": rom.metadata.rom_sha256, "tool_git_commit": inventory.tool_commit(),
                "emulator_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
-               "method": "level forced at load time with an empty object list; only the player's position is written",
+               "method": "level forced at load time with an empty object list; only the player's position is written" if not earlier else
+               "retry of not_entered entrances: star timer held, player dragged to the entrance, autoscroll off",
                "entrances_probed": len(results), "verdicts": counts, "results": results}
     report.mkdir(parents=True)
     (report / "link_probe.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
@@ -227,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kinds", nargs="+", default=[], choices=sorted(CONTROL_OF), help="Link types to probe")
     p.add_argument("--limit", type=int, default=0, help="Probe only the first N entrances")
     p.add_argument("--jobs", type=int, default=1, help="Emulator processes to run at once")
+    p.add_argument("--retry", type=Path, help="Earlier link_probe.json: retry its not_entered entrances with the star drag")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
@@ -234,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = probe(a.rom, a.links, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
-                        a.only, a.kinds, a.limit, a.jobs)
+                        a.only, a.kinds, a.limit, a.jobs, a.retry)
     except (OSError, ValueError, RuntimeError, KeyError, tarfile.TarError) as exc:
         print(f"link_probe: {exc}", file=sys.stderr)
         return 2

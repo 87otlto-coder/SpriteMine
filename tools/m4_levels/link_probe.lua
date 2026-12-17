@@ -21,6 +21,13 @@ for name, address in (os.getenv("SM_WATCH")):gmatch("([%w_]+)=(%d+)") do
     watched[#watched + 1] = { name, tonumber(address) }
 end
 
+-- SM_STAR (retry mode): hold the star timer, as tools/m5_objects/star_bot.py does, and drag the player to the
+-- start position instead of teleporting him, so that the camera follows. Autoscroll is switched off.
+local star = os.getenv("SM_STAR")
+local AUTOSCROLL = tonumber(os.getenv("SM_AUTOSCROLL") or "")
+local SPEED, HOLD_X, HIGH = 2, 32, 200
+local px, py, target = nil, nil, 1
+
 local ram = emu.memType.nesMemory
 local function read(a) return emu.read(a, ram) end
 local function write(a, v) emu.write(a, v & 0xFF, ram) end
@@ -70,12 +77,38 @@ end
 
 -- Position only: the player starts in the air above the entrance. No velocity, objects or states are written
 -- besides a full star-free invincibility timer so that nothing in the empty level can end the probe.
+local function put(x, y)
+    write(0x90, x); write(0x75, x >> 8)
+    write(0xA2, y & 0xFF); write(0x87, y >> 8)
+    write(0xBD, 0); write(0xCF, 0)
+end
+
+local function step(value, goal)
+    if value < goal then return math.min(goal, value + SPEED) end
+    return math.max(goal, value - SPEED)
+end
+
 emu.addEventCallback(function()
-    if hooked and not placed and frame == hooked + 90 then
-        write(0x90, start_x); write(0x75, start_x >> 8)
-        write(0xA2, start_y & 0xFF); write(0x87, start_y >> 8)
-        write(0xBD, 0); write(0xCF, 0)
-        placed = frame
+    if star and hooked then
+        write(0x553, 0xFF)
+        if AUTOSCROLL then write(AUTOSCROLL, 0) end
+    end
+    if not hooked or placed then return end
+    if not star then
+        if frame == hooked + 90 then put(start_x, start_y); placed = frame end
+        return
+    end
+    write(0x552, 100)
+    write(0x3EE, 1)                     -- free vertical scroll while being dragged
+    local high = math.min(start_y, HIGH)
+    if frame < hooked + 90 then put(HOLD_X, HIGH); return end
+    if not px then px, py = HOLD_X, HIGH end
+    local way = { { HOLD_X, high }, { start_x, high }, { start_x, start_y } }
+    local goal = way[target]
+    px, py = step(px, goal[1]), step(py, goal[2])
+    put(px, py)
+    if px == goal[1] and py == goal[2] then
+        if target < #way then target = target + 1 else placed = frame end
     end
 end, emu.eventType.startFrame)
 
