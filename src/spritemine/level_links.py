@@ -439,13 +439,21 @@ def resolve_alt(an: Analysis, node: dict) -> dict | None:
             "object_list": an.pointers.object_list(header["alt_objects"])}
 
 
+POSITION_KEYS = ("x", "x_hi", "y", "y_hi", "exit_direction", "exit_direction_code", "vert_scroll", "vert_scroll_hi")
+
+
 def arrival_for(an: Analysis, node: dict, control: int, mouth: dict, world: int, *, big_q_flag: int = 0):
     y = mouth["y"] * 16
     try:
-        return an.junction.run(node["_machine"], control, mouth["screen"], node["vertical"], world,
-                               big_q_flag=big_q_flag, y=y & 0xFF, y_hi=y >> 8)
+        result = an.junction.run(node["_machine"], control, mouth["screen"], node["vertical"], world,
+                                 big_q_flag=big_q_flag, y=y & 0xFF, y_hi=y >> 8)
     except cpu6502.CpuError as exc:
         return {"error": str(exc)}
+    if control == 1:
+        # Level_JctInit swaps layout, objects and tileset only; it never sets the player position (observed in
+        # MesenCE: Mario arrives where he stood at the door). Whatever the simulation shows there is stale RAM.
+        result = {**result, **{k: None for k in POSITION_KEYS if k in result}, "keeps_player_position": True}
+    return result
 
 
 def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:

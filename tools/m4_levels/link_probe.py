@@ -121,13 +121,14 @@ def judge(edge: dict, seen: dict) -> dict:
     else:
         arrival, after = edge.get("arrival") or {}, seen.get("after")
         checks["junction_completed"] = after is not None
-        if after and arrival and "x" in arrival and edge["type"] != "big_question_return":
+        if after and arrival and ("x" in arrival or "layout_address" in arrival) and edge["type"] != "big_question_return":
             if edge["type"] == "alt_area":   # Level_LayPtr itself advances while the level loads; the original pointer is set by Level_JctInit
                 checks["layout_address"] = after["layout_address"] == arrival["layout_address"]
             checks["tileset"] = after["tileset"] == arrival["tileset"]
-            checks["x_hi"] = after["x_hi"] == arrival["x_hi"]
-            checks["x"] = after["x"] == arrival["x"]
-            checks["exit_direction"] = after["exit_direction_code"] == arrival["exit_direction_code"]
+            if not arrival.get("keeps_player_position"):
+                checks["x_hi"] = after["x_hi"] == arrival["x_hi"]
+                checks["x"] = after["x"] == arrival["x"]
+                checks["exit_direction"] = after["exit_direction_code"] == arrival["exit_direction_code"]
     return {"verdict": "match" if all(checks.values()) else "differs", "checks": checks}
 
 

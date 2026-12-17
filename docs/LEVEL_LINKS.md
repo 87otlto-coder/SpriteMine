@@ -117,3 +117,7 @@ The first probe run (346 entrances: 221 match, 40 differ, 85 not entered) showed
 Bowser's castle (W80FL and W80F_AltL) map exits. In the code, a door only sets `Level_JctCtl` (1 when the level's pipes
 exit, else 3); only `Level_PipeEnter`, reached by pipes, sets `Level_ExitToMap`. Control 1 runs `Level_JctInit`, the
 alternate area. Doors and the P-switch door are therefore always `alt_area` links, and each two-tile-tall door is listed once.
+
+The second probe run (259 entrances after the door fix: 174 match, 16 differ, 69 not entered) showed that for these
+door links `Level_JctInit` does not move Mario. He arrives at the door he used. The decoder's position, from running the
+junction routine on stale RAM, was wrong for control 1, so those arrivals now carry `keeps_player_position` and no x/y.
