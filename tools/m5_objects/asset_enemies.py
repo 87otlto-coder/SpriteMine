@@ -77,6 +77,15 @@ def repeat_period(frames: list, starts=(0, 60, 120), longest: int = 320, key=loo
     return None
 
 
+PLANT_PAGES = 26         # PlantInfest_ACnt_Max: the 27th table byte ($06) is an end marker the game never shows
+
+
+def loop_for(terrain_period: int, wanted: int = LOOP) -> int:
+    """The loop length: ``wanted`` frames, rounded up to a whole number of cycles of the animated terrain, so that its last
+    frame leads back to its first without a jump (World 7 plant levels: 26 pages of 8 frames, 208)."""
+    return -(-wanted // terrain_period) * terrain_period if terrain_period > 0 else wanted
+
+
 def plant_loop(frames: list, loop: int = LOOP) -> dict | None:
     """Loop settings for a piranha plant: one cycle of its own, held in the waiting pose to ``loop`` frames.
 
@@ -237,7 +246,7 @@ def terrain_layer(checker, worker, level: dict, level_name: str, seed: bytes, ma
     offsets = worker.assembly.label_offsets
     table = offsets["PlantInfest_PatTablePerACnt"]
     anim, ticks = animation_pages(level["tileset"], pages0[2], [worker.rom.prg[offsets["PT2_Anim"] + i] for i in range(4)],
-                                  list(worker.rom.prg[table:table + 27]))
+                                  list(worker.rom.prg[table:table + PLANT_PAGES]))
     # The level decoder's static palette table is only verified for World 1-1; for any other level the background
     # colours are the ones the game's own Setup_PalData produced.
     palette = list(make_game().palette[:16]) if level_name != w11.LEVEL else None
@@ -297,6 +306,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         loop_specs: dict = {}
         if smooth:
             consts = worker.assembly.constants
+            loop_len = loop_for(len(anim) * ticks)
             plants = {v for k, v in consts.items() if k.startswith("OBJ_") and any(n in k for n in PLANT_NAMES)}
             ids = {"podoboo": consts.get("OBJ_PODOBOO"), "boss": consts.get("OBJ_BOOMBOOMJUMP"),
                    "discs": (consts.get("OBJ_ROTODISCCLOCKWISE"), consts.get("OBJ_ROTODISCCCLOCKWISE"))}
@@ -309,7 +319,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 """The loop the game's own recording suggests, with the reason; the user's settings are laid over it."""
                 fr = inst["frames"]
                 if inst["id"] == DRY_BONES:
-                    return {"mode": "own_life", "length": LOOP, "pad_to": LOOP, "stomp_at": None,
+                    return {"mode": "own_life", "length": loop_len, "pad_to": loop_len, "stomp_at": None,
                             "source": "decoded: walk, collapse, stand-up and walk back by the game's routine; authored: the one stomp"}
                 if inst["id"] in ids["discs"] and len(fr) >= 60 + ROTO_CYCLE:
                     return {"mode": "cycle", "start": 60, "length": ROTO_CYCLE,
@@ -330,14 +340,14 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
                 if inst["id"] in plants:
-                    plant = plant_loop(fr)
+                    plant = plant_loop(fr, loop_len)
                     if plant:
                         return plant
                 again = repeat_period(fr)
                 if again:
                     return {"mode": "cycle", "start": again[0], "length": again[1],
                             "source": f"decoded; the recording repeats exactly every {again[1]} frames from frame {again[0]}"}
-                return {"mode": "cut", "length": LOOP, "source": "decoded; cut to the loop length, no cycle of its own found"}
+                return {"mode": "cut", "length": loop_len, "source": "decoded; cut to the loop length, no cycle of its own found"}
 
             for inst in lives:
                 if inst["id"] == worker.assembly.constants["OBJ_ENDLEVELCARD"]:
@@ -351,9 +361,9 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                             break
                         inst["frames"], inst["loop_closed_by_walking_back"] = again["frames"], again["loop_closed_by_walking_back"]
                         inst["authored_stomps_at_life_frame"] = again["authored_stomps_at_life_frame"]
-                        if spec["stomp_at"] or (again["loop_closed_by_walking_back"] and abs(len(again["frames"]) - LOOP) <= 4):
+                        if spec["stomp_at"] or (again["loop_closed_by_walking_back"] and abs(len(again["frames"]) - loop_len) <= 4):
                             break
-                        at += (LOOP - len(again["frames"])) if again["loop_closed_by_walking_back"] else -60
+                        at += (loop_len - len(again["frames"])) if again["loop_closed_by_walking_back"] else -60
                     spec["stomp_at"] = max(at, 20)
                 inst["spec"] = spec
                 inst["frames"] = lc.apply(inst["frames"], spec)

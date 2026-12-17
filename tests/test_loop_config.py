@@ -105,3 +105,10 @@ def test_plant_loop_is_one_cycle_held_in_the_wait():
     assert len(loop) == 64
     assert all(tool.places(f) == tool.places(loop[-1]) for f in loop[spec["length"] - 1:])   # held in the wait
     assert tool.plant_loop(frames[:20], loop=64) is None   # fewer than two cycles recorded
+
+
+def test_loop_is_a_whole_number_of_terrain_cycles():
+    tool = load_enemies()
+    assert tool.loop_for(32) == 640                       # ordinary tilesets: 4 pages of 8 frames
+    assert tool.loop_for(26 * 8) == 832                   # plant levels: the game shows 26 pages, not the 27th marker byte
+    assert tool.PLANT_PAGES == 26
