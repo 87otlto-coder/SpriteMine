@@ -109,7 +109,7 @@ Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
 python tools\m4_levels\link_probe.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_links.json> <work dir> <report dir> --mesen <Mesen.exe> --fetch-reference --only W101L
 ```
 
-Results are written to `link_probe.json` in the report folder. See the PR for the first run.
+Results are written to `link_probe.json` in the report folder.
 
 ### Probe finding: doors never exit to the map
 
@@ -121,3 +121,19 @@ alternate area. Doors and the P-switch door are therefore always `alt_area` link
 The second probe run (259 entrances after the door fix: 174 match, 16 differ, 69 not entered) showed that for these
 door links `Level_JctInit` does not move Mario. He arrives at the door he used. The decoder's position, from running the
 junction routine on stale RAM, was wrong for control 1, so those arrivals now carry `keeps_player_position` and no x/y.
+
+### Probe results (2026-12-17, MesenCE 2.2.1 on the project PC)
+
+259 entrances (non-vertical levels; each door listed once): 217 match the decoder, 0 differ, 42 not entered.
+213 matched in the plain probe and 4 more in the retry that holds the star timer and drags Mario as the star bot does.
+Position is written by the probe, so this checks what the game does at an entrance, not that a player can reach it.
+For doors in Bowser's castle, "match" covers the area loaded, not the landing position (the game keeps Mario at the door).
+
+Real play: a recording of World 1-1 (private, not committed) was replayed without any position writes. The pipe at column
+141 arrives in `W101_BonusL` at screen 0, x 136, y 240 (out of the bottom of a pipe), and the return pipe (column 22, row 16)
+arrives in 1-1 at screen 9, x 24, y 384 (out of the top of a pipe). Both equal the decoded arrivals.
+
+Not entered (untested, not shown wrong): 16 Big [?] return pipes (loading that area directly ends the level), 9 airship and
+coin ship pipes, 7 doors in `W3F1_AltL`, 3 other doors (`W6F3_AltL`, `W80FL`, `W80F_AltL`), 7 other pipes (`W501L`, `W203L`,
+`W5F2_AltL`, `W7F1_AltL`, `W8BSL`, and the Big [?] entry pipes in `W505L` and `W610L`). P-switch doors, vertical levels and
+in-level transit pipes are not probed.
