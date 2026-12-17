@@ -686,7 +686,8 @@ def links_page(nodes: list[dict], edges: list[dict], map_entries: list[dict], na
             where = ", ".join(f"{k} {v}" for k, v in trig.items() if k in ("object", "x", "y"))
         arrival = edge.get("arrival") or {}
         arr = (f"screen {arrival['x_hi']} x {arrival['x']} y {arrival['y']}, exits {arrival['exit_direction']}"
-               if arrival and "x" in arrival else "")
+               if arrival and arrival.get("x") is not None else
+               ("keeps the position at the door" if arrival.get("keeps_player_position") else ""))
         if "from" in edge:
             source = label(edge["from"])
         else:                           # table and code entries have no departing level
