@@ -25,6 +25,14 @@ headless MesenCE and rebuilding what it draws from the ROM's own tiles.
 - **Mario scenes.** Each of the seven suits climbs a staged vine and slides down the first slope of
   World 1-2 (Mario is put at a start position next to it; position only). Small Mario walks into a
   Goomba (death) and Tanooki Mario crouches and presses B (statue).
+- **Kuribo's shoe.** For each suit, a Goomba in a shoe (`$2B`) is staged on the brick arch at the left
+  of World 5-3's inner map. The `shoe` key moves Mario under it and jumps: bumping the block throws the
+  Goomba out. Mario is then put once just above the empty shoe (position only) and the game's own hit
+  routine gives him the shoe. A staged Lakitu takes it away again with a spiny egg. The harness writes
+  no object state and never writes `Player_Kuribo`. `times_seen_in_kuribo_shoe` in `catalogue.json`
+  marks the poses seen with the flag set.
+- **Leftover runs** stage, on World 1-1, the P-switch door (with the `pswitch` key holding the game's
+  P-switch timer), the invisible lift (Mario put above it), id `$AB` and the level-event ids.
 - **Mario's frame numbers.** Every frame the harness logs `Player_Frame`. Each Mario pose lists the
   values seen with it (`mario_frames` in `catalogue.json`) and the names the reference gives that
   value (`PF_STATUE` is $1E, `PF_CLIMB_SMALL` $4A, `PF_SLIDE_SMALL` $33, `PF_DIE` $4B). The game reuses
@@ -46,6 +54,10 @@ The game often shows less than an object's art. These frames are not listed as p
   of sprite memory, or drop rows above the screen). A pose whose sprites all sit inside a larger
   pose seen at least ten times as often is left out. This is a heuristic: it could drop a real
   but rare small pose.
+- **Mario's shoe from another bank.** Mario's worn shoe and the shoe that flies off use the bank the
+  game keeps in the fifth `PatTable_BankSel` slot (`$0B`). Another object can load its own bank there
+  (a Hammer Bro does), and the shoe is then drawn from its tiles. Such frames pass the pixel check,
+  because the screen really showed them, so they are set apart by the bank number.
 - **Seen once or twice and never compared with the screen.** These are most often an object
   caught half drawn between two poses (Bowser's sixth pose was one). They are counted
   (`poses_not_shown`) and not shown. This can also hide a real but very rare pose.
@@ -79,20 +91,21 @@ Open `index.html` in the output folder to browse the sheets; `catalogue.json` li
 with its CHR offsets, colours and the run and frame where it was first seen. `--only W101L player`
 limits the run. All outputs are game data and stay private.
 
-## Measured result, 2026-12-15 (hit states and Mario scenes build)
+## Measured result, 2026-12-17 (shoe and leftovers build)
 
 | Measure | Result |
 | --- | --- |
-| Emulator runs | 376, none failed |
-| Frames recorded / checked against the screen | 620,408 / see sprites.json |
-| Rebuilt sprite pixels equal to the screen | 9,368,906 / 9,368,906 |
+| Emulator runs | 392, none failed |
+| Frames recorded / checked against the screen | 645,008 / 27,001 |
+| Rebuilt sprite pixels equal to the screen | 9,946,051 / 9,946,051 |
 | Object ids placed in built level maps | 147 |
-| Of those, captured | 110 |
-| Poses shown | 2,457 (4,457 single sightings and 89 score-popup poses not shown) |
-| Listed poses seen on a compared frame | 1,286 (none with a wrong pixel) |
-| Natural object states seen on shown poses | normal 1,743, killed 91, shelled 21, kicked 18, squashed 2 |
-| Mario poses shown by suit | small 20, big 26, fire 32, raccoon 40, frog 21, tanooki 31, hammer 26 |
-| Mario display frames reached | statue $1E, climb $4A (small) and $28 (frog) and $2C (big suits), slide $33 (small) and $31, death $4B |
+| Of those, captured | 112 (was 110) |
+| Poses shown | 2,605 (was 2,457; 4,453 single sightings and 89 score-popup poses not shown) |
+| Listed poses seen on a compared frame | 1,398 (none with a wrong pixel) |
+| Poses seen with Mario in the shoe | 91 |
+| Shoe poses | 12 for each of the 7 suits, 22 for the Goomba in its shoe, 1 for the shoe flying off |
+| Natural object states seen on shown poses | normal 1,765, killed 97, shelled 23, kicked 18, squashed 2 |
+| Mario poses shown by suit | small 32, big 40, fire 44, raccoon 52, frog 42, tanooki 52, hammer 47 |
 
 The pixel check covers the front-most sprite pixels only. Sprites behind the background and,
 in split-screen levels, lines from 161 down are not compared. Poses never seen on a compared
@@ -112,25 +125,18 @@ complete or meant to look that way; the rules above are what guard against that.
 
 ## Not covered
 
-- 37 placed object ids were not captured. `uncaptured_object_evidence` in the report's
-  `sprites.json` gives, for each, whether it ever ran in an object slot, whether its init and
-  normal routines can reach a drawing routine in the reference (`draw_reach.py`, which follows
-  every jump, branch, call and word table, so it over-approximates), and where the code mentions
-  its constant. Result: 07 Warp Hide, 25 Pipeway Controller and 65 and 66 Water Current cannot
-  reach any drawing routine, so they draw nothing of their own (static evidence, and they ran
-  without sprites). 08 P-Switch Door and 2E Invisible Lift can reach drawing routines but ran
-  and drew nothing in these runs: not shown to draw nothing. The other 31 (cannon-fire and event
-  ids, AB, D3 to D6 and so on) are not in the object tables at all; they never ran in a slot, and
-  the references show the game handling them elsewhere. Whether those draw anything through
-  other code is not established.
+- 35 placed object ids have no sprite pose of their own. None is shown to have art that
+  is missing: 5 draw nothing and 30 are not objects but instructions to the spawn code (see
+  the table below). That their listed outputs were captured does not mean every pose of those
+  outputs was.
 - Stomped, shelled, kicked and killed poses are those the game reached in play (counts above).
   Squashed poses are rare (2): the stomped Goomba's squashed state lasts only a few frames.
-- Kuribo's shoe was not reached: the Goomba-in-shoe object was staged and Mario jumped on or
-  around it, but the game never put Mario in the shoe in these scripts.
+- The shoe was captured in one map and by the moves in one script (walk, jump, duck, B, turn). Small and
+  frog Mario's shoe loss is not claimed to be complete.
 - Objects whose poses come from disjoint 4 KiB CHR regions are split into numbered tile sets: the
   same object id drawn from different tiles in different levels. The green and black Cheep fish are
   one id ($77, named Spike Cheep in the disassembly), not two objects.
-  Mario's climbing, sliding, shoe, statue and death poses are not scripted, or not confirmed.
+  Mario's climbing, sliding, statue and death poses are limited to the scripted scenes above.
 - The pose count is inflated by objects with moving parts, such as Chain Chomp's chain or rotating
   hazards, where each relative position is a separate pose.
 - World map sprites are only those the runs happened to pass.
@@ -139,6 +145,54 @@ complete or meant to look that way; the rules above are what guard against that.
   the game's own animation tables and may start or end mid-cycle. Frames are anchored bottom-centre only, so objects that move their
   hitbox relative to their art may jitter. GIF delays are rounded to centiseconds.
 - Staged runs and position starts show what the game draws, not where it places things.
+
+## The 37 ids that had no capture before this build
+
+How the spawn code treats each id was read from `Level_ObjectsSpawnByScroll`, `LevelEvent_Do` and
+`CannonFire_DrawAndUpdate` in the reference (tables in `src/spritemine/sprite_leftovers.py`). "Set in
+N run(s)" means the game's own event or cannon-fire slot held that value in N emulator runs, including
+the staged ones. A captured output shows that the object or routine is in the library, not that it was
+captured from this particular id.
+
+| Id | Name in the reference | Outcome | Evidence |
+| --- | --- | --- | --- |
+| 08 | PSWITCHDOOR | captured | staged with the P-switch timer running; its routine returns early otherwise |
+| 2E | INVISIBLELIFT | captured | staged; Mario is put just above it, and landing on it makes it draw |
+| 07 | WARPHIDE | draws nothing | ran in a slot; its init and normal routines reach no sprite-drawing routine (static) |
+| 25 | PIPEWAYCONTROLLER | draws nothing | ran in a slot; its init and normal routines reach no sprite-drawing routine (static) |
+| 65 | WATERCURRENTUPWARD | draws nothing | ran in a slot; its init and normal routines reach no sprite-drawing routine (static) |
+| 66 | WATERCURRENTDOWNARD | draws nothing | ran in a slot; its init and normal routines reach no sprite-drawing routine (static) |
+| AB | (none) | draws nothing | ran in a slot; its init and normal routines reach no sprite-drawing routine (static) |
+| B4 | CHEEPCHEEPBEGIN | no art of its own | level event 1: jumping Cheep Cheeps; output JUMPINGCHEEPCHEEP (captured); set in 2 run(s) |
+| B5 | GREENCHEEPBEGIN | no art of its own | level event 2: Spike Cheeps float past; output GREENCHEEP (captured); set in 2 run(s) |
+| B6 | LAKITUFLEE | no art of its own | level event 3: clears Lakitu_Active so Lakitu leaves; set in 1 run(s) |
+| B8 | CLOUDSINBGBEGIN | no art of its own | level event 5: background clouds; output FLOATINGBGCLOUD (captured); set in 9 run(s) |
+| BA | TREASUREBOXAPPEAR | no art of its own | level event 7: treasure box; output TREASUREBOX (captured); set in 25 run(s) |
+| BB | CANCELEVENT | no art of its own | level event 8: clears the level event; set in 3 run(s) |
+| BC | CFIRE_BULLETBILL | no art of its own | cannon fire 1: no sprite of its own; output BULLETBILL (captured); set in 8 run(s) |
+| BD | CFIRE_MISSILEBILL | no art of its own | cannon fire 2: no sprite of its own; output BULLETBILLHOMING (captured); set in 1 run(s) |
+| BE | CFIRE_ROCKYWRENCH | no art of its own | cannon fire 3: no sprite of its own; output ROCKYWRENCH (captured); set in 5 run(s) |
+| BF | CFIRE_4WAY | no art of its own | cannon fire 4: no sprite of its own; output SObj_Cannonball (captured); set in 2 run(s) |
+| C0 | CFIRE_GOOMBAPIPE_L | no art of its own | cannon fire 5: no sprite of its own; output GOOMBA (captured); set in 1 run(s) |
+| C1 | CFIRE_GOOMBAPIPE_R | no art of its own | cannon fire 6: no sprite of its own; output GOOMBA (captured); set in 2 run(s) |
+| C2 | CFIRE_HLCANNON | no art of its own | cannon fire 7: no sprite of its own; output SObj_Cannonball (captured); set in 3 run(s) |
+| C3 | CFIRE_HLBIGCANNON | no art of its own | cannon fire 8: no sprite of its own; output BIGCANNONBALL (captured); set in 2 run(s) |
+| C4 | CFIRE_ULCANNON | no art of its own | cannon fire 9: no sprite of its own; output SObj_Cannonball (captured); set in 4 run(s) |
+| C5 | CFIRE_URCANNON | no art of its own | cannon fire 10: no sprite of its own; output SObj_Cannonball (captured); set in 3 run(s) |
+| C6 | CFIRE_LLCANNON | no art of its own | cannon fire 11: no sprite of its own; output SObj_Cannonball (captured); set in 3 run(s) |
+| C7 | CFIRE_LRCANNON | no art of its own | cannon fire 12: no sprite of its own; output SObj_Cannonball (captured); set in 1 run(s) |
+| C8 | CFIRE_HLCANNON2 | no art of its own | cannon fire 13: no sprite of its own; output SObj_Cannonball (captured); set in 2 run(s) |
+| C9 | CFIRE_ULCANNON2 | no art of its own | cannon fire 14: no sprite of its own; output SObj_Cannonball (captured); set in 2 run(s) |
+| CA | CFIRE_URCANNON2 | no art of its own | cannon fire 15: no sprite of its own; output SObj_Cannonball (captured); set in 2 run(s) |
+| CB | CFIRE_LLCANNON2 | no art of its own | cannon fire 16: no sprite of its own; output SObj_Cannonball (captured); set in 2 run(s) |
+| CD | CFIRE_HRBIGCANNON | no art of its own | cannon fire 18: no sprite of its own; output BIGCANNONBALL (captured); set in 1 run(s) |
+| CE | CFIRE_LBOBOMBS | no art of its own | cannon fire 19: no sprite of its own; output BOBOMBEXPLODE (captured); set in 2 run(s) |
+| CF | CFIRE_RBOBOMBS | no art of its own | cannon fire 20: no sprite of its own; output BOBOMBEXPLODE (captured); set in 3 run(s) |
+| D0 | CFIRE_LASER | no art of its own | cannon fire 21: no sprite of its own; output Laser_PrepSpritesAndHit (captured); set in 2 run(s) |
+| D3 | AUTOSCROLL | no art of its own | starts auto-scroll (ObjAutoScroller_Init) |
+| D4 | BONUSCONTROLLER | no art of its own | sets the map bonus type and coin count |
+| D5 | TOADANDKING | no art of its own | starts the Toad and King scene; output KingToad (captured) |
+| D6 | TREASURESET | no art of its own | sets which treasure the level gives (Level_TreasureItem) |
 
 ## Exports
 

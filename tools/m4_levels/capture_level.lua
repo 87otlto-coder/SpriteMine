@@ -73,7 +73,35 @@ local start_x, start_y = (os.getenv("SM_START") or ""):match("^(%d+),(%d+)$")
 local jump_left = 0
 local hop_empty, pit_hold = tonumber(os.getenv("SM_HOP_EMPTY")), 0
 local last_x, stalled = nil, 0
+-- "pswitch" keeps the game's own P-switch timer running, as "star" does the star timer.
+-- "shoe" plays against a Goomba in Kuribo's shoe (object $2B): Mario waits under the block it rests on and
+-- jumps, which bumps the block and throws the Goomba out; then Mario is put once just above the empty shoe
+-- (position only) so that he lands in it. The game's own code does the ejecting and the pickup.
+local VAR4, KURIBO = tonumber(os.getenv("SM_VAR4")), tonumber(os.getenv("SM_KURIBO"))
+local shoe_jump, shoe_drop_at = 0, -1000
+local function shoe(keys, at)
+    if read(KURIBO) ~= 0 then return end
+    local STATE_AT, IDS_AT = tonumber(os.getenv("SM_OBJECT_STATE")), tonumber(os.getenv("SM_OBJECT_IDS"))
+    local mx, my = read(0x75) * 256 + read(0x90), read(0x87) * 256 + read(0xA2)
+    for i = 0, 4 do
+        if read(STATE_AT + i) == 2 and read(IDS_AT + i) == 0x2B then
+            local sx, sy = read(0x76 + i) * 256 + read(0x91 + i), read(0x88 + i) * 256 + read(0xA3 + i)
+            if read(VAR4 + i) == 0 then
+                if shoe_jump > 0 then shoe_jump = shoe_jump - 1; keys.a = shoe_jump > 0; return end
+                if sx > mx + 3 then keys.right = true elseif sx < mx - 3 then keys.left = true end
+                if sy < my - 16 and math.abs(sx - mx) < 12 and read(0xD8) == 0 then shoe_jump = 24 end
+            elseif at - shoe_drop_at > 90 then
+                shoe_drop_at = at
+                write(0x90, sx); write(0x75, sx >> 8); write(0xA2, sy - 40); write(0x87, (sy - 40) >> 8)
+                write(0xBD, 0); write(0xCF, 0)
+            end
+            return
+        end
+    end
+end
 local function react(keys, names, at)
+    if names.shoe then shoe(keys, at) end
+    if names.pswitch then write(PSWITCH, 0xF0) end
     if names.firing and at % 10 < 3 then keys.b = true end
     if names.star then write(0x553, 0xFF) end
     -- "hop": run right holding B and press A for 14 of every 24 frames, so Mario jumps again as soon as he lands.
@@ -213,9 +241,11 @@ end, emu.callbackType.exec, LOADER)
 
 -- The dragged player can land on a P-switch, which would turn bricks into coins on screen.
 -- Keep its timer at zero so the level stays as loaded.
-emu.addMemoryCallback(function()
-    if hooked then return 0 end
-end, emu.callbackType.write, PSWITCH)
+if not (os.getenv("SM_INPUT") or ""):find("pswitch", 1, true) then
+    emu.addMemoryCallback(function()
+        if hooked then return 0 end
+    end, emu.callbackType.write, PSWITCH)
+end
 
 local function save(name, data)
     local f = assert(io.open(dir .. "/" .. name, "wb"))
@@ -252,25 +282,28 @@ if os.getenv("SM_SPRITES") then
     -- Object slots (state, id, animation frame) every 6 frames: shows which objects the game ran,
     -- including ones that draw nothing.
     local STATE, FRAMES = number("SM_OBJECT_STATE"), number("SM_OBJECT_FRAME")
+    local CANNONS, EVENT = number("SM_CANNON"), number("SM_EVENT")
     slot_log = assert(io.open(dir .. "/slots.csv", "wb"))
-    slot_log:write("frame,state0-7,id0-7,frame0-7\n")
+    slot_log:write("frame,state0-7,id0-7,frame0-7,cannonfire0-7,levelevent\n")
     emu.addEventCallback(function()
         if not hooked or frame <= hooked + 90 or (frame - hooked) % 6 ~= 0 then return end
         local row = { frame }
-        for _, base in ipairs({ STATE, IDS, FRAMES }) do
+        for _, base in ipairs({ STATE, IDS, FRAMES, CANNONS }) do
             local cells = {}
             for i = 0, 7 do cells[#cells + 1] = string.format("%02X", read(base + i)) end
             row[#row + 1] = table.concat(cells, " ")
         end
+        row[#row + 1] = string.format("%02X", read(EVENT))
         slot_log:write(table.concat(row, ","), "\n")
     end, emu.eventType.endFrame)
     -- Mario's display frame (Player_Frame) and suit every frame: names the pose Player_Draw wrote.
     local PFRAME, PSUIT = number("SM_PLAYER_FRAME"), number("SM_PLAYER_SUIT")
     player_log = assert(io.open(dir .. "/player.csv", "wb"))
-    player_log:write("frame,player_frame,suit\n")
+    player_log:write("frame,player_frame,suit,kuribo\n")
+    local IN_SHOE = number("SM_KURIBO")
     emu.addEventCallback(function()
         if hooked and frame > hooked + 90 then
-            player_log:write(frame, ",", read(PFRAME), ",", read(PSUIT), "\n")
+            player_log:write(frame, ",", read(PFRAME), ",", read(PSUIT), ",", read(IN_SHOE), "\n")
         end
     end, emu.eventType.endFrame)
     local in_loop = false
