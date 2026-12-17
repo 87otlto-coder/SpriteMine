@@ -93,7 +93,8 @@ def _build(root: Path) -> dict:
     if (root/'audio/manifest.json').is_file():
         audio = load(root,'audio/manifest.json')
         from . import audio_loops
-        loops = audio_loops.merge(audio_loops.derive(audio), load(root,'audio/loops_override.json') if (root/'audio/loops_override.json').is_file() else None)['assets']
+        trace = load(root,'audio/apu_loops.json') if (root/'audio/apu_loops.json').is_file() else None
+        loops = audio_loops.merge(audio_loops.derive(audio, trace), load(root,'audio/loops_override.json') if (root/'audio/loops_override.json').is_file() else None)['assets']
         manifest_roms.add(audio['rom_sha256'])
         for req in audio['requests']:
             if not req['exports']:

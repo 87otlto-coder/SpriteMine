@@ -8,7 +8,8 @@ Record fields (sample positions are per channel, at the manifest's sample rate):
     label     "captured" for every record produced here. The audio is a render of the original ROM sound engine
               through an emulator (GME). Nothing is "decoded" (no note or sequence data has been read from the ROM).
     loop      {enabled, start_sample, end_sample, source}; end_sample null = to the end of the file
-    source    "engine-loop-marker" (the file is exactly one repeat found with native loop-segment markers),
+    source    "apu-trace" (end_sample is the exact loop period in game frames from the APU register trace),
+              "engine-loop-marker" (the file is one repeat found with native loop-segment markers, 2 ms resolution),
               "none" (one-shot or intro), or "user" (changed by an override)
     then      intro files only: the file that follows when this one ends
 """
@@ -21,7 +22,27 @@ LABELS = ('raw', 'captured', 'decoded')
 EDITABLE = ('enabled', 'start_sample', 'end_sample')
 
 
-def derive(manifest: dict) -> dict:
+def _trace_record(req: dict, trace: dict, rate: int, period_us: int, total: int | None) -> dict | None:
+    """Loop facts for one music request from the APU trace summary, or None if there is none."""
+    t = trace.get('loops', {}).get(req['name'])
+    if not t:
+        return None
+    frames = t.get('period_frames')
+    if frames is None:
+        return {'confirmed': False, 'note': 'no exact loop found in the traced frames'}
+    end = round(frames * period_us * rate / 1_000_000)
+    rec = {'confirmed': True, 'period_frames': frames, 'start_frame': t['start_frame'], 'end_sample': end,
+           'marker_ticks': (req.get('loop') or {}).get('inferred_game_ticks')}
+    rec['agrees_with_markers'] = rec['marker_ticks'] == frames
+    rec['fits_file'] = total is not None and end <= total
+    return rec
+
+
+def derive(manifest: dict, trace: dict | None = None, review: str | None = None) -> dict:
+    """`trace` is the summary written by `python -m spritemine.apu_trace --all-music`. Where it confirms a loop,
+    the loop length is set to the exact period in game frames (converted at the NSF play period), the loop source
+    becomes "apu-trace", and the record carries a `trace` block with the frame counts. `review` is free text kept
+    at the top level (an informal note, not per-asset)."""
     rate = manifest.get('sample_rate', 48000)
     assets = {}
     for req in manifest['requests']:
@@ -33,6 +54,12 @@ def derive(manifest: dict) -> dict:
                    'samples_per_channel': info.get('samples_per_channel'),
                    'loop': {'enabled': is_loop, 'start_sample': 0, 'end_sample': None,
                             'source': 'engine-loop-marker' if is_loop else 'none'}}
+            if is_loop and trace:
+                tr = _trace_record(req, trace, rate, trace.get('play_period_us', 16639), info.get('samples_per_channel'))
+                if tr:
+                    rec['trace'] = tr
+                    if tr['confirmed'] and tr['fits_file']:
+                        rec['loop'].update(end_sample=tr['end_sample'], source='apu-trace')
             if looped and name == f"{req['name']}_intro_and_first_cycle.wav":
                 rec['then'] = f"{req['name']}_loop.wav"
             assets[name] = rec
@@ -41,7 +68,14 @@ def derive(manifest: dict) -> dict:
                                     'samples_per_channel': info.get('samples_per_channel'), 'voice': info['voice'],
                                     'loop': {'enabled': True, 'start_sample': 0, 'end_sample': None,
                                              'source': 'engine-loop-marker'}}
-    return {'schema': SCHEMA, 'sample_rate': rate, 'rom_sha256': manifest.get('rom_sha256'), 'assets': assets}
+            if trace and (tr := _trace_record(req, trace, rate, trace.get('play_period_us', 16639), info.get('samples_per_channel'))):
+                assets[info['file']]['trace'] = tr
+                if tr['confirmed'] and tr['fits_file']:
+                    assets[info['file']]['loop'].update(end_sample=tr['end_sample'], source='apu-trace')
+    out = {'schema': SCHEMA, 'sample_rate': rate, 'rom_sha256': manifest.get('rom_sha256'), 'assets': assets}
+    if review:
+        out['review'] = review
+    return out
 
 
 def merge(auto: dict, override: dict | None) -> dict:
@@ -80,10 +114,13 @@ def main():
     p = argparse.ArgumentParser(description='Write audio_loops.json for an audio catalog directory.')
     p.add_argument('catalog_dir', type=Path)
     p.add_argument('--override', type=Path, help='optional user override JSON')
+    p.add_argument('--trace', type=Path, help='APU trace summary from spritemine.apu_trace --all-music')
+    p.add_argument('--review', help='informal review note stored at the top level')
     args = p.parse_args()
     manifest = json.loads((args.catalog_dir / 'manifest.json').read_text(encoding='utf-8'))
     ov = json.loads(args.override.read_text(encoding='utf-8')) if args.override else None
-    out = merge(derive(manifest), ov)
+    trace = json.loads(args.trace.read_text(encoding='utf-8')) if args.trace else None
+    out = merge(derive(manifest, trace, args.review), ov)
     (args.catalog_dir / 'audio_loops.json').write_text(json.dumps(out, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     print(f"{len(out['assets'])} assets, {sum(a['loop']['enabled'] for a in out['assets'].values())} looped")
 

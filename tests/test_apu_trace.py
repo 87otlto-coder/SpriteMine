@@ -59,3 +59,15 @@ def test_idle_state_is_not_a_loop():
     stream = [((0x4000, i),) for i in range(20)] + [((0x4000, 7),)] * 200
     assert t.find_loop(stream) is None
     assert t.find_settle(stream) == 20
+
+
+def test_confirm_loops_escalates_and_skips_effects():
+    from types import SimpleNamespace as R
+    # song: INC counter each frame, STA $4002 (counter & 7 via AND) -> period 8, plus an effect that is skipped
+    code = bytes([0xEE, 0, 7, 0xAD, 0, 7, 0x29, 7, 0x8D, 2, 0x40, 0x60])
+    prg = prg_with_engine(code)
+    out = t.confirm_loops(prg, [R(name='song', category='music', queue=0x4F5, value=1),
+                                R(name='coin', category='effect', queue=0x4F2, value=1)], escalation=(10, 200))
+    assert set(out) == {'song'} and out['song']['period_frames'] == 8 and out['song']['frames_traced'] == 200
+    none = t.confirm_loops(prg_with_engine(b'\x60'), [R(name='x', category='music', queue=0x4F5, value=1)], escalation=(50,))
+    assert none['x']['period_frames'] is None

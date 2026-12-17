@@ -144,3 +144,12 @@ def test_audio_loop_settings_in_library(tmp_path):
     (tmp_path/'audio/loops_override.json').write_text(json.dumps({'schema':1,'assets':{'world_1_loop.wav':{'enabled':True}}}))
     e=next(x for x in a.write_library(tmp_path)['assets'] if x['id']=='audio:world_1_loop.wav')
     assert e['provenance']['loop_settings']['loop']['source']=='user'
+
+
+def test_apu_trace_loops_reach_provenance(tmp_path):
+    fixture(tmp_path)
+    edit(tmp_path,'audio/manifest.json',lambda d:(d['requests'][0].update(loop={'inferred_game_ticks':3073}),d['requests'][0]['exports'][0].update(samples_per_channel=3_000_000)))
+    (tmp_path/'audio/apu_loops.json').write_text(json.dumps({'schema':1,'play_period_us':16639,'loops':{'world_1':{'start_frame':9,'period_frames':3072}}}))
+    e=next(x for x in a.write_library(tmp_path)['assets'] if x['id']=='audio:world_1_loop.wav')
+    ls=e['provenance']['loop_settings']
+    assert ls['loop']['source']=='apu-trace' and ls['trace']['period_frames']==3072 and ls['label']=='captured'
