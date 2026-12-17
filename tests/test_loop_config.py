@@ -91,20 +91,34 @@ def test_repeat_period_finds_exact_repeats_only():
     assert tool.repeat_period(plant[:10]) is None          # fewer than two periods
 
 
-def test_plant_loop_is_one_cycle_held_in_the_wait():
+def test_plant_loop_repeats_its_cycle_to_fill_the_loop():
     tool = load_enemies()
     # 20-frame cycle: hidden for 12 frames, then up (y 4,3,2,1) and down (1,2,3,4); the mouth tile flips on its own timer
-    cycle = [0xF0] * 12 + [4, 3, 2, 1, 1, 2, 3, 4][:8]
+    cycle = [0xF0] * 12 + [4, 3, 2, 1, 1, 2, 3, 4]
     frames = [{"x": 5, "y": 5, "oam": oam((cycle[k % 20], 1 + (k // 3) % 2, 8)) if cycle[k % 20] != 0xF0 else oam()}
               for k in range(100)]
     assert tool.repeat_period(frames) is None               # the mouth timer does not divide the cycle
-    spec = tool.plant_loop(frames, loop=64)
-    assert spec["mode"] == "cycle" and spec["pad_to"] == 64 and spec["length"] == 20 + 1 - 12
+    spec = tool.plant_loop(frames, loop=70)
+    assert spec["mode"] == "cycle" and spec["length"] == 20 and spec["pad_to"] == 70 and spec["pad"] == "repeat"
     import loop_config as lc
     loop = lc.apply(frames, spec)
-    assert len(loop) == 64
-    assert all(tool.places(f) == tool.places(loop[-1]) for f in loop[spec["length"] - 1:])   # held in the wait
-    assert tool.plant_loop(frames[:20], loop=64) is None   # fewer than two cycles recorded
+    assert len(loop) == 70
+    where = [tool.places(f) for f in loop]
+    assert where[:20] == where[20:40] == where[40:60]       # three whole cycles, starting as the plant leaves its wait
+    assert all(w == where[59] for w in where[59:])           # the remaining 10 frames hold the last picture
+    assert tool.plant_loop(frames[:20], loop=64) is None     # fewer than two cycles recorded
+
+
+def test_pad_repeat_and_hold():
+    frames = [{"n": k} for k in range(5)]
+    assert [f["n"] for f in lc.apply(frames, {"length": 3, "pad_to": 8, "pad": "repeat"})] == [0, 1, 2, 0, 1, 2, 2, 2]
+    assert [f["n"] for f in lc.apply(frames, {"length": 3, "pad_to": 8})] == [0, 1, 2, 2, 2, 2, 2, 2]
+    try:
+        lc.merge({}, {"pad": "loop"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown pad mode must be refused")
 
 
 def test_loop_is_a_whole_number_of_terrain_cycles():

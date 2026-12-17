@@ -87,32 +87,31 @@ def loop_for(terrain_period: int, wanted: int = LOOP) -> int:
 
 
 def plant_loop(frames: list, loop: int = LOOP) -> dict | None:
-    """Loop settings for a piranha plant: one cycle of its own, held in the waiting pose to ``loop`` frames.
+    """Loop settings for a piranha plant: its own cycle, played again and again to fill ``loop`` frames.
 
-    The plant's up and down movement repeats on its own timer (measured by where its sprites are). The cycle is cut where the
-    longest still stretch (the wait, usually hidden in the pipe) ends and run on into the next wait, whose first frame is
-    held for as long as it takes to make every entry of the level the same length. The hold is authored; the movement is the game's.
+    The plant's up and down movement repeats on its own timer (measured by where its sprites are). One period is cut where
+    the longest still stretch (its wait) ends, so each play starts with the plant leaving it, and that period is repeated as
+    often as it fits; the frames left over hold the last picture, which is part of the wait. The repeat and the hold are
+    authored; the movement is the game's.
     """
     again = repeat_period(frames, key=places)
     if not again:
         return None
     start, period = again
-    window = [places(f) for f in frames[start:start + 2 * period]]
-    best, at = None, 0
+    if period > loop:
+        return None
+    window = [places(f) for f in frames[start:start + period]]
+    best, at = (0, 0), 0
     while at < period:
         end = at
-        while end < len(window) and window[end] == window[at]:
+        while end < period and window[end] == window[at]:
             end += 1
-        if best is None or end - at > best[1] - best[0]:
+        if end - at > best[1] - best[0]:
             best = (at, end)
         at = end
-    first, last = best
-    length = period + 1 - (last - first)
-    if length < 2 or length > loop:
-        return None
-    return {"mode": "cycle", "start": start + last, "length": length, "pad_to": loop,
-            "source": f"decoded: the plant's cycle repeats every {period} frames; authored: its wait ({last - first} frames "
-                      f"in the recording) is held so the loop is {loop} frames long"}
+    return {"mode": "cycle", "start": start + best[1] % period, "length": period, "pad_to": loop, "pad": "repeat",
+            "source": f"decoded: the plant's cycle repeats every {period} frames; authored: it is played {loop // period} times "
+                      f"from the end of its longest wait and the last picture held for the other {loop % period} frames"}
 
 
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,

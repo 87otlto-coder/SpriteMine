@@ -8,7 +8,9 @@ A spec is a plain dict (JSON friendly), one per object-list entry of a level:
                 own_life  the whole recording of one life that closes by itself (the Dry Bones walks back to its start)
     start     first recorded frame of the loop (frames since the object was first drawn well inside the view)
     length    number of recorded frames in the loop (0 = to the end of the recording)
-    pad_to    hold the last frame until the loop is this long (0 = no hold)
+    pad_to    make the loop this long (0 = leave it as it is)
+    pad       "hold": hold the last frame to pad_to; "repeat": repeat the whole loop as many times as fit in pad_to, then hold
+              the last frame for the remainder (a plant's natural cycle, played again and again)
     reverse   play the loop backwards (authored)
     phase     start this many frames into the loop, to put objects out of step (authored)
     flip_x    mirror the movement and the picture about the spawn point, so it moves the other way (authored)
@@ -23,7 +25,7 @@ from math import lcm
 from pathlib import Path
 
 MODES = ("cut", "cycle", "own_life")
-DEFAULTS = {"mode": "cut", "start": 0, "length": 0, "pad_to": 0, "reverse": False, "phase": 0, "flip_x": False,
+DEFAULTS = {"mode": "cut", "start": 0, "length": 0, "pad_to": 0, "pad": "hold", "reverse": False, "phase": 0, "flip_x": False,
             "stomp_at": None}
 SCHEMA = 1
 
@@ -39,6 +41,8 @@ def merge(auto: dict, override: dict | None) -> dict:
         spec[key] = value
     if spec["mode"] not in MODES:
         raise ValueError(f"unknown loop mode {spec['mode']!r}")
+    if spec["pad"] not in ("hold", "repeat"):
+        raise ValueError(f"unknown pad mode {spec['pad']!r}")
     for key in ("start", "length", "pad_to", "phase"):
         if not isinstance(spec[key], int) or spec[key] < 0:
             raise ValueError(f"loop setting {key} must be a whole number >= 0")
@@ -71,6 +75,8 @@ def apply(frames: list, spec: dict, pivot_x: int | None = None) -> list:
     loop = frames[start:start + spec["length"]] if spec["length"] else frames[start:]
     if not loop:
         raise ValueError("loop is empty: start is past the end of the recording")
+    if spec["pad"] == "repeat" and spec["pad_to"] >= len(loop):
+        loop = loop * (spec["pad_to"] // len(loop))
     while len(loop) < spec["pad_to"]:
         loop = loop + [loop[-1]]
     if spec["reverse"]:
