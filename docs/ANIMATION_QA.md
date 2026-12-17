@@ -41,7 +41,10 @@ includes summary counts and per-file results so later audits can be compared.
 - **Listed poses**: those referred to by at least one timed sequence.
 - **Export-backed poses**: listed poses associated with readable, multi-frame
   GIF or APNG files whose total duration agrees with the specified holds
-  (within 5 ms for GIF centisecond rounding or 0.5 ms for APNG).
+  (within 5 ms for GIF centisecond rounding or 0.5 ms for APNG). When the
+  displayed frame count equals the metadata step count, each hold is checked
+  against the expected millisecond/centisecond duration as well. Otherwise
+  fewer frames may be encoder coalescing, and only the total is checked.
   Both old unnumbered and newer numbered animation keys are recognised.
   This is metadata-to-file association, not independent pose-by-pose
   pixel identification. With pixel checks disabled, visual staticness is

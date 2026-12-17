@@ -118,7 +118,7 @@ def inspect_animation(path: Path, *, pixels: bool = True) -> dict:
         if n >= 2 and invalid_delays:
             flags.append("invalid_frame_duration")
         result = {"format": fmt, "width": size[0], "height": size[1],
-                  "display_frames": n, "duration_ms": sum(durations),
+                  "display_frames": n, "duration_ms": sum(durations), "frame_durations_ms": durations,
                   "invalid_delay_frames": invalid_delays, "loop_count": loop,
                   "default_poster_excluded": bool(start), "flags": flags, "pixels_checked": pixels}
         if pixels and n:
@@ -176,6 +176,17 @@ def _sequence_steps(sequence: dict, pose_count: int) -> tuple[set[int], list[int
     return poses, delays, errors
 
 
+def _expected_gif_delays(durations: list[int]) -> list[int]:
+    """Mirror the producer's cumulative centisecond rounding without importing it."""
+    out, total, emitted = [], 0, 0
+    for ms in durations:
+        total += ms
+        delay = max(round(total / 10) - emitted, 1)
+        out.append(delay * 10)
+        emitted += delay
+    return out
+
+
 def audit_sprite(root: Path, row: dict, *, pixels: bool = True) -> dict:
     """Compare visible pose inventory, listed timed sequences and actual export files.
 
@@ -208,10 +219,24 @@ def audit_sprite(root: Path, row: dict, *, pixels: bool = True) -> dict:
             result["duration_error_ms"] = round(delta, 6)
             if abs(delta) > tolerance:
                 result["flags"].append("duration_mismatch")
+            expected_delays = _expected_gif_delays(delays) if kind == "gif" else delays
+            actual_delays = result["frame_durations_ms"]
+            if len(actual_delays) == len(expected_delays):
+                result["timing_check"] = "per_display_frame"
+                # Equal total duration alone cannot catch a shifted hold.
+                if any(abs(a - e) > (0 if kind == "gif" else 0.5)
+                       for a, e in zip(actual_delays, expected_delays)):
+                    result["flags"].append("frame_timing_mismatch")
+            elif len(actual_delays) < len(expected_delays):
+                # Encoders can merge identical adjacent images.
+                result["timing_check"] = "total_only_frame_coalescing_possible"
+            else:
+                result["timing_check"] = "unexpected_extra_frames"
+                result["flags"].append("unexpected_extra_frames")
             # Coverage is backed by a readable, timed multi-frame export
             # associated with its metadata, not decoded pose-by-pose matching.
             disqualified = {"unexpected_file_format", "duration_mismatch", "single_display_frame",
-                            "invalid_frame_duration", "visually_static"}
+                            "invalid_frame_duration", "visually_static", "frame_timing_mismatch", "unexpected_extra_frames"}
             if not errors and not disqualified.intersection(result["flags"]):
                 backed[kind].update(poses)
         out["sequences"].append(item)
@@ -306,7 +331,7 @@ def audit_library(root: Path, *, section: str = "all", match: str = "", pixels: 
         "multi_pose_sprites_with_unbacked_poses": sum(s["known_poses"] > 1 and bool(s["poses_without_verified_export"]) for s in sprites),
         "panoramas": len(panoramas), "animation_files": len(files),
         "unreadable_exports": sum("error" in f for f in files),
-        "timing_mismatches": sum("duration_mismatch" in f["flags"] for f in files),
+        "timing_mismatches": sum(any(x in f["flags"] for x in ("duration_mismatch", "frame_timing_mismatch")) for f in files),
         "seam_candidates": sum(any(x in f["flags"] for x in ("seam_pixel_outlier", "seam_anchor_outlier")) for f in files),
         "object_loop_candidates": sum(len(p["objects_for_review"]) for p in panoramas),
         "panoramas_with_better_declared_alignment": sum(bool(p["period_suggestion"]) and p["period_suggestion"]["suggested_scene_frames"] != p["declared_scene_frames"] for p in panoramas),

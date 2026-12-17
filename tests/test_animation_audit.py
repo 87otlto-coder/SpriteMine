@@ -92,6 +92,17 @@ class TestAnimationAudit(unittest.TestCase):
         self.assertEqual(out["export_backed_pose_count"], 2)
         self.assertIn("duration_mismatch", out["sequences"][1]["exports"]["apng"]["flags"])
 
+    def test_shifted_frame_holds_detected_even_with_equal_total(self):
+        save(self.root / "a.png", [tile(0), tile(4)], [150, 50])
+        row = {"poses": [{}, {}], "animations": [{
+            "steps": [{"pose": 0, "frames": 3}, {"pose": 1, "frames": 9}]}],
+            "animation_files": {"apng": "a.png"}}
+        out = audit_sprite(self.root, row)
+        result = out["sequences"][0]["exports"]["apng"]
+        self.assertEqual(result["duration_error_ms"], 0)
+        self.assertIn("frame_timing_mismatch", result["flags"])
+        self.assertEqual(out["export_backed_pose_count"], 0)
+
     def test_invalid_pose_and_escaping_file(self):
         row = {"poses": [{}], "animations": [sequence(3)],
                "animation_files": {"gif": "../outside.gif"}}
