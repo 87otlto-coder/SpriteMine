@@ -119,12 +119,13 @@ undone by a later attempt that does not trigger the entrance.
 | --- | --- |
 | `drop` (default) | the player is dropped beside the entrance |
 | `star_drag` | dragged there with the star timer held, as the star bot moves |
-| `ride` | autoscroll levels: the level's own scroll is left running and the player kept on screen until the entrance appears. Needs an object list |
+| `ride` | autoscroll levels: the level's own scroll is left running and the player kept on screen until the entrance appears. Needs an object list; `CoinShipL` has none in its header pairing and takes `CoinShipO`, the list the world map gives it (name it with `--only`) |
 | `chain` | Big [?] return pipes: a pipe that arrives on the same screen of the area is entered first, then the return pipe is probed live |
 | `vertical` | vertical levels: dragged from the start so the camera follows |
 | `pswitch_door` | dragged to a P-switch (breaking the block first if needed), which is stomped, then on to the door |
 | `below`, `lift` | ceiling pipes: jumping or swimming up into them, or being raised into them by position writes |
 | `transit` | in-level transit pipes (all levels): where the game puts the player out is recorded |
+| `transit_retry` | missed transit mouths: from underneath with a jump, or from above the level for a mouth on its top row |
 
 ### Probe finding: doors never exit to the map
 
@@ -139,18 +140,18 @@ junction routine on stale RAM, was wrong for control 1, so those arrivals now ca
 
 ### Probe results (2026-12-17, MesenCE 2.2.1 on the project PC)
 
-272 pipe and door entrances (each door listed once): **247 match the decoder, 0 differ, 25 not entered.** The 259 of
+272 pipe and door entrances (each door listed once): **248 match the decoder, 0 differ, 24 not entered.** The 259 of
 non-vertical levels were probed first (217 matched, 42 not entered); the 13 others (vertical levels, P-switch doors) are new.
 
 | How it was decided | Matched | Still not entered after this mode |
 | --- | --- | --- |
 | plain drop | 213 | |
 | star drag | 4 | 9 |
-| ride (8 airship pipes and `W8BSL`) | 9 | 1 |
+| ride (8 airship pipes, `W8BSL` and the coin ship) | 10 | 1 |
 | chain (Big [?] return pipes) | 9 | 7 |
 | vertical levels | 6 | 0 |
 | P-switch doors | 6 | 1 |
-| below, then lift (ceiling and covered pipes) | 0 | 7 |
+| below, then lift (ceiling and covered pipes) | 0 | 6 |
 
 For P-switch doors "match" covers the junction control, tileset and layout the game loaded, not the landing position.
 Position is written by the probe, so this checks what the game does at an entrance, not that a player can reach it.
@@ -160,7 +161,7 @@ Real play: a recording of World 1-1 (private, not committed) was replayed withou
 141 arrives in `W101_BonusL` at screen 0, x 136, y 240 (out of the bottom of a pipe), and the return pipe (column 22, row 16)
 arrives in 1-1 at screen 9, x 24, y 384 (out of the top of a pipe). Both equal the decoded arrivals.
 
-Not entered (untested, not shown wrong), 25 entrances:
+Not entered (untested, not shown wrong), 24 entrances:
 
 | Entrances | Why the probe cannot enter them |
 | --- | --- |
@@ -168,25 +169,33 @@ Not entered (untested, not shown wrong), 25 entrances:
 | 2 Big [?] return pipes (`BigQBlock5L` 125,20; `6L` 109,20) | the pipes that arrive there (`W505L`, `W610L`) could not be entered |
 | `W505L` 36,23; `W610L` 76,24; `W203L` 139,22 | the mouth is covered by bricks or frozen munchers; opening it needs a power-up or a thrown object |
 | `W501L` 12,7; `W5F2_AltL` 125,20; `W7F1_AltL` 18,4 | ceiling pipes with no footing within jumping distance (an empty drop, lava, a floor far below). Raising the player by position writes does not count as hitting the ceiling, so the game does not start the pipe; a player would fly in |
-| `CoinShipL` 58,4 | the player's position stays frozen while the screen scrolls; the cause was not established |
 | 7 doors in `W3F1_AltL`; `W6F3_AltL` 14,9; `W80FL` 206,19; `W80F_AltL` 41,17 | no floor under the door (the game opens a door only for a player on the ground); `W6F3_AltL`'s door also never scrolled into view when the level's own scroll was left running |
-| P-switch door in `W7F1L` 12,11 | its switch is in a brick on top of another brick, which small Mario did not reach |
+| P-switch door in `W7F1L` 12,11 | its switch brick (17,12) is inside a solid brick floor three rows deep, so it cannot be bumped from below; breaking the bricks beside it needs a power-up |
 
 #### In-level transit pipes
 
 The decoder lists these mouths but names no far end, so there is nothing to compare the far end with. `match` here means
 only that the game started the pipe movement it uses inside an area (`Level_PipeMove` action 5), started no junction, and
-put the player out again inside the same map. Of 105 mouths: **77 match, 0 differ, 28 not entered.**
+put the player out again inside the same map. Of 105 mouths: **81 match, 0 differ, 24 not entered.**
 
 Observed exits (recorded in `link_probe.json` as `far_end`; no decoding rule is derived from them):
 
-- 74 of the 77 came out at another listed mouth of the same level (within one column and four rows).
+- 78 of the 81 came out at another listed mouth of the same level (within one column and four rows).
 - 3 horizontal mouths in `W701_MazeL` (3,45; 7,45; 5,47) all came out at tile (1,44), which is not a listed mouth.
 
-Not entered: 7 mouths in each of `W7I1_PrizeL` and `W7I2_PrizeL`, 9 in `W701_MazeL`, 2 in `W705_UnderL`, 2 in
-`W706_MazeL`, 1 in `W702L`. In the two prize rooms the mouth at 0,14 did move the player but left him below the bottom of
-the map, which is not counted; the pipes there are stacked end to end, so the probe's placement is probably inside a
-neighbouring pipe (hypothesis). The causes of the other misses were not established.
+The coin ship had stayed frozen because the earlier attempts loaded it with an empty object list: it starts in the
+state that waits for the autoscroll, which then never came.
 
-Over all 377 entrances of the three kinds: 324 match, 0 differ, 53 not entered.
+Not entered, 24 mouths. The reasons come from the tiles around each mouth and, for the ceiling mouths, from the heights
+reached in the emulator:
 
+| Mouths | Why |
+| --- | --- |
+| 5 in each of `W7I1_PrizeL` and `W7I2_PrizeL` (4,12; 0,13; 0,14; 0,21; 14,21) | another pipe piece sits directly against the mouth, so there is no room for the player in front of it. In the game these are presumably only passed through (hypothesis) |
+| `W701_MazeL` 6,35 and 6,43 | the same: a horizontal pipe lies against the mouth |
+| `W701_MazeL` 6,20; 9,47; 10,67; 13,67; 0,99 (horizontal) | no floor at the mouth's height, and the game enters a sideways pipe only from the ground |
+| `W705_UnderL` 66,17 and 29,18; `W702L` 118,16; `W701_MazeL` 2,77 and 14,84; `W706_MazeL` 13,66 and 4,70 (ceiling) | the floor underneath is too far down: the best jump left Mario's head 25 pixels or more short of the mouth |
+
+"Not reachable by the probe" is not a claim that a player with a power-up, a platform or a moving object cannot get there.
+
+Over all 377 entrances of the three kinds: 329 match, 0 differ, 48 not entered.

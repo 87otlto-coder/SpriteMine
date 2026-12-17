@@ -85,6 +85,21 @@ def below_attempts(mouth: dict):
                 yield x + dx, y + below, "up,a", tap
 
 
+def transit_retry_attempts(mouth: dict):
+    """(start x, start y, keys, tap) tries for a transit mouth that dropping onto it did not enter.
+
+    A mouth on the top row has no room for the player inside the level, so he is put above it. Any other vertical
+    mouth is tried from underneath, as a ceiling pipe."""
+    if mouth["entry"] != "vertical":
+        return
+    if mouth["y"]:
+        yield from below_attempts(mouth)
+        return
+    for above in (32, 40, 24):
+        for dx in (8, 4, 12):
+            yield mouth["x"] * 16 + dx, -above, "down", 0
+
+
 def lift_attempts(mouth: dict):
     """(start x, start y, keys, tap, stages) tries for a ceiling pipe with nothing to jump from: go to the side of it
     high up, come down there, slide under the mouth and be raised into it with up held."""
@@ -173,6 +188,8 @@ METHODS = {
                     "the level's P-switches (bumping its brick first), then dragged to the door, star timer held",
     "transit": "in-level transit pipes: level forced at load time, the player dragged to the pipe with the star and "
                "invincibility timers held; where the game puts him out is recorded",
+    "transit_retry": "retry of not_entered transit mouths: from underneath with a jump, or from above the level for "
+                     "a mouth on its top row",
     "chain": "Big [?] return pipes: the player first enters the real pipe that leads to that screen, the game loads "
              "the Big [?] area itself, then only the player's position is written",
 }
@@ -243,13 +260,13 @@ def probe_jobs(links: dict, only: set, kinds: set, mode: str = "drop") -> list[d
     nodes = {(n["prg_offset"], n["tileset"]): n for n in links["nodes"]}
     jobs = []
     for edge in links["edges"]:
-        wanted = ("in_level_transit",) if mode == "transit" else CONTROL_OF
+        wanted = ("in_level_transit",) if mode.startswith("transit") else CONTROL_OF
         if edge["type"] not in wanted or not isinstance(edge["from"], list):
             continue
         node = nodes[tuple(edge["from"])]
         trigger = edge["trigger"]
         entries = ("p_switch_door",) if mode == "pswitch_door" else ("vertical", "horizontal", "door")
-        if trigger.get("entry") not in entries or (mode not in ("pswitch_door", "transit")
+        if trigger.get("entry") not in entries or (mode not in ("pswitch_door", "transit", "transit_retry")
                                                    and node["vertical"] != (mode == "vertical")):
             continue
         if only and node["label"] not in only:
@@ -384,7 +401,7 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
         autoscroll = assembly.constants["OBJ_AUTOSCROLL"]
         jobs = [j for j in jobs
                 if any(autoscroll in object_ids(rom.prg, o) for o in j["node"].get("object_lists", []))]
-    if mode in ("below", "lift"):
+    if mode in ("below", "lift", "transit_retry"):
         jobs = [j for j in jobs if j["edge"]["trigger"].get("entry") == "vertical"]
     if limit:
         jobs = jobs[:limit]
@@ -403,6 +420,9 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
     def object_address(node):
         """The object list the reference pairs with this layout (autoscroll objects and the like)."""
         lists = node.get("object_lists") or []
+        if not lists and node["label"] == "CoinShipL":
+            # No header names one: the world map's CoinShip_Objects table gives the coin ship its list.
+            lists = [assembly.label_offsets["CoinShipO"]]
         if len(lists) != 1:
             raise ValueError(f"{node['label']}: expected one object list, found {len(lists)}")
         return 0xC000 + lists[0] - 6 * BANK
@@ -435,9 +455,9 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
             extra = {"SM_STAGE_DRAG": 4, "SM_STAR_HELD": 1}
             if mode == "lift":
                 extra["SM_LIFT"] = 1
-        elif mode == "transit":                   # a long pipe takes a while: keep logging
+        elif mode.startswith("transit"):          # a long pipe takes a while: keep logging
             extra = {"SM_STAGE_DRAG": 4, "SM_STAR_HELD": 1, "SM_TAIL": 700}
-        if mode == "transit":
+        if mode.startswith("transit"):
             grid = level_build.run_loader(rom.prg, assembly, node["prg_offset"], node["tileset"],
                                           max((node["worlds"] or [1])[0] - 1, 0), level_build.SEEDS[0])["grid"]
             size = (len(grid[0]) * 16, len(grid) * 16)
@@ -452,6 +472,7 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
                 entry.update(verdict="not_entered", reason="no P-switch in this level")
                 return entry
         tries = (below_attempts(trigger) if mode == "below" else lift_attempts(trigger) if mode == "lift"
+                 else transit_retry_attempts(trigger) if mode == "transit_retry"
                  else (t + (0,) for t in attempts(trigger)))
         if mode == "pswitch_door":      # each switch, nearest first, standing in the door
             tries = [t + (stages,) for stages in switches[:3] for t in (a + (0,) for a in attempts(trigger))]
@@ -472,7 +493,7 @@ def probe(rom_path: Path, links_file: Path, work: Path, report: Path, files: dic
                 entry["tries"].append({"start": [x, y], "keys": keys, "error": str(exc)})
                 continue
             seen = observe(rows)
-            verdict = judge_transit(rows, size) if mode == "transit" else judge(edge, seen)
+            verdict = judge_transit(rows, size) if mode.startswith("transit") else judge(edge, seen)
             tried = {"start": [x, y], "keys": keys, "observed": seen, "player": motion(rows), **verdict}
             if tap:
                 tried["tap_frames"] = tap

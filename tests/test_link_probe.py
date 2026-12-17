@@ -100,6 +100,14 @@ def test_lift_tries_come_down_beside_a_ceiling_pipe_before_sliding_under_it():
     assert list(probe.lift_attempts({"x": 10, "y": 4, "entry": "horizontal"})) == []
 
 
+def test_a_missed_transit_mouth_is_tried_from_underneath_or_from_above_the_level():
+    ceiling = {"x": 10, "y": 4, "entry": "vertical"}
+    assert list(probe.transit_retry_attempts(ceiling)) == list(probe.below_attempts(ceiling))
+    top = list(probe.transit_retry_attempts({"x": 4, "y": 0, "entry": "vertical"}))
+    assert len(top) == 9 and top[0] == (72, -32, "down", 0)
+    assert list(probe.transit_retry_attempts({"x": 4, "y": 4, "entry": "horizontal"})) == []
+
+
 def test_each_mode_takes_its_own_entrances_and_object_lists_are_read():
     node = {"prg_offset": 1, "tileset": 2, "vertical": False, "label": "A"}
     tall = {"prg_offset": 2, "tileset": 2, "vertical": True, "label": "B"}
