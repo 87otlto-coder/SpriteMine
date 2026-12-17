@@ -53,3 +53,21 @@ def test_loop_length_and_seams():
     assert lc.loop_length([160, 150]) == (2400, [])
     assert lc.loop_length([160, 170]) == (2400, [1])
     assert lc.loop_length([100], requested=300) == (300, [])
+
+
+def test_hidden_cycle_holds_whole_appearances_and_keeps_timing():
+    period = [0] * 10 + [5] * 20          # out of sight 10 frames, seen 20
+    showing = period[5:] + period * 6     # the recording starts partway through a hidden stretch
+    spec = lc.hidden_cycle(showing, 100)
+    loop = lc.apply(list(enumerate(showing)), spec)
+    assert len(loop) == 100
+    assert loop[0][1] == loop[-1][1] == 0                       # no pop at the restart
+    start = spec["start"]
+    assert all(loop[i][0] == i for i in range(start, start + spec["length"]))   # same frame as recorded
+    seen = "".join("x" if n else "." for _, n in loop * 2)
+    assert {len(part) for part in seen.split(".") if part} == {20}             # never a clipped appearance
+
+
+def test_hidden_cycle_needs_a_whole_appearance():
+    assert lc.hidden_cycle([3] * 50, 40) is None
+    assert lc.hidden_cycle([0] * 5 + [3] * 50 + [0], 40) is None

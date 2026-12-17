@@ -722,3 +722,16 @@ each spawn walk stops at the first entry of another screen. Row 47 is on screen 
 reaches it. The game's own index table, read from the emulator, is the same as the one `spritemine.object_spawn` computes.
 Across all levels only one other entry is out of order this way (an auto-scroll controller in `W306L`). The star bot did not
 see the piranha either. Summaries now list such entries as `entries_unreachable_by_spawn_walk`.
+
+## Panorama loop seams (fixed 2026-12-18)
+
+Two things made the restart of a panorama visibly wrong.
+
+- **Plants popped.** A plant's cycle (146, 162, 242 or 258 frames were measured in World 7) does not divide the 640-frame
+  loop, so the cut fell mid-appearance. A plant now loops from the moment it is out of sight to a later one, holding only
+  whole appearances, and stays out of sight until the loop ends (authored). It keeps the recorded timing against the others.
+- **Plant infestation levels showed a wrong terrain frame.** `PlantInfest_PatTablePerACnt` has 27 bytes but the game's
+  counter wraps at the value stored in front of it (26). The panoramas played the 27th byte. The terrain animation there is
+  208 frames, so those levels now loop at 624 frames instead of 640.
+
+Other enemies with no measured cycle are still cut at the loop length and can jump at the restart.

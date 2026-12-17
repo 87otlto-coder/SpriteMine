@@ -92,6 +92,23 @@ def loop_length(lengths: list, requested: int = 0, cap: int = 2400) -> tuple[int
     return total, [i for i, n in enumerate(lengths) if total % n]
 
 
+def hidden_cycle(showing: list[int], loop: int) -> dict | None:
+    """The loop of an enemy that goes completely out of sight, such as a plant in its pipe.
+
+    ``showing`` is the number of pixels of it on screen in each recorded frame. The loop starts where it first
+    disappears and ends at the latest later disappearance that fits in ``loop`` frames, so it holds whole appearances
+    only; the rest of the loop it stays out of sight (authored). ``phase`` keeps the recorded frame at the same frame of
+    the panorama, so objects keep their timing against each other. None when no whole appearance fits."""
+    gone = [i for i, n in enumerate(showing) if n == 0 and (i == 0 or showing[i - 1])]
+    ends = [i for i in gone[1:] if i - gone[0] < loop]
+    if not ends:
+        return None
+    start = gone[0]
+    return {"mode": "cycle", "start": start, "length": ends[-1] + 1 - start, "pad_to": loop, "phase": -start % loop,
+            "source": f"decoded; {len(ends)} whole appearance(s), measured from out of sight to out of sight; "
+                      f"authored: it stays out of sight until the loop of {loop} frames ends"}
+
+
 def load(path: Path) -> dict:
     data = json.loads(Path(path).read_text("utf-8"))
     if data.get("schema") != SCHEMA:

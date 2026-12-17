@@ -400,18 +400,32 @@ def segments(frames: list, spacing: int = 1) -> list[dict]:
     return sorted(done, key=lambda s: (s["start"], str(s["key"])))
 
 
-def animation_frames(images: list, steps: list[tuple[int, int]]):
+def anchor_edge(stretches: list, heights: list) -> str:
+    """Which edge of a drawn thing stays put when its height changes: "top" (hanging from a ceiling) or "bottom".
+
+    ``stretches`` are lists of (index into heights, top line, bottom line) of consecutive poses. Only changes of height
+    say anything, and a camera that moves shifts both edges, so the edges that did not move at all are counted."""
+    top = bottom = 0
+    for stretch in stretches:
+        for (a, a_top, a_bottom), (b, b_top, b_bottom) in zip(stretch, stretch[1:]):
+            if heights[a] != heights[b]:
+                top += a_top == b_top
+                bottom += a_bottom == b_bottom
+    return "top" if top >= 2 and top > 10 * bottom else "bottom"     # anything less clear-cut stands on its feet
+
+
+def animation_frames(images: list, steps: list[tuple[int, int]], anchor: str = "bottom"):
     """Equal-size RGBA frames and their durations in milliseconds.
 
-    ``steps`` are (index into images, game frames held). Pictures stand on a common baseline,
-    centred, so a moving anchor is not reproduced: only the sequence and its timing are.
+    ``steps`` are (index into images, game frames held). Pictures share the ``anchor`` edge (see anchor_edge) and are
+    centred; movement across the screen is not reproduced, only the sequence and its timing.
     """
     used = [images[n] for n, _ in steps]
     width, height = max(i.width for i in used), max(i.height for i in used)
     frames, durations = [], []
     for n, held in steps:
         canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        canvas.paste(images[n], ((width - images[n].width) // 2, height - images[n].height))
+        canvas.paste(images[n], ((width - images[n].width) // 2, 0 if anchor == "top" else height - images[n].height))
         frames.append(canvas)
         durations.append(round(held * 1000 / FRAME_RATE))
     return frames, durations

@@ -229,6 +229,7 @@ class Worker:
         entry = {"run": job["id"], "records": 0, "frames_checked": 0, "pixels_compared": 0, "pixels_equal": 0}
         found: dict = {}
         timeline: list = []
+        places: dict = {}                   # (drawn thing, frame) -> screen lines of its top and bottom
         alive: set = set()
         cannons: set = set()
         events: set = set()
@@ -266,7 +267,10 @@ class Worker:
                     key = (owner, sprites.shape(pose, self.rom.chr))
                     slot = record.owners[where[0]][0]
                     state = record.states[slot] if slot < 8 else None
-                    present[(owner, slot if slot < 8 else sum(1 for k in present if k[0] == owner))] = (key[1], state)
+                    drawn = (owner, slot if slot < 8 else sum(1 for k in present if k[0] == owner))
+                    present[drawn] = (key[1], state)
+                    lines = [record.oam[4 * i] + 1 for i in where]
+                    places[(drawn, record.frame)] = (min(lines), max(lines) + 16)
                     if key not in found:
                         found[key] = {"sprites": pose, "seen": 0, "run": job["id"], "frame": record.frame,
                                       "checked": 0, "wrong": 0, "colours": {}, "states": {},
@@ -289,7 +293,7 @@ class Worker:
             log.unlink()            # large, and reproducible from the same inputs
         except (OSError, RuntimeError, ValueError, KeyError, IndexError) as exc:
             entry["error"] = str(exc)
-        spans = [dict(s, run=job["id"]) for s in sprites.segments(timeline)]
+        spans = [dict(s, run=job["id"], at=places.get((s["key"], s["start"]))) for s in sprites.segments(timeline)]
         entry.update(frames_in_shoe=len(in_shoe), cannon_fires=sorted(cannons), level_events=sorted(events))
         return {"entry": entry, "found": found, "segments": spans, "alive": sorted(alive)}
 
@@ -360,7 +364,7 @@ def tile_sets(poses: list, chr_rom: bytes) -> list[list]:
 
 
 def step_of(span: dict, index: dict) -> dict:
-    return {"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"]}
+    return {"pose": index[span["shape"]], "frames": span["frames"], "object_state": span["state"], "at": span.get("at")}
 
 
 def mario_frame_names(frames: dict, names: dict) -> dict:
@@ -373,12 +377,11 @@ def mario_frame_names(frames: dict, names: dict) -> dict:
             for f, n in sorted(frames.items()) if f is not None}
 
 
-def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 600, keep: int = 3) -> list[dict]:
-    """Stretches of one owner's drawing that the emulator recorded frame by frame, best first.
+def stretches(owner: tuple, found: list, chains: dict) -> list[dict]:
+    """Every stretch of one owner's drawing that the emulator recorded frame by frame.
 
-    A sequence is consecutive segments of one object slot (or routine) in one run, each a pose in
-    ``found``. It is a captured stretch of play with real timing, not the game's own animation
-    table, and may begin or end partway through a cycle.
+    A stretch is consecutive segments of one object slot (or routine) in one run, each a pose in ``found``.
+    A step's "at" is the screen lines of the pose's top and bottom when it began.
     """
     index = {p["shape"]: n for n, p in enumerate(found)}
     out = []
@@ -392,23 +395,85 @@ def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 
                 steps.append(step_of(span, index))
                 at = span["start"] + span["frames"]
                 continue
-            if len({s["pose"] for s in steps}) > 1:
-                total, cut = 0, []
-                for step in steps:
-                    if total >= longest:
-                        break
-                    cut.append(step)
-                    total += step["frames"]
-                out.append({"run": run, "slot": slot, "first_frame": begun, "frames": total, "steps": cut})
+            if steps:
+                out.append({"run": run, "slot": slot, "first_frame": begun,
+                            "frames": sum(x["frames"] for x in steps), "steps": steps})
             steps, at, begun = [], None, None
             if span is not None and span["shape"] in index:
                 begun, at = span["start"], span["start"] + span["frames"]
                 steps.append(step_of(span, index))
+    return out
+
+
+def animation_sequences(found_stretches: list, longest: int = 600, keep: int = 3) -> list[dict]:
+    """The stretches that show the most different poses, best first, each cut at ``longest`` game frames.
+
+    It is a captured stretch of play with real timing, not the game's own animation table, and may begin or end
+    partway through a cycle.
+    """
+    out = []
+    for stretch in found_stretches:
+        if len({s["pose"] for s in stretch["steps"]}) < 2:
+            continue
+        total, cut = 0, []
+        for step in stretch["steps"]:
+            if total >= longest:
+                break
+            cut.append(step)
+            total += step["frames"]
+        out.append(dict(stretch, frames=total, steps=cut))
     out.sort(key=lambda s: (-len({x["pose"] for x in s["steps"]}), -s["frames"], s["run"]))
-    for sequence in out[:keep]:
-        for step in sequence["steps"]:
-            step["object_state"] = STATE_NAMES.get(step["object_state"], step["object_state"])
     return out[:keep]
+
+
+CONTEXT, LONGEST_ADDED_HOLD = 16, 32          # game frames
+
+
+def animation_reel(found_stretches: list, confirmed: int, best: dict | None) -> list[dict]:
+    """Stretches to play one after another so that every confirmed pose (index below ``confirmed``) is seen.
+
+    The best stretch comes first as it was captured. Each further one is cut to the part that shows poses not yet
+    seen, with a little of what led up to it and followed, and its long holds are shortened.
+    """
+    wanted = set(range(confirmed))
+    reel = [best] if best else []
+    for stretch in reel:
+        wanted -= {s["pose"] for s in stretch["steps"]}
+    while wanted:
+        pick = max(found_stretches, default=None,
+                   key=lambda q: (len(wanted & {s["pose"] for s in q["steps"]}), -q["frames"], q["run"]))
+        if pick is None or not wanted & {s["pose"] for s in pick["steps"]}:
+            break
+        steps = pick["steps"]
+        seen: set = set()
+        new = []
+        for i, step in enumerate(steps):
+            if step["pose"] in wanted - seen:
+                seen.add(step["pose"])
+                new.append(i)
+        first, last, before, after = new[0], new[-1], 0, 0
+        while first and before < CONTEXT:
+            first -= 1
+            before += steps[first]["frames"]
+        while last + 1 < len(steps) and after < CONTEXT:
+            last += 1
+            after += steps[last]["frames"]
+        cut = [dict(s, frames=min(s["frames"], LONGEST_ADDED_HOLD)) for s in steps[first:last + 1]]
+        reel.append(dict(pick, first_frame=pick["first_frame"] + sum(s["frames"] for s in steps[:first]),
+                         frames=sum(s["frames"] for s in cut), steps=cut))
+        wanted -= {s["pose"] for s in cut}
+    return reel
+
+
+def between_poses(dropped: list, confirmed: list) -> list:
+    """Poses seen only once that may still be shown in an animation: every tile is one a confirmed pose uses.
+
+    A plant rising from its pipe is one such pose per pixel of height. They stay off the sheet."""
+    def tiles(sprites: tuple) -> set:
+        return {(top, bottom) for _, _, top, bottom, _, _ in sprites}
+
+    known = set().union(*(tiles(p["sprites"]) for p in confirmed)) if confirmed else set()
+    return [p for p in dropped if tiles(p["sprites"]) <= known]
 
 
 def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict,
@@ -426,6 +491,8 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
     (output / "animations").mkdir()
     chains: dict = {}
     for span in spans or []:
+        if span["key"][0][0] == "wrong_bank":
+            continue
         chains.setdefault((span["key"][0], span["run"], span["key"][1]), []).append(span)
     catalogue = []
     pf_names = pf_names or {}
@@ -444,8 +511,9 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         not_shown["unconfirmed_single_sightings"] += len(single)
         sets = tile_sets(kept, chr_rom) if owner[0] != "player" else [kept]     # one sheet per suit
         for number, group in enumerate(sets, 1):
-            groups.append((owner, group, f" (tile set {number} of {len(sets)})" if len(sets) > 1 else ""))
-    for owner, found, tag in groups:
+            groups.append((owner, group, f" (tile set {number} of {len(sets)})" if len(sets) > 1 else "",
+                           between_poses(single, group)))
+    for owner, found, tag, between in groups:
         kind, ident = owner
         found.sort(key=lambda p: (-p["seen"], p["run"], p["frame"]))
         numbered = kind == "object"
@@ -463,18 +531,35 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
                                                      [None if n is None else images[n] for n in second])
         picture.save(output / "sheets" / f"{stem}.png")
         rects = {n: r for n, r in zip(first, upper)} | {n: r for n, r in zip(second, lower) if n is not None}
-        sequences = animation_sequences(owner, found, chains)
-        files = None
-        if sequences:
-            best = sequences[0]
-            frames, durations = sprites.animation_frames(images, [(s["pose"], s["frames"]) for s in best["steps"]])
+        pictures = found + between                # indexes past the sheet's poses are frames seen only once
+        if between:
+            images += [sprites.draw(choice, chr_rom, rgb)
+                       for choice in sprites.choose_colours([list(p["colours"].values()) for p in between])]
+        recorded = stretches(owner, pictures, chains)
+        longest = animation_sequences(recorded, keep=1)
+        reel = animation_reel(recorded, len(found), longest[0] if longest else None) if len(found) > 1 else []
+        files = played = None
+        if reel:
+            heights = [i.height for i in images]
+            edge = sprites.anchor_edge([[(s["pose"], *s["at"]) for s in q["steps"] if s.get("at")] for q in recorded],
+                                       heights)
+            frames, durations = sprites.animation_frames(
+                images, [(s["pose"], s["frames"]) for q in reel for s in q["steps"]], edge)
             sprites.save_animation(frames, durations, output / "animations" / f"{stem}.gif",
                                    output / "animations" / f"{stem}.png")
             files = {"gif": f"animations/{stem}.gif", "apng": f"animations/{stem}.png"}
+            played = {"anchor": edge, "poses_shown": len({s["pose"] for q in reel for s in q["steps"] if s["pose"] < len(found)}),
+                      "frames_seen_once": len({s["pose"] for q in reel for s in q["steps"] if s["pose"] >= len(found)}),
+                      "stretches": [{k: q[k] for k in ("run", "slot", "first_frame", "frames")} for q in reel]}
+        sequences = animation_sequences(stretches(owner, found, chains))       # sheet poses only
+        for sequence in sequences:
+            sequence["steps"] = [{"pose": s["pose"], "frames": s["frames"],
+                                  "object_state": STATE_NAMES.get(s["object_state"], s["object_state"])}
+                                 for s in sequence["steps"]]
         catalogue.append({
             "owner": kind, "id": ident, "name": label, "fragments_left_out": len(partial), "sheet": f"sheets/{stem}.png",
             "arrangement": "captured", "palette": "captured", "tiles": "raw",
-            "animation_files": files, "animations": sequences,
+            "animation_files": files, "animation": played, "animations": sequences,
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
                        "runs": len(p["runs"]), "sheet_rect": rects.get(n),
                        "object_states": {STATE_NAMES.get(s, str(s)): c for s, c in sorted(p["states"].items())},

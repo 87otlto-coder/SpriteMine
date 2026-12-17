@@ -99,3 +99,7 @@ def test_height_sweep_visits_every_height_and_ends_at_the_far_side():
     assert path[-3:] == [(1256, 288), (1256, 200), (1256, 48)]
     even = native_check.height_sweep(640, [48, 288])
     assert even[:5] == [(24, 48), (320, 48), (320, 288), (24, 288), (320, 288)]
+
+
+def test_plant_table_stops_at_the_limit_the_game_keeps_in_front_of_it():
+    assert ae.plant_pages(bytes([9, 2, 0x60, 0x3E, 0x06]), 2) == [0x60, 0x3E]
