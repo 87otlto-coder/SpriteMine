@@ -57,3 +57,12 @@ def test_slot_history_reads_ids_cannon_fires_and_events():
             "1,02 00,2B 72,00 00,00 05,00\n"
             "7,00 00,2B 72,00 00,00 00,07\n")
     assert load_tool().slot_history(text) == ({0x2B}, {5}, {7})
+
+
+def test_worn_shoe_drawn_from_another_bank_is_set_apart():
+    tool = load_tool()
+    good, bad = bytes([8, 0x60, 0x53, 4, 0x0B, 0x4F]), bytes([8, 0x60, 0x53, 4, 0x4E, 0x4F])
+    for owner in (("player", "big"), ("routine", "SObj_KuriboShoe")):
+        assert tool.wrong_shoe_bank(owner, True, bad) and not tool.wrong_shoe_bank(owner, True, good)
+    assert not tool.wrong_shoe_bank(("player", "big"), False, bad)
+    assert not tool.wrong_shoe_bank(("object", 0x2B), True, bad)

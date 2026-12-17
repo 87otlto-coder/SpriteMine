@@ -54,10 +54,10 @@ STAGE_BATCHES = ((0x81,), (0x53,), (0xD5,), (0xB6,), (0x2E,), (0x08,))
 STAGE_SCRIPT = "600:"
 # Kuribo's shoe. A Goomba in a shoe is staged on top of the brick arch at the left of World 5-3's inner map
 # (columns 6 to 9, row 22; ground at row 25), three tiles up, and Mario starts under it. The "shoe" key bumps the block to
-# throw the Goomba out and then drops Mario into the empty shoe. A Hammer Bro further right is what
+# throw the Goomba out and then drops Mario into the empty shoe. A Lakitu further right is what
 # takes the shoe away again.
 SHOE_LEVEL = "W503_InsideL"
-SHOE_STAGE, SHOE_START = "43,7,20;129,22,23", "112,368"
+SHOE_STAGE, SHOE_START = "43,7,20;131,22,18", "112,368"
 SHOE_SCRIPT = ("600:shoe;40:;60:right;60:left;30:;20:a;40:;40:right+a;40:;40:down;20:;30:b;30:;"
                "30:left+a;40:;" + "24:right+a;6:right;" * 40 + "200:right")
 # (run name, object id, column, row, script, Mario start position or None). All on World 1-1.
@@ -85,6 +85,10 @@ PLAY_MODES = (("stomp", 0, "40:;700:auto"), ("fire", 2, "40:;500:auto+firing"),
 # Several score popups can be on screen at once and share one routine, so their sprites cannot be told
 # apart into one popup per pose; they are not shown as poses.
 NOT_SHOWN_ROUTINES = ("Score_",)
+# Mario's worn shoe, and the shoe that flies off, are tiles of the bank the game keeps in the fifth
+# PatTable_BankSel slot for them. An object on screen can load its own bank there (a Hammer Bro does),
+# and Mario's shoe is then drawn from that object's tiles.
+SHOE_BANK, SHOE_BANK_SLOT, SHOE_ID = 0x0B, 4, 0x2B
 # A pose seen this few times and never compared with the screen is more likely a transition frame
 # (an object half drawn between two poses) than a pose, so it is counted and not shown.
 SINGLE_SIGHTING = 2
@@ -257,6 +261,8 @@ class Worker:
                 for owner, pose, where in sprites.poses(record, self.rom.chr, self.routines, self.needed):
                     if owner[0] == "routine" and owner[1] == "Player_Draw" and "suit" in job:
                         owner = ("player", SUITS[job["suit"]])
+                    if wrong_shoe_bank(owner, record.frame in in_shoe, record.banks):
+                        owner = ("wrong_bank", SHOE_ID)
                     key = (owner, sprites.shape(pose, self.rom.chr))
                     slot = record.owners[where[0]][0]
                     state = record.states[slot] if slot < 8 else None
@@ -298,6 +304,12 @@ def _start(*args):
 
 def _run(job: dict) -> dict:
     return _worker.run(job)
+
+
+def wrong_shoe_bank(owner: tuple, in_shoe: bool, banks) -> bool:
+    """Whether this is Mario in the shoe, or the lost shoe, drawn while another object's bank was loaded."""
+    worn = (owner[0] == "player" and in_shoe) or owner == ("routine", "SObj_KuriboShoe")
+    return worn and banks[SHOE_BANK_SLOT] != SHOE_BANK
 
 
 def slot_history(text: str) -> tuple[set, set, set]:
