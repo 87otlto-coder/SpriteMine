@@ -196,6 +196,8 @@ def group_mouths(cells: list[dict]) -> list[dict]:
         key = (c["x"], c["y"], c["entry"], c["kind"])
         if key in taken:
             continue
+        if c["entry"] == "door" and (c["x"], c["y"] - 1, c["entry"], c["kind"]) in index:
+            continue  # a door is two tiles tall; list it once, by its top tile
         width = 1
         if c["entry"] in ("vertical", "door"):
             while (c["x"] + width, c["y"], c["entry"], c["kind"]) in index and width < 2:
@@ -437,13 +439,21 @@ def resolve_alt(an: Analysis, node: dict) -> dict | None:
             "object_list": an.pointers.object_list(header["alt_objects"])}
 
 
+POSITION_KEYS = ("x", "x_hi", "y", "y_hi", "exit_direction", "exit_direction_code", "vert_scroll", "vert_scroll_hi")
+
+
 def arrival_for(an: Analysis, node: dict, control: int, mouth: dict, world: int, *, big_q_flag: int = 0):
     y = mouth["y"] * 16
     try:
-        return an.junction.run(node["_machine"], control, mouth["screen"], node["vertical"], world,
-                               big_q_flag=big_q_flag, y=y & 0xFF, y_hi=y >> 8)
+        result = an.junction.run(node["_machine"], control, mouth["screen"], node["vertical"], world,
+                                 big_q_flag=big_q_flag, y=y & 0xFF, y_hi=y >> 8)
     except cpu6502.CpuError as exc:
         return {"error": str(exc)}
+    if control == 1:
+        # Level_JctInit swaps layout, objects and tileset only; it never sets the player position (observed in
+        # MesenCE: Mario arrives where he stood at the door). Whatever the simulation shows there is stale RAM.
+        result = {**result, **{k: None for k in POSITION_KEYS if k in result}, "keeps_player_position": True}
+    return result
 
 
 def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
@@ -463,7 +473,7 @@ def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
         elif kind == "alt":
             if node["in_big_question_area"]:
                 kind = "big_question"
-            elif not header["pipe_not_exit"]:
+            elif not header["pipe_not_exit"] and mouth["entry"] != "door":
                 edges.append({**base, "type": "exit_to_map", "to": None})
                 continue
             else:
@@ -471,7 +481,10 @@ def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
                         "to_object_list": alt["object_list"] if alt else None}
                 if alt is None:
                     edge["unresolved"] = {"alt_layout": header["alt_layout"], "alt_tileset": header["alt_tileset"]}
-                edge["arrival"] = arrival_for(an, node, 3, mouth, (worlds[0] or 1) - 1)
+                # A door sets Level_JctCtl = 1 when pipes exit to the map, and the junction code treats 1 as
+                # Level_JctInit (alternate area); only a pipe reaches Level_PipeEnter, which flags exit to map.
+                control = 1 if (mouth["entry"] == "door" and not header["pipe_not_exit"]) else 3
+                edge["arrival"] = arrival_for(an, node, control, mouth, (worlds[0] or 1) - 1)
                 edge["arrival_from_entry"] = mouth["has_start_entry"]
                 edges.append(edge)
                 continue
@@ -501,6 +514,32 @@ def links_for_node(an: Analysis, node: dict, big_q_blocks: set) -> list[dict]:
             pass
     # doors: the same two outcomes as an alt pipe
     return edges
+
+
+def table_entries(an: Analysis) -> list[dict]:
+    """Layouts that the game picks from a table instead of from a map slot or a header.
+
+    Airship, coin ship, King's room, white Toad House, 2P Vs, the bonus game, and the per-world
+    Big [?] and generic end areas. Each row names the table, the index and the block, read from the ROM.
+    The special warp-whistle Toad House is set by code (``TOAD_SpecL``) and is listed with its own note.
+    """
+    rows = []
+    for table, count, how, fixed, tileset_label in POINTER_TABLES:
+        if table not in an.asm.label_offsets:
+            continue
+        tilesets = an.table_bytes(tileset_label, count) if tileset_label else [fixed] * count
+        for index, address in enumerate(an.table_words(table, count)):
+            target = an.pointers.layout(tilesets[index], address)
+            rows.append({"type": "table_entry", "table": table, "index": index,
+                         "world": index + 1 if count == 8 else None, "how": how,
+                         "to": [target, tilesets[index]] if target is not None else None,
+                         "layout_address": address, "evidence": "decoded"})
+    if "TOAD_SpecL" in an.asm.label_offsets:
+        target = an.asm.label_offsets["TOAD_SpecL"]
+        rows.append({"type": "code_entry", "table": None, "how": "special Toad House for the 1-3 warp whistle "
+                     "(ObjNorm in PRG001 sets Level_LayPtr to TOAD_SpecL and Level_JctCtl = 5; tileset 7)",
+                     "to": [target, 7], "evidence": "decoded"})
+    return rows
 
 
 def exit_objects(an: Analysis, offset: int) -> list[dict]:
@@ -647,8 +686,14 @@ def links_page(nodes: list[dict], edges: list[dict], map_entries: list[dict], na
             where = ", ".join(f"{k} {v}" for k, v in trig.items() if k in ("object", "x", "y"))
         arrival = edge.get("arrival") or {}
         arr = (f"screen {arrival['x_hi']} x {arrival['x']} y {arrival['y']}, exits {arrival['exit_direction']}"
-               if arrival and "x" in arrival else "")
-        rows.append(f"<tr><td>{label(edge['from'])}</td><td>{html.escape(edge['type'])}</td><td>{label(edge.get('to'))}</td>"
+               if arrival and arrival.get("x") is not None else
+               ("keeps the position at the door" if arrival.get("keeps_player_position") else ""))
+        if "from" in edge:
+            source = label(edge["from"])
+        else:                           # table and code entries have no departing level
+            table, index = edge.get("table"), edge.get("index")
+            source = html.escape(f"{table}[{index}]" if table else "code")
+        rows.append(f"<tr><td>{source}</td><td>{html.escape(edge['type'])}</td><td>{label(edge.get('to'))}</td>"
                     f"<td>{where}</td><td>{arr}</td><td>{html.escape(edge.get('evidence', ''))}</td></tr>")
     return page("SMB3 level links", "<p>Private output derived from the user's ROM.</p><table>"
                 "<tr><th>from</th><th>link</th><th>to</th><th>trigger</th><th>arrival</th><th>evidence</th></tr>"
@@ -725,8 +770,9 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict, *, rgb_pr
     for key, node in sorted(nodes.items()):
         edges += links_for_node(an, node, big_q_blocks)
         for item in exit_objects(an, key[0]):
-            if item["kind"] == "p_switch_door" and node["header"]["pipe_not_exit"]:
-                # ObjNorm_PDoor: Level_JctCtl = 3 (general junction) when the level's pipes do not exit
+            if item["kind"] == "p_switch_door":
+                # ObjNorm_PDoor: Level_JctCtl = 3 when the level's pipes do not exit, else 1 (Level_JctInit):
+                # either way the alternate area is loaded, not the map
                 alt = resolve_alt(an, node)
                 mouth = {"x": item["x"], "y": item["y"], "screen": departure_screen(item["x"], item["y"], node["vertical"])}
                 world = (node["worlds"] or [1])[0] - 1
@@ -734,11 +780,13 @@ def build(rom_path: Path, output: Path, report_dir: Path, files: dict, *, rgb_pr
                               "to": [alt["prg_offset"], alt["tileset"]] if alt else None,
                               "trigger": {**item, "screen": mouth["screen"], "entry": "p_switch_door",
                                           "width": 1, "tiles": []},
-                              "arrival": arrival_for(an, node, 3, mouth, world),
+                              "arrival": arrival_for(an, node, 3 if node["header"]["pipe_not_exit"] else 1, mouth, world),
                               "arrival_from_entry": mouth["screen"] in node["junction_starts_by_int"]})
             else:
                 edges.append({"type": "exit_to_map", "from": list(key), "to": None, "trigger": item,
                               "evidence": item["evidence"]})
+
+    edges += table_entries(an)
 
     # 3. blocks that no map slot or header reaches
     built_offsets = {k[0] for k in nodes}

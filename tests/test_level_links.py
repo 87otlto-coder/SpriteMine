@@ -114,3 +114,10 @@ def test_rom_world_1_1_pipe_goes_to_the_bonus_room(tmp_path):
     assert alt["label"] == "W101_BonusL"
     arrival = ll.arrival_for(an, node, 3, mouth, 0)
     assert (arrival["x_hi"], arrival["x"], arrival["y"], arrival["tileset"]) == (0, 0x88, 0xF0, 1)
+
+
+def test_links_page_handles_entries_with_no_departing_level():
+    table = {"type": "table_entry", "table": "Airship_Layouts", "index": 0, "to": None, "evidence": "decoded"}
+    code = {"type": "code_entry", "table": None, "to": None, "evidence": "decoded"}
+    page = ll.links_page([], [table, code], [], {})
+    assert "Airship_Layouts[0]" in page and "<td>code</td>" in page

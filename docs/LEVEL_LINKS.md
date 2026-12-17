@@ -87,10 +87,53 @@ No World 8 map table in the reference names `W8HBA` or `W8HBB`. That is a statem
 
 ## Not verified
 
-- No pipe, door or junction has been observed in the emulator. The rules are the disassembly's; the junction code ran on
+- Until the probe below is run, no pipe, door or junction has been observed in the emulator. The rules are the disassembly's; the junction code ran on
   the project's 6502 core, which has no PPU and no interrupts. Observation in MesenCE is the next step.
 - Where a pipe sits inside a level (which tile a player stands on) and whether a player can reach it is not checked.
 - In-level transit pipes: only their positions are listed.
 - Vertical levels use the game's screen index formula from `LevelJct_GetVScreenH`, applied to the pipe's row.
-- Map objects that start areas (airship, coin ship, King's room, white Toad House tables) are read from their tables
-  in the reference but are not yet edges in `level_links.json`.
+- Table-started areas (airship, coin ship, King's room, Toad shop, junction tables, Vs, bonus) are `table_entry` edges
+  read from the reference tables. Which of them the game really starts, and when, is not observed.
+
+## Emulator probe (MesenCE)
+
+`tools/m4_levels/link_probe.py` and `link_probe.lua` try each pipe and door link in the emulator and compare what
+the game does (`Level_JctCtl`, `Level_PipeMove`, `Level_ExitToMap`, tileset, arrival position, layout pointer)
+with the decoded edge. Each attempt loads the level the way `capture_level.lua` does, places the player beside the
+entrance, holds a direction and logs the watched bytes per frame. Verdicts: `match`, `differs` (the game did
+something else, a finding about the decoder), `not_entered` (no junction began; says nothing about the edge).
+Player placement is a heuristic and is not a claim about gameplay. Only non-vertical levels are probed.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+python tools\m4_levels\link_probe.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_links.json> <work dir> <report dir> --mesen <Mesen.exe> --fetch-reference --only W101L
+```
+
+Results are written to `link_probe.json` in the report folder.
+
+### Probe finding: doors never exit to the map
+
+The first probe run (346 entrances: 221 match, 40 differ, 85 not entered) showed the decoder wrongly called doors in
+Bowser's castle (W80FL and W80F_AltL) map exits. In the code, a door only sets `Level_JctCtl` (1 when the level's pipes
+exit, else 3); only `Level_PipeEnter`, reached by pipes, sets `Level_ExitToMap`. Control 1 runs `Level_JctInit`, the
+alternate area. Doors and the P-switch door are therefore always `alt_area` links, and each two-tile-tall door is listed once.
+
+The second probe run (259 entrances after the door fix: 174 match, 16 differ, 69 not entered) showed that for these
+door links `Level_JctInit` does not move Mario. He arrives at the door he used. The decoder's position, from running the
+junction routine on stale RAM, was wrong for control 1, so those arrivals now carry `keeps_player_position` and no x/y.
+
+### Probe results (2026-12-17, MesenCE 2.2.1 on the project PC)
+
+259 entrances (non-vertical levels; each door listed once): 217 match the decoder, 0 differ, 42 not entered.
+213 matched in the plain probe and 4 more in the retry that holds the star timer and drags Mario as the star bot does.
+Position is written by the probe, so this checks what the game does at an entrance, not that a player can reach it.
+For doors in Bowser's castle, "match" covers the area loaded, not the landing position (the game keeps Mario at the door).
+
+Real play: a recording of World 1-1 (private, not committed) was replayed without any position writes. The pipe at column
+141 arrives in `W101_BonusL` at screen 0, x 136, y 240 (out of the bottom of a pipe), and the return pipe (column 22, row 16)
+arrives in 1-1 at screen 9, x 24, y 384 (out of the top of a pipe). Both equal the decoded arrivals.
+
+Not entered (untested, not shown wrong): 16 Big [?] return pipes (loading that area directly ends the level), 9 airship and
+coin ship pipes, 7 doors in `W3F1_AltL`, 3 other doors (`W6F3_AltL`, `W80FL`, `W80F_AltL`), 7 other pipes (`W501L`, `W203L`,
+`W5F2_AltL`, `W7F1_AltL`, `W8BSL`, and the Big [?] entry pipes in `W505L` and `W610L`). P-switch doors, vertical levels and
+in-level transit pipes are not probed.
