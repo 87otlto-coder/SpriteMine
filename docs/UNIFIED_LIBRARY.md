@@ -46,7 +46,7 @@ Rules:
   `verify`. A different ROM hash in any stage refuses the build.
 - **Loop settings stay data.** `loops.json` holds `audio.assets[<file>].loop` (`enabled`, `start_sample`, `end_sample`,
   `source`) exactly as `audio_loops.json` wrote it, and `panoramas[<level>]` with the per-object entries
-  (`mode`, `start`, `length`, `pad_to`, `reverse`, `phase`, `flip_x`, `stomp_at`) from `tools/m5_objects/loop_config.py`.
+  (`mode`, `start`, `length`, `pad_to`, `pad`, `reverse`, `phase`, `flip_x`, `stomp_at`) from `tools/m5_objects/loop_config.py`.
   Entries point at their record through `loop` (`audio:<file>`, `panoramas:<level>`). The page only reads them; it honours
   the audio loop when playing.
 - **Nothing is invented.** A stage that was not given is listed under `missing` in the report and on the coverage tab.

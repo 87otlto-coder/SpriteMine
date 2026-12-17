@@ -624,7 +624,7 @@ and end poses match (0 px mismatch), repeated twice. The Podoboo hold and the st
 
 **Loop config.** For levels other than 1-1 the tool measures a loop for every enemy and writes it, with the reason, to
 `<level>_loops.json` in the report folder. `--loops <file>` lays a file of the same shape over the measured values, per
-object-list entry. The settings are `mode` (`cut`, `cycle`, `own_life`), `start`, `length`, `pad_to`, `reverse`, `phase`,
+object-list entry. The settings are `mode` (`cut`, `cycle`, `own_life`), `start`, `length`, `pad_to`, `pad`, `reverse`, `phase`,
 `flip_x` and `stomp_at`; they are documented in `tools/m5_objects/loop_config.py`, which has no emulator or ROM code, so a
 future UI can read and write the same file. `flip_x` mirrors the movement and the picture about the spawn point so the
 enemy goes the other way; `reverse` and `phase` are authored too. All three are authored: the game does none of them. A
