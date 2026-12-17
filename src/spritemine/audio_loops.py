@@ -19,6 +19,7 @@ import json
 
 SCHEMA = 1
 LABELS = ('raw', 'captured', 'decoded')
+ROUNDING_SAMPLES = 2   # a file this many samples shorter than the exact period still counts as one period
 EDITABLE = ('enabled', 'start_sample', 'end_sample')
 
 
@@ -34,7 +35,10 @@ def _trace_record(req: dict, trace: dict, rate: int, period_us: int, total: int 
     rec = {'confirmed': True, 'period_frames': frames, 'start_frame': t['start_frame'], 'end_sample': end,
            'marker_ticks': (req.get('loop') or {}).get('inferred_game_ticks')}
     rec['agrees_with_markers'] = rec['marker_ticks'] == frames
-    rec['fits_file'] = total is not None and end <= total
+    if total is not None and 0 < end - total <= ROUNDING_SAMPLES:
+        rec['end_sample'] = total      # the file is a rounding step short of the exact period: use the whole file
+        rec['clamped_from'] = end
+    rec['fits_file'] = total is not None and rec['end_sample'] <= total
     return rec
 
 

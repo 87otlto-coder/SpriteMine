@@ -80,3 +80,12 @@ def test_trace_not_used_when_longer_than_file_or_unconfirmed():
     r = L.derive(_manifest(1000, 3072), {'loops': {'overworld': {'period_frames': None}}})['assets']['overworld_loop.wav']
     assert r['trace']['confirmed'] is False and r['loop']['source'] == 'engine-loop-marker'
     assert L.derive(_manifest(1000, 3072))['assets']['overworld_loop.wav'].get('trace') is None
+
+
+def test_one_sample_short_file_is_clamped_not_dropped():
+    end = round(144 * 16639 * 48000 / 1e6)
+    trace = {'play_period_us': 16639, 'loops': {'overworld': {'start_frame': 2, 'period_frames': 144}}}
+    r = L.derive(_manifest(end - 1, 144), trace)['assets']['overworld_loop.wav']
+    assert r['loop']['source'] == 'apu-trace' and r['loop']['end_sample'] == end - 1 and r['trace']['clamped_from'] == end
+    r = L.derive(_manifest(end - 50, 144), trace)['assets']['overworld_loop.wav']
+    assert r['loop']['source'] == 'engine-loop-marker'
