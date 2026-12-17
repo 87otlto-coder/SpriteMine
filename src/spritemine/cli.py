@@ -11,6 +11,9 @@ from .rom import RomFormatError, load_rom
 
 
 def main(argv: list[str] | None = None) -> int:
+    if (argv if argv is not None else sys.argv[1:])[:1] == ["library"]:
+        from .unified.cli import main as library_main
+        return library_main((argv if argv is not None else sys.argv[1:])[1:])
     parser = argparse.ArgumentParser(prog="spritemine", description="Read-only NES ROM explorer")
     sub = parser.add_subparsers(dest="command", required=True)
     inspect = sub.add_parser("inspect", help="Show validated iNES information as JSON")
