@@ -23,6 +23,8 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
 import animate_world11
@@ -48,7 +50,14 @@ def tool_commit() -> str | None:
 
 
 def import_map_package(package: Path, destination: Path) -> dict:
-    """Copy only files listed in the package manifest, rejecting unsafe names."""
+    """Copy only files listed in the package manifest, rejecting unsafe names. A folder or a ZIP of one."""
+    if package.is_file() and zipfile.is_zipfile(package):
+        with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as unpacked:
+            # Only plain file names are unpacked; anything else in the archive is never written.
+            for name in archive.namelist():
+                if Path(name).name == name and name not in ('.', '..'):
+                    (Path(unpacked) / name).write_bytes(archive.read(name))
+            return import_map_package(Path(unpacked), destination)
     manifest_path = package / 'manifest.json'
     if not manifest_path.is_file():
         raise ValueError(f'Map package has no manifest.json: {package}')
@@ -142,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--skip-audio', action='store_true')
     p.add_argument('--audio-only', nargs='+', default=[], metavar='NAME', help='Limit audio requests')
     p.add_argument('--stems', nargs='+', default=[], metavar='NAME')
-    p.add_argument('--map-package', type=Path, help='Existing map package (manifest.json + files) to import')
+    p.add_argument('--map-package', type=Path, help='Existing map package (manifest.json + files; folder or ZIP) to import')
     a = p.parse_args(argv)
     try:
         report = build_library(a.rom_zip, a.graphics_zip, a.rgb_profile, a.output, work_dir=a.work_dir,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 import sys
 from pathlib import Path
 
@@ -131,6 +132,18 @@ def test_map_package_hash_mismatch_and_unsafe_name(tmp_path):
     (pkg / 'manifest.json').write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match='Unsafe'):
         bl.import_map_package(pkg, tmp_path / 'out2')
+
+
+def test_map_package_zip_is_imported_and_stays_inside(tmp_path):
+    pkg = map_package(tmp_path / 'm')
+    archive = tmp_path / 'm.zip'
+    with zipfile.ZipFile(archive, 'w') as z:
+        for f in pkg.iterdir():
+            z.write(f, f.name)
+        z.writestr('../evil', 'x')
+    bl.import_map_package(archive, tmp_path / 'out')
+    assert sorted(p.name for p in (tmp_path / 'out').iterdir()) == sorted(p.name for p in pkg.iterdir())
+    assert not (tmp_path / 'evil').exists()
 
 
 def test_export_verification_rejects_stale_manifest(tmp_path):
