@@ -34,3 +34,15 @@ def test_wrong_bank_shapes_are_counted_but_not_in_the_library(tmp_path):
     assert not_shown["wrong_bank_poses"] == 2
     assert not_shown["wrong_bank_drawn_for"] == ["BULLETBILL", "BUZZYBEATLE"]
     assert not list((tmp_path / "sheets").glob("wrong_bank*"))
+
+
+def test_further_animations_show_poses_the_best_one_missed():
+    tool = load_tool()
+
+    def seq(*poses):
+        return {"run": "r", "steps": [{"pose": n, "frames": 1} for n in poses]}
+
+    ranked = [seq(1, 2, 3), seq(1, 2), seq(0, 1), seq(2, 3)]
+    chosen = tool.cover(ranked, 6)
+    assert [[s["pose"] for s in q["steps"]] for q in chosen] == [[1, 2, 3], [0, 1]]     # nothing else adds a pose
+    assert len(tool.cover(ranked, 1)) == 1

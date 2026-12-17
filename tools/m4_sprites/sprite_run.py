@@ -373,7 +373,7 @@ def mario_frame_names(frames: dict, names: dict) -> dict:
             for f, n in sorted(frames.items()) if f is not None}
 
 
-def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 600, keep: int = 3) -> list[dict]:
+def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 600, keep: int = 6) -> list[dict]:
     """Stretches of one owner's drawing that the emulator recorded frame by frame, best first.
 
     A sequence is consecutive segments of one object slot (or routine) in one run, each a pose in
@@ -405,10 +405,29 @@ def animation_sequences(owner: tuple, found: list, chains: dict, longest: int = 
                 begun, at = span["start"], span["start"] + span["frames"]
                 steps.append(step_of(span, index))
     out.sort(key=lambda s: (-len({x["pose"] for x in s["steps"]}), -s["frames"], s["run"]))
-    for sequence in out[:keep]:
+    chosen = cover(out, keep)
+    for sequence in chosen:
         for step in sequence["steps"]:
             step["object_state"] = STATE_NAMES.get(step["object_state"], step["object_state"])
-    return out[:keep]
+    return chosen
+
+
+def cover(ranked: list[dict], keep: int) -> list[dict]:
+    """The best sequence first, then each further one that shows poses the ones before it did not (at most ``keep``).
+
+    One captured stretch seldom shows every pose of an object (a plant's fully-out pose may be in another stretch), so the
+    extra sequences are separate animations, never joined: each keeps the real order and timing it was captured with.
+    """
+    chosen, seen = [], set()
+    pool = list(ranked)
+    while pool and len(chosen) < keep:
+        best = max(pool, key=lambda q: len({x["pose"] for x in q["steps"]} - seen))
+        if chosen and not {x["pose"] for x in best["steps"]} - seen:
+            break
+        pool.remove(best)
+        chosen.append(best)
+        seen |= {x["pose"] for x in best["steps"]}
+    return chosen
 
 
 def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names: dict,
@@ -467,16 +486,20 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         sequences = animation_sequences(owner, found, chains)
         files = None
         if sequences:
-            best = sequences[0]
-            frames, durations = sprites.animation_frames(images, [(s["pose"], s["frames"]) for s in best["steps"]],
-                                                         top=hanging)
-            sprites.save_animation(frames, durations, output / "animations" / f"{stem}.gif",
-                                   output / "animations" / f"{stem}.png")
-            files = {"gif": f"animations/{stem}.gif", "apng": f"animations/{stem}.png"}
+            files = {}
+            for number, best in enumerate(sequences, 1):
+                suffix = "" if number == 1 else f"_{number}"
+                frames, durations = sprites.animation_frames(
+                    images, [(s["pose"], s["frames"]) for s in best["steps"]], top=hanging)
+                sprites.save_animation(frames, durations, output / "animations" / f"{stem}{suffix}.gif",
+                                       output / "animations" / f"{stem}{suffix}.png")
+                files.update({f"gif{suffix}": f"animations/{stem}{suffix}.gif",
+                              f"apng{suffix}": f"animations/{stem}{suffix}.png"})
         catalogue.append({
             "owner": kind, "id": ident, "name": label, "fragments_left_out": len(partial), "sheet": f"sheets/{stem}.png",
             "arrangement": "captured", "palette": "captured", "tiles": "raw", "anchor": "top" if hanging else "bottom",
             "animation_files": files, "animations": sequences,
+            "poses_shown_in_animations": len({x["pose"] for q in sequences for x in q["steps"]}),
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
                        "runs": len(p["runs"]), "sheet_rect": rects.get(n),
                        "object_states": {STATE_NAMES.get(s, str(s)): c for s, c in sorted(p["states"].items())},

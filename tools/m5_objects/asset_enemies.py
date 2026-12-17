@@ -48,6 +48,22 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
+def repeat_period(frames: list, starts=(0, 60), longest: int = 320) -> tuple[int, int] | None:
+    """(start, period) of the shortest exact repeat of a recording, or None.
+
+    Exact means the object position and every sprite in sprite memory match one period later, from ``start`` to the end of
+    the recording, and the recording holds at least two periods. Plants and bouncing flyers repeat like this; an enemy that
+    walks away never does.
+    """
+    for start in starts:
+        rest = frames[start:]
+        for period in range(1, min(longest, len(rest) // 2) + 1):
+            if all(rest[k]["x"] == rest[k + period]["x"] and rest[k]["y"] == rest[k + period]["y"]
+                   and rest[k]["oam"] == rest[k + period]["oam"] for k in range(len(rest) - period)):
+                return start, period
+    return None
+
+
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
          height: int = 0, alone: bool = False) -> dict | None:
     # alone: also remove every other object while waiting for this one. The game has five enemy slots and spawns an entry
@@ -270,6 +286,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     if best and best[0] <= 8:
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
+                again = repeat_period(fr)
+                if again:
+                    return {"mode": "cycle", "start": again[0], "length": again[1],
+                            "source": f"decoded; the recording repeats exactly every {again[1]} frames from frame {again[0]}"}
                 return {"mode": "cut", "length": LOOP, "source": "decoded; cut to the loop length, no cycle of its own found"}
 
             for inst in lives:
