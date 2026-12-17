@@ -41,7 +41,9 @@ emu.addEventCallback(function()
         if frame >= p[1] and frame < p[1] + p[2] then keys[p[3]] = true end
     end
     if placed and frame >= placed + 10 and frame < placed + 10 + hold_frames then
-        for key in pairs(keys_held) do keys[key] = true end
+        -- doors and jumps react to a new press made on the ground, so up and A are released every so often
+        local released = (frame - placed - 10) % 40 >= 30
+        for key in pairs(keys_held) do keys[key] = not (released and (key == "up" or key == "a")) end
     end
     emu.setInput(keys, 0)
 end, emu.eventType.inputPolled)

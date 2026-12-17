@@ -53,10 +53,12 @@ def attempts(mouth: dict):
     x, y = mouth["x"] * 16, mouth["y"] * 16
     drop = max(y - 48, 0)
     if mouth["entry"] == "vertical":
-        for dx in (16, 8, 24):
+        for dx in (16, 8, 24):          # a floor pipe: land on it and press down
             yield x + dx, drop, "down"
-    elif mouth["entry"] == "door":
-        for dx in (8, 16, 4):
+        for dx in (8, 4, 12):           # a ceiling pipe: stand just below it and jump up into it
+            yield x + dx, y, "up,a"
+    elif mouth["entry"] == "door":      # a door is one tile wide
+        for dx in (0, 4, -4):
             yield x + dx, drop, "up"
     else:                               # horizontal pipe mouth: walk into it from the left or the right
         yield x - 24, drop, "right"
@@ -81,12 +83,17 @@ def run_one(exe: Path, rom: Path, folder: Path, settings: dict) -> list[dict]:
 def observe(rows: list[dict]) -> dict:
     """What the game did: the junction control values seen and the state when the new area was ready."""
     controls = [r["Level_JctCtl"] for r in rows]
-    entered = any(r["Level_PipeMove"] for r in rows)
+    # Doors set Level_JctCtl without any pipe movement. A pipe movement already running on the first row is
+    # the level's own "come out of a pipe" start, not an entrance, so only movement that begins counts.
+    entered = any(controls) or any(b["Level_PipeMove"] and not a["Level_PipeMove"] for a, b in zip(rows, rows[1:]))
     seen = sorted({c for c in controls if c})
-    exit_row = next((r for r in rows if r["Level_ExitToMap"]), None)
-    out = {"pipe_or_door_entered": entered, "level_jct_ctl_values": seen, "exit_to_map": exit_row is not None}
     first = next((i for i, c in enumerate(controls) if c), None)
-    if first is not None and not exit_row:
+    # An exit pipe raises Level_ExitToMap together with Level_JctCtl. The flag on its own, or long after the
+    # junction, is something else ending the level (the player falling out of it, for one).
+    exit_at = next((i for i, r in enumerate(rows) if r["Level_ExitToMap"]), None)
+    exited = first is not None and exit_at is not None and abs(exit_at - first) <= 2
+    out = {"pipe_or_door_entered": entered, "level_jct_ctl_values": seen, "exit_to_map": exited}
+    if first is not None and not exited:
         # the junction is complete when the game clears Level_JctCtl again
         after = next((r for r in rows[first:] if r["Level_JctCtl"] == 0), None)
         if after:

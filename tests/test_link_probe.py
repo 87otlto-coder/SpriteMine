@@ -45,8 +45,22 @@ def test_exit_to_map_and_probe_failure():
     assert probe.judge({"type": "alt_area"}, probe.observe(rows))["verdict"] == "differs"
 
 
+def test_entering_is_a_door_junction_or_a_pipe_movement_that_begins():
+    door = [row(), row(Level_JctCtl=3), row()]
+    assert probe.observe(door)["pipe_or_door_entered"]
+    leaving_the_start_pipe = [row(Level_PipeMove=0x83), row(), row()]
+    assert not probe.observe(leaving_the_start_pipe)["pipe_or_door_entered"]
+
+
+def test_an_exit_long_after_the_junction_is_not_the_entrance_exiting():
+    fell = [row(), row(Level_JctCtl=1), row(Level_JctCtl=1), row(), row(), row(), row(Level_ExitToMap=1)]
+    seen = probe.observe(fell)
+    assert not seen["exit_to_map"] and seen["after"]
+    assert probe.judge({"type": "exit_to_map"}, seen)["verdict"] == "differs"
+
+
 def test_attempts_drop_the_player_above_the_entrance():
     tries = list(probe.attempts({"x": 10, "y": 20, "entry": "vertical"}))
-    assert tries[0] == (176, 272, "down") and len(tries) == 3
-    assert [t[2] for t in probe.attempts({"x": 10, "y": 20, "entry": "door"})] == ["up"] * 3
+    assert tries[0] == (176, 272, "down") and tries[3] == (168, 320, "up,a") and len(tries) == 6
+    assert [(t[0], t[2]) for t in probe.attempts({"x": 10, "y": 20, "entry": "door"})] == [(160, "up"), (164, "up"), (156, "up")]
     assert [t[2] for t in probe.attempts({"x": 10, "y": 20, "entry": "horizontal"})] == ["right", "left"]
