@@ -325,7 +325,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 inst["spec"] = spec
                 inst["frames"] = lc.apply(inst["frames"], spec)
                 loop_specs[str(inst["entry"])] = {"object": entries[inst["entry"]]["name"], **spec}
-            lengths = [len(i["frames"]) for i in lives if "spec" in i]
+            lengths = lc.cycle_lengths([(i["spec"]["mode"], len(i["frames"])) for i in lives if "spec" in i], span)
             total, seams = lc.loop_length(lengths, int((loops and lc.load(loops).get("loop_frames")) or 0))
             if seams:
                 print(f"note: {len(seams)} loop(s) do not divide the {total}-frame loop and restart with a seam")

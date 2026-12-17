@@ -734,4 +734,9 @@ Two things made the restart of a panorama visibly wrong.
   counter wraps at the value stored in front of it (26). The panoramas played the 27th byte. The terrain animation there is
   208 frames, so those levels now loop at 624 frames instead of 640.
 
-Other enemies with no measured cycle are still cut at the loop length and can jump at the restart.
+- **Short lives stretched the loop.** An enemy the game removed early (walked off, fell) gave the whole loop an odd
+  length, capped at 2400 frames, which cut every other object mid-cycle. Such an enemy no longer counts; it starts over
+  whenever its recording ends, as before.
+
+Other enemies with no measured cycle are still cut at the loop length and can jump at the restart. Some plants are never
+seen in their panorama (the camera is never where the game brings them out); that is unchanged.

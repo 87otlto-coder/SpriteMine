@@ -71,3 +71,10 @@ def test_hidden_cycle_holds_whole_appearances_and_keeps_timing():
 def test_hidden_cycle_needs_a_whole_appearance():
     assert lc.hidden_cycle([3] * 50, 40) is None
     assert lc.hidden_cycle([0] * 5 + [3] * 50 + [0], 40) is None
+
+
+def test_objects_that_ran_out_early_do_not_stretch_the_loop():
+    loops = [("cycle", 640), ("cut", 334), ("cycle", 160), ("cut", 640)]
+    assert lc.loop_length(lc.cycle_lengths(loops, 640)) == (640, [])
+    assert lc.cycle_lengths([("cut", 334)], 640) == [640]
+    assert lc.cycle_lengths([], 640) == []

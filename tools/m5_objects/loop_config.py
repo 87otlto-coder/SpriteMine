@@ -84,6 +84,15 @@ def apply(frames: list, spec: dict, pivot_x: int | None = None) -> list:
     return loop
 
 
+def cycle_lengths(loops: list, span: int) -> list[int]:
+    """The lengths that decide how long the whole loop is, from (mode, length) per object.
+
+    A cut object whose recording ran out early (it walked off, or the game removed it) has no cycle to keep: it starts
+    over whenever it ends. Counting it would stretch the loop and cut every other object mid-cycle."""
+    lengths = [n for mode, n in loops if mode != "cut" or n >= span]
+    return lengths or ([span] if loops else [])
+
+
 def loop_length(lengths: list, requested: int = 0, cap: int = 2400) -> tuple[int, list]:
     """The length of the whole loop: the requested one, or the smallest that every cycle divides (up to cap).
 
