@@ -299,7 +299,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     if best and best[0] <= 8:
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
-                name = entries[inst["entry"]]["name"]
+                name = entries[inst["entry"]]["name"] or ""           # a few object ids have no name
                 if "PIRANHA" in name or "VENUSFIRETRAP" in name:
                     plant = lc.hidden_cycle(showing(inst), span)
                     if plant:
