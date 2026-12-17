@@ -81,3 +81,20 @@ def test_music_presentation_metadata(tmp_path):
     assert 'Ground Theme (World 1-1)' in page and 'MUS2B_OVERWORLD' in page
     assert 'World 1 — Map Theme' in page and 'href="overworld_loop.wav"' in page
     assert 'source_symbol' not in c.presentation_metadata(dict(by_name['overworld'], value=0x20))
+
+
+def test_p_meter_is_sustained_and_others_are_not():
+    assert [r.name for r in c.REQUESTS if r.sustain]==['p_meter']
+    prg=b''.join(bytes([i])*8192 for i in range(32))
+    one=a._make_queue_adapter(prg,0x4f1,0x40)
+    many=a._make_queue_adapter(prg,0x4f1,0x40,sustain=True)
+    assert one[128+16:128+20]==bytes([0x20,0,0xa0,0x60])
+    assert many[128+16:128+25]==bytes([0xa9,0x40,0x8d,0xf1,0x04,0x20,0,0xa0,0x60])
+    with pytest.raises(ValueError): a._make_queue_adapter(prg,0x4f5,0x10,diagnostic=True,sustain=True)
+
+
+def test_presentation_names_for_special_effects():
+    e={'name':'unknown_level1','queue':0x4f2,'value':0x90,'category':'effect'}
+    m=c.presentation_metadata(e)
+    assert m['source_symbol']=='SND_LEVELUNK' and 'Unused' in m['display_name']
+    assert c.presentation_metadata({**e,'value':0x91})['display_name']=='Unknown Level1'

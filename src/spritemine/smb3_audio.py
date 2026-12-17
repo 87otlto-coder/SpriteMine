@@ -58,7 +58,8 @@ def _make_adapter(prg: bytes, track: str, diagnostic: bool = False) -> bytes:
     return _make_queue_adapter(prg, *TRACKS[track], diagnostic=diagnostic)
 
 
-def _make_queue_adapter(prg: bytes, queue: int, value: int, *, diagnostic: bool = False) -> bytes:
+def _make_queue_adapter(prg: bytes, queue: int, value: int, *, diagnostic: bool = False,
+                        sustain: bool = False) -> bytes:
     if len(prg) != 262144 or queue not in range(0x04F1, 0x04F8) or not 1 <= value <= 255:
         raise ValueError('Invalid PRG size or audio request')
     if diagnostic and queue != 0x04F5:
@@ -66,7 +67,12 @@ def _make_queue_adapter(prg: bytes, queue: int, value: int, *, diagnostic: bool 
     # Init: reset channel enables, enable four channels, enqueue exactly one event.
     init = bytes([0xA9, 0, 0x8D, 0x15, 0x40, 0xA9, 0x0F, 0x8D, 0x15, 0x40,
                   0xA9, value, 0x8D, queue & 255, queue >> 8, 0x60])
-    play = _diagnostic_play() if diagnostic else bytes([0x20, 0, 0xA0, 0x60])
+    if diagnostic and sustain:
+        raise ValueError('Sustained requests have no loop diagnostic')
+    # `sustain` re-queues the request before every engine call, as the game does for the full-power ringing
+    # (prg008 Sound_FullPowerRing sets it each frame; a single request is nearly silent).
+    again = bytes([0xA9, value, 0x8D, queue & 255, queue >> 8]) if sustain else b''
+    play = _diagnostic_play() if diagnostic else again + bytes([0x20, 0, 0xA0, 0x60])
     header = bytearray(128)
     header[:8] = b'NESM\x1a\x01\x01\x01'
     struct.pack_into('<HHH', header, 8, 0x8000, 0x8000, 0x8000 + len(init))

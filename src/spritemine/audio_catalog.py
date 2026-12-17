@@ -16,6 +16,7 @@ class Request:
     queue: int
     value: int
     context: str = ''
+    sustain: bool = False   # re-queue every frame, as the game does for this sound
 
 # Source symbols in smb3.asm, pinned in audio.SOURCE_REF. IDs are not unique assets.
 MAP_MUSIC = ('world_1','world_2','world_3','world_4','world_5','world_6','world_7','world_8',
@@ -28,9 +29,9 @@ LEVEL1 = ('coin','powerup_rise','vine_rise','cannon_fire','text_blip','powerup',
 REQUESTS = tuple([Request(n,'music',0x4f5,i) for i,n in enumerate(MAP_MUSIC,1)] +
     [Request(n,'music',0x4f5,i*16,'Shares the source sequence with Toad House; in-game context may alter behavior.' if n=='p_switch' else '') for i,n in enumerate(LEVEL_MUSIC,1)] +
     [Request(n,'jingle',0x4f4,1<<i,'Requires previous music state for normal resume behavior.' if n=='time_warning' else '') for i,n in enumerate(JINGLES)] +
-    [Request(n,'effect',0x4f1,1<<i,'Repeated requests required for sustained ringing; single request only.' if n=='p_meter' else '') for i,n in enumerate(PLAYER)] +
+    [Request(n,'effect',0x4f1,1<<i,'Full-power ringing: the game re-queues it every frame while Mario has full power (prg008 Sound_FullPowerRing). Rendered with the request repeated each frame for 3 s.' if n=='p_meter' else '',sustain=(n=='p_meter')) for i,n in enumerate(PLAYER)] +
     [Request(n,'effect',0x4f2,1<<i) for i,n in enumerate(LEVEL1)] +
-    [Request(n,'effect',0x4f2,v,'Special request; identity/behavior needs listening review.') for n,v in [('unknown_level1',0x90),('lost_shoe',0xA0),('tail_wag',0xB0)]] +
+    [Request(n,'effect',0x4f2,v,c) for n,v,c in [('unknown_level1',0x90,'Never requested by the game: no PRG file queues SND_LEVELUNK ($90); the sound routine still contains its data. Unused sound, listening review pending.'),('lost_shoe',0xA0,'Played when Kuribo\'s Shoe is lost (prg000).'),('tail_wag',0xB0,'Played by the raccoon tail wag (prg008).')]] +
     [Request(n,'effect',0x4f3,v,'Single request only; sustained gameplay behavior may differ.' if n in ('flame_jet','airship_fly','hammer_bros_march') else '') for n,v in [('crumble',1),('flame_jet',2),('boomerang',4),('airship_fly',8),('hammer_bros_march',16),('skid',128)]] +
     [Request(n,'effect',0x4f6,v) for n,v in [('map_enter_world',1),('map_path_move',2),('map_enter_level',4),('map_inventory_flip',8),('map_bonus_appear',16),('map_denied',128)]] +
     [Request('pause','effect',0x4f7,1),Request('resume','effect',0x4f7,2,'Requires paused state; standalone request may be silent.')])
@@ -62,6 +63,14 @@ MUSIC_NAMES = {
 }
 
 
+EFFECT_NAMES = {
+    'p_meter': ('Full-Power Ringing (P-Meter)', 'SND_PLAYERPOWER'),
+    'unknown_level1': ('Unused Level Sound ($90, never requested by the game)', 'SND_LEVELUNK'),
+    'lost_shoe': ("Lost Kuribo's Shoe", 'SND_LEVELSHOE'),
+    'tail_wag': ('Tail Wag', 'SND_LEVELTAILWAG'),
+}
+
+
 def presentation_metadata(entry: dict) -> dict:
     """Return labels only for matching documented request IDs; never rename files."""
     name = entry['name']
@@ -70,6 +79,9 @@ def presentation_metadata(entry: dict) -> dict:
         if name in MUSIC_NAMES:
             display_name, source_symbol = MUSIC_NAMES[name]
             return {'display_name': display_name, 'source_symbol': source_symbol}
+    if request and name in EFFECT_NAMES and (entry['queue'], entry['value'], entry['category']) == (request.queue, request.value, request.category):
+        display_name, source_symbol = EFFECT_NAMES[name]
+        return {'display_name': display_name, 'source_symbol': source_symbol}
     return {'display_name': name.replace('_', ' ').title()}
 
 
@@ -82,7 +94,7 @@ def apply_presentation_metadata(manifest: dict) -> None:
 def adapter(raw: bytes, request: Request, diagnostic: bool = False) -> bytes:
     if audio.sha(raw) != audio.ROM_SHA256:
         raise ValueError('ROM fingerprint mismatch')
-    return audio._make_queue_adapter(raw[16:16+262144], request.queue, request.value, diagnostic=diagnostic)
+    return audio._make_queue_adapter(raw[16:16+262144], request.queue, request.value, diagnostic=diagnostic, sustain=request.sustain)
 
 
 def tail_trim(pcm: array, *, threshold: int = 64, tail_ms: int = 200) -> tuple[array, str]:
@@ -118,7 +130,8 @@ def render_request(raw: bytes, gme: audio.GME, request: Request, out: Path) -> d
         if markers[0] > audio.RATE//10: save('intro_and_first_cycle',pcm[:start*2])
         result.update(status='source-marker loop; listening review pending',loop=loop)
     else:
-        pcm,status=tail_trim(gme.render(n,20 if request.category=='jingle' else 8))
+        pcm,status=tail_trim(gme.render(n,20 if request.category=='jingle' else 3 if request.sustain else 8))
+        if request.sustain: result['sustained']=True
         result['status']=status
         if pcm: save('isolated',pcm)
     return result
