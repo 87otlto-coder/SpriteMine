@@ -87,10 +87,11 @@ No World 8 map table in the reference names `W8HBA` or `W8HBB`. That is a statem
 
 ## Not verified
 
-- Until the probe below is run, no pipe, door or junction has been observed in the emulator. The rules are the disassembly's; the junction code ran on
-  the project's 6502 core, which has no PPU and no interrupts. Observation in MesenCE is the next step.
+- The rules are the disassembly's and the junction code ran on the project's 6502 core, which has no PPU and no
+  interrupts. What MesenCE has confirmed is listed under the probe results below; the rest is unobserved.
 - Where a pipe sits inside a level (which tile a player stands on) and whether a player can reach it is not checked.
-- In-level transit pipes: only their positions are listed.
+- In-level transit pipes: only their positions are listed. The probe records where the game put the player out; no
+  rule for the far end is derived.
 - Vertical levels use the game's screen index formula from `LevelJct_GetVScreenH`, applied to the pipe's row.
 - Table-started areas (airship, coin ship, King's room, Toad shop, junction tables, Vs, bonus) are `table_entry` edges
   read from the reference tables. Which of them the game really starts, and when, is not observed.
@@ -102,14 +103,28 @@ the game does (`Level_JctCtl`, `Level_PipeMove`, `Level_ExitToMap`, tileset, arr
 with the decoded edge. Each attempt loads the level the way `capture_level.lua` does, places the player beside the
 entrance, holds a direction and logs the watched bytes per frame. Verdicts: `match`, `differs` (the game did
 something else, a finding about the decoder), `not_entered` (no junction began; says nothing about the edge).
-Player placement is a heuristic and is not a claim about gameplay. Only non-vertical levels are probed.
+Player placement is a heuristic and is not a claim about gameplay: only positions and buttons (and the star and
+invincibility timers, where stated) are written, never tiles, objects, velocities or power-ups.
 
 ```powershell
 Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
 python tools\m4_levels\link_probe.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_links.json> <work dir> <report dir> --mesen <Mesen.exe> --fetch-reference --only W101L
 ```
 
-Results are written to `link_probe.json` in the report folder.
+Results are written to `link_probe.json` in the report folder. `--retry <earlier link_probe.json> --mode <mode>` tries
+the entrances the earlier report did not decide again, in another way, and merges the results; a decided verdict is never
+undone by a later attempt that does not trigger the entrance.
+
+| Mode | How the entrance is reached |
+| --- | --- |
+| `drop` (default) | the player is dropped beside the entrance |
+| `star_drag` | dragged there with the star timer held, as the star bot moves |
+| `ride` | autoscroll levels: the level's own scroll is left running and the player kept on screen until the entrance appears. Needs an object list |
+| `chain` | Big [?] return pipes: a pipe that arrives on the same screen of the area is entered first, then the return pipe is probed live |
+| `vertical` | vertical levels: dragged from the start so the camera follows |
+| `pswitch_door` | dragged to a P-switch (breaking the block first if needed), which is stomped, then on to the door |
+| `below`, `lift` | ceiling pipes: jumping or swimming up into them, or being raised into them by position writes |
+| `transit` | in-level transit pipes (all levels): where the game puts the player out is recorded |
 
 ### Probe finding: doors never exit to the map
 
@@ -124,8 +139,20 @@ junction routine on stale RAM, was wrong for control 1, so those arrivals now ca
 
 ### Probe results (2026-12-17, MesenCE 2.2.1 on the project PC)
 
-259 entrances (non-vertical levels; each door listed once): 217 match the decoder, 0 differ, 42 not entered.
-213 matched in the plain probe and 4 more in the retry that holds the star timer and drags Mario as the star bot does.
+272 pipe and door entrances (each door listed once): **247 match the decoder, 0 differ, 25 not entered.** The 259 of
+non-vertical levels were probed first (217 matched, 42 not entered); the 13 others (vertical levels, P-switch doors) are new.
+
+| How it was decided | Matched | Still not entered after this mode |
+| --- | --- | --- |
+| plain drop | 213 | |
+| star drag | 4 | 9 |
+| ride (8 airship pipes and `W8BSL`) | 9 | 1 |
+| chain (Big [?] return pipes) | 9 | 7 |
+| vertical levels | 6 | 0 |
+| P-switch doors | 6 | 1 |
+| below, then lift (ceiling and covered pipes) | 0 | 7 |
+
+For P-switch doors "match" covers the junction control, tileset and layout the game loaded, not the landing position.
 Position is written by the probe, so this checks what the game does at an entrance, not that a player can reach it.
 For doors in Bowser's castle, "match" covers the area loaded, not the landing position (the game keeps Mario at the door).
 
@@ -133,7 +160,33 @@ Real play: a recording of World 1-1 (private, not committed) was replayed withou
 141 arrives in `W101_BonusL` at screen 0, x 136, y 240 (out of the bottom of a pipe), and the return pipe (column 22, row 16)
 arrives in 1-1 at screen 9, x 24, y 384 (out of the top of a pipe). Both equal the decoded arrivals.
 
-Not entered (untested, not shown wrong): 16 Big [?] return pipes (loading that area directly ends the level), 9 airship and
-coin ship pipes, 7 doors in `W3F1_AltL`, 3 other doors (`W6F3_AltL`, `W80FL`, `W80F_AltL`), 7 other pipes (`W501L`, `W203L`,
-`W5F2_AltL`, `W7F1_AltL`, `W8BSL`, and the Big [?] entry pipes in `W505L` and `W610L`). P-switch doors, vertical levels and
-in-level transit pipes are not probed.
+Not entered (untested, not shown wrong), 25 entrances:
+
+| Entrances | Why the probe cannot enter them |
+| --- | --- |
+| 5 Big [?] return pipes (`BigQBlock2L` 77,13 and 17,25; `3L` 29,21; `4L` 61,21; `8L` 17,25) | no decoded pipe arrives on their screen of the area, so nothing leads the player there |
+| 2 Big [?] return pipes (`BigQBlock5L` 125,20; `6L` 109,20) | the pipes that arrive there (`W505L`, `W610L`) could not be entered |
+| `W505L` 36,23; `W610L` 76,24; `W203L` 139,22 | the mouth is covered by bricks or frozen munchers; opening it needs a power-up or a thrown object |
+| `W501L` 12,7; `W5F2_AltL` 125,20; `W7F1_AltL` 18,4 | ceiling pipes with no footing within jumping distance (an empty drop, lava, a floor far below). Raising the player by position writes does not count as hitting the ceiling, so the game does not start the pipe; a player would fly in |
+| `CoinShipL` 58,4 | the player's position stays frozen while the screen scrolls; the cause was not established |
+| 7 doors in `W3F1_AltL`; `W6F3_AltL` 14,9; `W80FL` 206,19; `W80F_AltL` 41,17 | no floor under the door (the game opens a door only for a player on the ground); `W6F3_AltL`'s door also never scrolled into view when the level's own scroll was left running |
+| P-switch door in `W7F1L` 12,11 | its switch is in a brick on top of another brick, which small Mario did not reach |
+
+#### In-level transit pipes
+
+The decoder lists these mouths but names no far end, so there is nothing to compare the far end with. `match` here means
+only that the game started the pipe movement it uses inside an area (`Level_PipeMove` action 5), started no junction, and
+put the player out again inside the same map. Of 105 mouths: **77 match, 0 differ, 28 not entered.**
+
+Observed exits (recorded in `link_probe.json` as `far_end`; no decoding rule is derived from them):
+
+- 74 of the 77 came out at another listed mouth of the same level (within one column and four rows).
+- 3 horizontal mouths in `W701_MazeL` (3,45; 7,45; 5,47) all came out at tile (1,44), which is not a listed mouth.
+
+Not entered: 7 mouths in each of `W7I1_PrizeL` and `W7I2_PrizeL`, 9 in `W701_MazeL`, 2 in `W705_UnderL`, 2 in
+`W706_MazeL`, 1 in `W702L`. In the two prize rooms the mouth at 0,14 did move the player but left him below the bottom of
+the map, which is not counted; the pipes there are stacked end to end, so the probe's placement is probably inside a
+neighbouring pipe (hypothesis). The causes of the other misses were not established.
+
+Over all 377 entrances of the three kinds: 324 match, 0 differ, 53 not entered.
+

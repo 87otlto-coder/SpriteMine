@@ -72,6 +72,89 @@ def test_retry_takes_only_unentered_entrances_and_keeps_the_first_verdict():
         ("not_entered", "not_entered", "drop")]
 
 
+def test_merge_keeps_a_decided_verdict_and_adds_new_entrances_with_their_history():
+    def result(x, verdict):
+        return {"prg_offset": 1, "tileset": 2, "link": "alt_area", "trigger": {"x": x, "y": 3, "entry": "door"},
+                "verdict": verdict, "tries": [x]}
+    merged = probe.merge_retry([result(1, "match"), result(2, "not_entered")],
+                               [result(1, "not_entered"), result(2, "match"), result(9, "match")], "ride")
+    assert [r["verdict"] for r in merged] == ["match", "match", "match"]
+    assert merged[1]["history"] == [{"mode": "drop", "verdict": "not_entered", "tries": [2]}]
+    assert merged[2]["original_verdict"] == "not_probed" and merged[2]["mode"] == "ride"
+
+
+def test_ceiling_pipes_are_also_tried_from_below_and_switches_are_walked_to():
+    below = list(probe.below_attempts({"x": 10, "y": 4, "entry": "vertical"}))
+    assert below[0] == (168, 96, "up,a", 0) and {t[3] for t in below} == {0, 16} and len(below) == 18
+    assert list(probe.below_attempts({"x": 10, "y": 4, "entry": "door"})) == []
+    grid = [[0] * 40 for _ in range(12)]
+    grid[5][30], grid[8][4] = 0xF2, 0x70
+    steps = probe.switch_stages(grid, 0xF2, 0x70, {"x": 28, "y": 5})
+    assert steps == ["480,32,-,walk;480,32,-,switch", "64,160,-,walk;64,160,a,200;64,64,-,switch"]
+    assert [t[2] for t in probe.attempts({"x": 10, "y": 20, "entry": "p_switch_door"})] == ["up"] * 3
+
+
+def test_lift_tries_come_down_beside_a_ceiling_pipe_before_sliding_under_it():
+    tries = list(probe.lift_attempts({"x": 10, "y": 4, "entry": "vertical"}))
+    assert len(tries) == 9 and tries[0] == (168, 72, "up", 0, "0,64,-,walk;120,64,-,walk;120,72,-,walk")
+    assert list(probe.lift_attempts({"x": 10, "y": 4, "entry": "horizontal"})) == []
+
+
+def test_each_mode_takes_its_own_entrances_and_object_lists_are_read():
+    node = {"prg_offset": 1, "tileset": 2, "vertical": False, "label": "A"}
+    tall = {"prg_offset": 2, "tileset": 2, "vertical": True, "label": "B"}
+    edge = lambda offset, entry: {"type": "alt_area", "from": [offset, 2], "trigger": {"entry": entry}}
+    links = {"nodes": [node, tall], "edges": [edge(1, "vertical"), edge(2, "door"), edge(1, "p_switch_door")]}
+    taken = {mode: [(j["node"]["label"], j["edge"]["trigger"]["entry"]) for j in probe.probe_jobs(links, set(), set(), mode)]
+             for mode in ("drop", "vertical", "pswitch_door")}
+    assert taken == {"drop": [("A", "vertical")], "vertical": [("B", "door")], "pswitch_door": [("A", "p_switch_door")]}
+    assert probe.object_ids(bytes([9, 0x01, 0xD3, 5, 6, 0x08, 1, 2, 0xFF]), 1) == [0xD3, 0x08]
+
+
+def test_a_chained_return_has_to_restore_the_area_it_left():
+    rows = [row(LevelJctBQ_Flag=1), row(LevelJctBQ_Flag=1, Level_JctCtl=2),
+            row(Level_Tileset=3, Level_LayPtrOrig_AddrL=0x34, Level_LayPtrOrig_AddrH=0x12)]
+    edge = {"type": "big_question_return", "arrival": {}, "origin": {"layout_address": 0x1234, "tileset": 3}}
+    result = probe.judge(edge, probe.observe(rows))
+    assert result["verdict"] == "match" and result["checks"]["left_big_question_area"]
+    assert probe.judge(dict(edge, origin={"layout_address": 0x1234, "tileset": 9}), probe.observe(rows))["verdict"] == "differs"
+
+
+def test_a_transit_pipe_records_where_the_game_put_the_player_out():
+    entering, moving = 5 << 2 | 2, 0x82
+    rows = [row(), row(Level_PipeMove=entering), row(Level_PipeMove=moving), row(Player_XHi=1, Player_X=32, Player_Y=64),
+            row(Player_XHi=1, Player_X=40, Player_Y=64)]
+    result = probe.judge_transit(rows)
+    assert result["verdict"] == "match" and result["far_end"]["tile"] == [18, 4] and result["pipe_actions"] == [5]
+    assert probe.judge_transit(rows[:3])["entered_but_not_out"]
+    assert probe.judge_transit([row(), row()])["verdict"] == "not_entered"
+    # a stale screen byte on the first frame out is skipped, and a death long after the exit is not the pipe's doing
+    late = rows[:3] + [row(Player_XHi=76)] + [row(Player_XHi=1, Player_X=32)] * 40 + [row(Level_ExitToMap=1)]
+    result = probe.judge_transit(late)
+    assert result["verdict"] == "match" and result["far_end"]["pixel"][0] == 288
+    outside = probe.judge_transit(rows, (288, 432))
+    assert outside["verdict"] == "not_entered" and outside["came_out_outside_the_map"]
+    exit_pipe = [row(), row(Level_PipeMove=1 << 2 | 2), row(Level_JctCtl=1), row()]
+    assert probe.judge_transit(exit_pipe)["verdict"] == "differs"
+
+
+def test_the_return_pipe_is_reached_through_a_pipe_arriving_on_its_screen():
+    node = {"prg_offset": 7, "tileset": 14}
+    into = {"type": "big_question_area", "to": [7, 14], "from": [1, 2], "arrival": {"x_hi": 3},
+            "trigger": {"x": 4, "y": 5}, "world": 1}
+    entered = {"link": "big_question_area", "verdict": "match", "prg_offset": 1, "tileset": 2,
+               "trigger": {"x": 4, "y": 5}, "tries": [{"verdict": "not_entered"}, {"verdict": "match", "start": [1, 2]}]}
+    links = {"edges": [into]}
+    assert probe.via_entrance(links, [entered], node, {"screen": 3})[:2] == (into, entered["tries"][1])
+    assert "no decoded pipe" in probe.via_entrance(links, [entered], node, {"screen": 4})[2]
+    assert "not entered themselves" in probe.via_entrance(links, [dict(entered, verdict="not_entered")], node, {"screen": 3})[2]
+
+
+def test_frames_before_the_player_is_placed_are_not_judged():
+    rows = [row(Level_JctCtl=3, placed=0), row(placed=1), row(placed=1)]
+    assert not probe.observe(rows)["pipe_or_door_entered"]
+
+
 def test_attempts_drop_the_player_above_the_entrance():
     tries = list(probe.attempts({"x": 10, "y": 20, "entry": "vertical"}))
     assert tries[0] == (176, 272, "down") and tries[3] == (168, 320, "up,a") and len(tries) == 6
