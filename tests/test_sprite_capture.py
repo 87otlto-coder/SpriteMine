@@ -208,3 +208,21 @@ def test_a_pose_standing_on_low_ground_is_kept_but_its_last_lines_are_not_compar
     low = record([(165, 1, 0, 96)], owners=[(0xFF, 0xFF, 0)])        # lines 166 to 181
     assert list(sprites.poses(low, chr_rom(), routines))            # inside the 192 line playfield
     assert sprites.COMPARE_PLAYFIELD < sprites.PLAYFIELD
+
+
+def test_hanging_objects_are_anchored_by_their_top_edge():
+    short, tall = Image.new("RGBA", (8, 8), (255, 0, 0, 255)), Image.new("RGBA", (8, 24), (0, 255, 0, 255))
+    frames, _ = sprites.animation_frames([short, tall], [(0, 2), (1, 2)], top=True)
+    assert frames[0].getpixel((4, 0)) == (255, 0, 0, 255) and frames[0].getpixel((4, 8)) == (0, 0, 0, 0)
+    assert frames[1].getpixel((4, 0)) == (0, 255, 0, 255)                  # the top row is the same row in every frame
+    feet, _ = sprites.animation_frames([short, tall], [(0, 2), (1, 2)])
+    assert feet[0].getpixel((4, 23)) == (255, 0, 0, 255) and feet[0].getpixel((4, 0)) == (0, 0, 0, 0)
+    sheet, rects, _ = sprites.sheet_layout([short, tall], top=True)
+    assert rects[0][1] == rects[1][1]
+
+
+def test_hangs_needs_most_sightings_to_be_flipped_throughout():
+    flipped, upright = ((0, 0, 0, 1, 0x80, ()),), ((0, 0, 0, 1, 0x00, ()),)
+    assert sprites.hangs([(30, flipped), (5, upright)])
+    assert not sprites.hangs([(30, upright), (5, flipped)])          # a killed enemy is flipped for a moment only
+    assert not sprites.hangs([(3, flipped + upright)])               # flipped in part only

@@ -459,21 +459,23 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
         drawn = sprites.choose_colours([list(p["colours"].values()) for p in found])
         images = [sprites.draw(picture, chr_rom, rgb) for picture in drawn]
         first, second = sprites.facings([p["sprites"] for p in found], chr_rom)
+        hanging = sprites.hangs([(p["seen"], p["sprites"]) for p in found])
         picture, upper, lower = sprites.sheet_layout([images[n] for n in first],
-                                                     [None if n is None else images[n] for n in second])
+                                                     [None if n is None else images[n] for n in second], top=hanging)
         picture.save(output / "sheets" / f"{stem}.png")
         rects = {n: r for n, r in zip(first, upper)} | {n: r for n, r in zip(second, lower) if n is not None}
         sequences = animation_sequences(owner, found, chains)
         files = None
         if sequences:
             best = sequences[0]
-            frames, durations = sprites.animation_frames(images, [(s["pose"], s["frames"]) for s in best["steps"]])
+            frames, durations = sprites.animation_frames(images, [(s["pose"], s["frames"]) for s in best["steps"]],
+                                                         top=hanging)
             sprites.save_animation(frames, durations, output / "animations" / f"{stem}.gif",
                                    output / "animations" / f"{stem}.png")
             files = {"gif": f"animations/{stem}.gif", "apng": f"animations/{stem}.png"}
         catalogue.append({
             "owner": kind, "id": ident, "name": label, "fragments_left_out": len(partial), "sheet": f"sheets/{stem}.png",
-            "arrangement": "captured", "palette": "captured", "tiles": "raw",
+            "arrangement": "captured", "palette": "captured", "tiles": "raw", "anchor": "top" if hanging else "bottom",
             "animation_files": files, "animations": sequences,
             "poses": [{"times_seen": p["seen"], "first_seen": {"run": p["run"], "frame": p["frame"]},
                        "runs": len(p["runs"]), "sheet_rect": rects.get(n),

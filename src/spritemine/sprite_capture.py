@@ -331,17 +331,30 @@ def draw(sprites: tuple, chr_rom: bytes, rgb: bytes) -> Image.Image:
     return image
 
 
-def sheet(images: list, mirrored: list | None = None, columns: int = 8, gap: int = 4) -> Image.Image:
+def hangs(poses: list) -> bool:
+    """True when an owner mostly hangs: most of its poses (weighted by times seen) are drawn vertically flipped throughout.
+
+    ``poses`` holds (times seen, sprites). The ceiling piranha plants and other upside-down objects are anchored by their top
+    edge (the pipe or block they hang from stays still while the rest moves). A right-way-up object that is drawn flipped for a
+    moment (a killed enemy) is not a hanging one, because most of its poses are not flipped.
+    """
+    flipped = sum(seen for seen, sprites in poses if sprites and all(s[4] & 0x80 for s in sprites))
+    return flipped * 2 > sum(seen for seen, _ in poses)
+
+
+def sheet(images: list, mirrored: list | None = None, columns: int = 8, gap: int = 4, top: bool = False) -> Image.Image:
     """Lay poses out in equal cells, standing on a common baseline and centred.
 
     With ``mirrored`` (same length, None where there is no mirror image) each row of poses is
     followed by the row of their mirror images.
     """
-    return sheet_layout(images, mirrored, columns, gap)[0]
+    return sheet_layout(images, mirrored, columns, gap, top)[0]
 
 
-def sheet_layout(images: list, mirrored: list | None = None, columns: int = 8, gap: int = 4):
+def sheet_layout(images: list, mirrored: list | None = None, columns: int = 8, gap: int = 4, top: bool = False):
     """``sheet`` plus where each picture went: (sheet, rects of images, rects of mirrored).
+
+    ``top`` hangs the pictures from the top of their cell instead of standing them on its bottom (for hanging objects).
 
     A rect is (x, y, width, height) of the picture itself inside the sheet, or None.
     """
@@ -360,7 +373,7 @@ def sheet_layout(images: list, mirrored: list | None = None, columns: int = 8, g
         for column, image in enumerate(line):
             if image:
                 at = (gap + column * (width + gap) + (width - image.width) // 2,
-                      gap + row * (height + gap) + height - image.height)
+                      gap + row * (height + gap) + (0 if top else height - image.height))
                 out.paste(image, at)
                 rects[id(image)] = (*at, image.width, image.height)
     return (out, [rects.get(id(i)) for i in images],
@@ -400,18 +413,19 @@ def segments(frames: list, spacing: int = 1) -> list[dict]:
     return sorted(done, key=lambda s: (s["start"], str(s["key"])))
 
 
-def animation_frames(images: list, steps: list[tuple[int, int]]):
+def animation_frames(images: list, steps: list[tuple[int, int]], top: bool = False):
     """Equal-size RGBA frames and their durations in milliseconds.
 
     ``steps`` are (index into images, game frames held). Pictures stand on a common baseline,
     centred, so a moving anchor is not reproduced: only the sequence and its timing are.
+    With ``top`` they hang from a common top edge instead (an object that hangs from a ceiling pipe).
     """
     used = [images[n] for n, _ in steps]
     width, height = max(i.width for i in used), max(i.height for i in used)
     frames, durations = [], []
     for n, held in steps:
         canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        canvas.paste(images[n], ((width - images[n].width) // 2, height - images[n].height))
+        canvas.paste(images[n], ((width - images[n].width) // 2, 0 if top else height - images[n].height))
         frames.append(canvas)
         durations.append(round(held * 1000 / FRAME_RATE))
     return frames, durations
