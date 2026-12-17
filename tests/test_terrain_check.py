@@ -70,8 +70,26 @@ def test_palette_change_looks_at_shown_background_entries_only(tmp_path):
     assert records == [{"entries_index_load_now": [[7, 7, 39]], "captures": ["c002", "c003"]}]
 
 
+def test_a_fade_out_is_told_apart_and_frames_after_leaving_the_level_are_ignored(tmp_path):
+    base = bytes([0x3C, 0x0F, 0x30, 0x27] * 8)
+    faded = bytes([0x0C, 0x0F, 0x00, 0x0F] * 8)
+    other = bytes([0x12] * 32)
+    folder = _capture(tmp_path / "fade", base, [faded])
+    assert tc.palette_change(folder)[0] == "faded"
+    folder = _capture(tmp_path / "left", base, [base, other])
+    (folder / "c002_mem.bin").write_bytes(b"gone")
+    assert tc.palette_change(folder)[0] == "changed"
+    assert tc.palette_change(folder, lambda memory: memory != b"gone") == ("unchanged", [])
+
+
 def test_palette_of_an_older_capture_is_not_recorded(tmp_path):
     assert tc.palette_change(_capture(tmp_path / "old", None, [])) == ("not_recorded", [])
+
+
+def test_a_running_p_switch_changes_the_second_background_bank_except_in_two_tilesets():
+    assert native_check.pswitch_pages(1, (0x08, 0x09, 0x60, 0x61)) == (0x08, 0x09, 0x3E, 0x3F)
+    for tileset in (5, 7):
+        assert native_check.pswitch_pages(tileset, (0x08, 0x09, 0x60, 0x61)) == (0x08, 0x09, 0x60, 0x61)
 
 
 def test_height_sweep_visits_every_height_and_ends_at_the_far_side():

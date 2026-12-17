@@ -213,9 +213,18 @@ end, emu.callbackType.exec, LOADER)
 
 -- The dragged player can land on a P-switch, which would turn bricks into coins on screen.
 -- Keep its timer at zero so the level stays as loaded.
+-- SM_PSWITCH_AT=<frames after the load>: from that frame on, hold the timer at $80 instead, the value the game sets
+-- when the switch is stomped. Only this timer is written; what changes on screen is the game's own doing.
+local pswitch_at = tonumber(os.getenv("SM_PSWITCH_AT"))
+local function switched() return pswitch_at and hooked and frame >= hooked + pswitch_at end
 emu.addMemoryCallback(function()
-    if hooked then return 0 end
+    if hooked and not switched() then return 0 end
 end, emu.callbackType.write, PSWITCH)
+if pswitch_at then
+    emu.addEventCallback(function()
+        if switched() then write(PSWITCH, 0x80) end
+    end, emu.eventType.startFrame)
+end
 
 local function save(name, data)
     local f = assert(io.open(dir .. "/" .. name, "wb"))

@@ -33,11 +33,18 @@ SEEN_FOR_FULL_PASS = 0.5
 BACKGROUND_ENTRIES = tuple(i for i in range(16) if i == 0 or i % 4)
 
 
-def palette_change(folder: Path) -> tuple[str, list[dict]]:
+def is_fade_step(load: int, now: int) -> bool:
+    """A palette value the game's fade out passes through: the same hue, darker, or black ($0F)."""
+    return now == 0x0F or (now < load and now & 0x0F == load & 0x0F)
+
+
+def palette_change(folder: Path, in_level=None) -> tuple[str, list[dict]]:
     """Whether the background palette in any captured frame differs from the one at load.
 
-    ``not_recorded`` for captures made before the palette was dumped. Returns the status and, for a change, one record per
-    distinct palette: the frames that had it and the entries that differ.
+    ``in_level`` says from a capture's tile memory whether the game was still in the level; frames after it left are not
+    looked at. ``not_recorded`` for captures made before the palette was dumped, ``faded`` if every difference is a step
+    of a fade out, otherwise ``changed``. Also returns one record per distinct palette: the frames that had it and the
+    entries that differ.
     """
     at_load = folder / "palette.bin"
     if not at_load.is_file():
@@ -49,11 +56,15 @@ def palette_change(folder: Path) -> tuple[str, list[dict]]:
             path = folder / f"{row['capture']}_pal.bin"
             if not path.is_file():
                 return "not_recorded", []
+            memory = folder / f"{row['capture']}_mem.bin"
+            if in_level and memory.is_file() and not in_level(memory.read_bytes()):
+                continue
             now = path.read_bytes()
             differing = tuple((i, first[i], now[i]) for i in BACKGROUND_ENTRIES if now[i] != first[i])
             if differing:
                 found.setdefault(differing, []).append(row["capture"])
-    return ("changed" if found else "unchanged",
+    faded = all(is_fade_step(load, now) for key in found for _, load, now in key)
+    return ("unchanged" if not found else "faded" if faded else "changed",
             [{"entries_index_load_now": [list(d) for d in key], "captures": value} for key, value in found.items()])
 
 
@@ -142,7 +153,11 @@ def check_level(item: tuple[Path, Path]) -> dict:
                    worst_frames=result["worst_frames"], cells_seen=result["cells_seen"], cells=result["cells_total"],
                    random_cells_excluded=len(differ), cells_differing_not_random=unexplained,
                    animation_pages=anim, level_pages=list(pages0))
-        row["background_palette"], row["palette_changes"] = palette_change(folder)
+        def in_level(data: bytes) -> bool:       # the rule native_check.compare_frames uses to drop a frame
+            changed = sum(a != b for one, two in zip(native, read_grid(data)) for a, b in zip(one, two))
+            return changed <= len(native) * len(native[0]) // 5
+
+        row["background_palette"], row["palette_changes"] = palette_change(folder, in_level)
         row["status"] = status(row["compared"], row["equal"], row["frames"], row["cells_seen"], row["cells"])
         if row["cells_differing_not_random"]:
             row["status"] = "failed"
@@ -194,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = {"schema": 1, "tool_git_commit": inventory.tool_commit(), "captures": [str(c) for c in (a.captures, *a.also)],
                "pass_rule": f"every compared pixel equal; passed_partly_seen if under {SEEN_FOR_FULL_PASS:.0%} of cells were seen",
                "background_palette_changed": [r["level"] for r in rows if r.get("background_palette") == "changed"],
+               "background_palette_faded": [r["level"] for r in rows if r.get("background_palette") == "faded"],
                "background_palette_not_recorded": sum(r.get("background_palette") == "not_recorded" for r in rows),
                "counts": counts, "pixels_compared": sum(r.get("compared", 0) for r in rows),
                "pixels_equal": sum(r.get("equal", 0) for r in rows), "levels": rows}

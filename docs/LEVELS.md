@@ -76,6 +76,16 @@ python tools\m4_levels\native_check.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros.
 on load or during the drag, and a dead Mario moves no camera, so only the first screen is seen. `--hold 32,300` keeps him still
 until the drag starts and `--height 200` drags sideways levels at one height above the lava (both are position writes only).
 
+Further options, all off by default:
+
+| Option | What it does |
+| --- | --- |
+| `--heights 48 200 288` | drags a sideways level back and forth at each of these heights |
+| `--no-drag FRAMES` | does not move the player; captures for that many frames |
+| `--camera-cap Y` | keeps the camera height at or below `Y` by writing the camera position, which the game itself never does |
+| `--watch LABEL ...` | logs those bytes every frame into `watch.csv`, for finding out why a camera stops |
+| `--pswitch FRAMES` | holds the P-switch timer from that frame on and compares with the switched graphics (see below) |
+
 ## Measured result, 2026-12-14
 
 | Measure | Result |
@@ -144,8 +154,9 @@ optional; a level takes its capture from the last folder that has it.
 random-decoration values, and at least half of its cells appeared in a compared frame. With less than half seen it is
 `passed_partly_seen` and only the seen part is validated.
 
-**Result, 2026-12-17** (202 levels with objects; captures: the full run of 2026-12-14 plus reruns with `--hold` and `--height`
-for the rooms that had stayed on one screen):
+**Result, 2026-12-17** (202 levels with objects; captures: a full recapture of all 222 maps with palette dumps, a rerun of
+ten maps with `--hold 32,300`, the seven airship intros without a drag, and the four lava rooms with `--hold 32,200
+--heights 48 200 288`):
 
 | World | Levels | Passed | Passed, partly seen |
 |---|---|---|---|
@@ -153,16 +164,68 @@ for the rooms that had stayed on one screen):
 | 2 | 20 | 19 | 1 |
 | 3 | 35 | 34 | 1 |
 | 4 | 21 | 20 | 1 |
-| 5 | 29 | 27 | 2 |
+| 5 | 29 | 28 | 1 |
 | 6 | 29 | 28 | 1 |
 | 7 | 28 | 27 | 1 |
-| 8 | 20 | 17 | 3 |
-| Total | 202 | 191 | 11 |
+| 8 | 20 | 20 | 0 |
+| Total | 202 | 195 | 7 |
 
-322,081,293 of 322,081,293 compared pixels are equal. 442,304 of 495,216 map cells (89%) were seen; 324 cells hold a
-different random decoration and were left out of the pixel comparison. No level failed. The 11 partly seen are the seven
-airship intro maps (only the first screen is shown before the game moves on), 5F2 and the three 8H levels (lava rooms, about
-43% seen). Not covered: the panorama's sprites and loop, a running P-switch, and palettes that change during play.
+319,747,007 of 319,747,007 compared pixels are equal. 448,378 of 495,216 map cells (91%) were seen; 324 cells hold a
+different random decoration and were left out of the pixel comparison. No level failed. The seven partly seen are the airship
+intro maps.
+
+### The levels that had stayed on one screen
+
+| Level | Cells seen before | Cells seen now | Why the camera stopped |
+|---|---|---|---|
+| W1 to W7 `Airship_IntroL` | 168 of 1,296 | 477 of 1,296 | the drag killed Mario; with no drag the cutscene itself scrolls, then loads the airship |
+| W5F2L | 936 of 2,160 | 1,862 of 2,160 | Mario died in lava early in the sweep |
+| W8H1L | 744 of 1,728 | 1,484 of 1,728 | the same |
+| W8H2L | 744 of 1,728 | 1,481 of 1,728 | the same |
+| W8H3L | 1,512 of 3,456 | 3,020 of 3,456 | the same |
+
+**Airship intros.** The camera ran from the start to scroll position (342, 112), about 367 frames after the load, after which
+the game loads the airship (`Level_JctCtl` = 3). No more of the intro map is ever on screen in this cutscene, so the other
+819 cells are not verified. A separate run that also held the camera height down (`--no-drag 900 --camera-cap 108`) showed
+597 cells of each intro with 551,808 of 551,808 pixels equal. The game never reaches that state, so those cells are reported
+here and are not counted above.
+
+### Background palettes that change during a level
+
+The capture script writes the 32 bytes of palette memory at load and with every captured frame, and `terrain_check.py`
+compares the background entries that can reach the screen. Frames taken after the game had left the level (tile memory
+different in more than a fifth of the cells) are not looked at. Result: **no captured in-level frame of any of the 202
+levels had a background palette different from the one at load**, and the 20 maps without objects showed none either. This
+says nothing about events the captures never trigger.
+
+Static findings from the disassembly (code that writes background colours during a level; **none of these was exercised or
+compared with the renderer**):
+
+| Code | When | Levels |
+| --- | --- | --- |
+| `ColorRotation_Do` (PRG007) with `RotatingColor_Cnt` bit 7 set by `Koopaling_WandGrab` | the wand is grabbed | the seven `Airship_BossL` maps |
+| `EndLevelCard_InitForFanfare` (PRG002), then `Video_3CMAppear2` (PRG030) | the end card is touched | every level with `OBJ_ENDLEVELCARD` (52 object entries) |
+| `CoinShip_CoinGlow` (PRG009), one entry, only when `Level_AScrlLimitSel` is `$11` | coin ship autoscroll | `CoinShipL` is the likely user; its load path was not traced |
+| inventory code (PRG026), one entry | the item panel is opened | likely the map and toad houses; not confirmed |
+| `Palette_FadeIn` / `Palette_FadeOut` (PRG026, PRG027), `Roulette_DoFadeOut` (PRG022) | transitions | any level, while entering or leaving |
+
+The other colour writers found write sprite colours only. No lightning or flashing background code was found by searching.
+The panoramas do not model any of these.
+
+### A running P-switch
+
+The game does not rewrite tile memory when a P-switch is stomped. While `Level_PSwitchCnt` is not zero it puts CHR page
+`$3E` in the second half of the background pattern table (not in the plant and toad house tilesets), and it changes what a
+touched tile does (`PSwitch_SubstTileAndAttr`). `native_check.py --pswitch 100` holds the timer at `$80` from frame 100 after
+the load (only that byte is written) and compares the frames with the map drawn with page `$3E`.
+
+Result, 2026-12-17, on the 33 levels that contain a P-switch block or P-switch door: tile memory at load identical in 33 of
+33; 82,486,419 of 82,486,419 pixels equal with page `$3E`. As a control, the same frames drawn with the normal pages differ
+in every one of the 33 (1,152 to 326,680 pixels). Cells the dragged player changed (stomped switches, collected coins,
+bounced blocks) are left out, as in every run of this check.
+
+Verified: how the level's tiles look while the switch timer runs. Not covered: the panoramas do not model a running
+P-switch, the colliding behaviour of the substituted tiles was not tested, and the end of the timer was not captured.
 
 **Bug found and fixed.** The panoramas animated every level with the regular `PT2_Anim` pages. The game does not: airship
 tileset levels keep page `$6A` still (or step two pages at a time up to `$74`), World 7 plant levels have their own table and

@@ -38,6 +38,15 @@ SPEED, EVERY = 3, 40
 # as if the camera were at its lowest position (y 239).
 RASTER_PARTITION = 0x40
 PARTITION = (161, 163, 239)
+# While Level_PSwitchCnt is not zero the game puts CHR page $3E in the second background half. The plant and toad house
+# tilesets take their own animation branch first, so their pages do not change.
+PSWITCH_PAGE = 0x3E
+PSWITCH_OWN_PAGES = (5, 7)
+
+
+def pswitch_pages(tileset: int, pages) -> tuple:
+    """The background pages the game shows while a P-switch is running, or the given ones if it keeps them."""
+    return tuple(pages) if tileset in PSWITCH_OWN_PAGES else tuple(pages[:2]) + (PSWITCH_PAGE, PSWITCH_PAGE + 1)
 
 
 def sweep(width: int, height: int, vertical: bool) -> list[tuple[int, int]]:
@@ -165,7 +174,9 @@ class Checker:
     """Everything one worker needs to check maps."""
 
     def __init__(self, rom_path: Path, work: Path, files: dict, exe: Path, rgb_profile: Path, hold: str = "", height: int = 0,
-                 watch: tuple[str, ...] = (), heights: tuple[int, ...] = (), no_drag: int = 0, camera_cap: int = 0):
+                 watch: tuple[str, ...] = (), heights: tuple[int, ...] = (), no_drag: int = 0, camera_cap: int = 0,
+                 pswitch: int = 0):
+        self.pswitch = pswitch
         self.hold, self.height, self.watch = hold, height, watch
         self.heights, self.no_drag, self.camera_cap = heights, no_drag, camera_cap
         self.rom = load_rom(rom_path)
@@ -208,6 +219,8 @@ class Checker:
             settings.update(SM_CAMERA_CAP=self.camera_cap, SM_VSCROLL=labels["Vert_Scroll"])
         if self.hold:
             settings["SM_HOLD"] = self.hold
+        if self.pswitch:
+            settings["SM_PSWITCH_AT"] = self.pswitch
         if self.watch:                                  # per-frame log of these bytes (watch.csv), for diagnosis
             settings["SM_WATCH"] = ",".join(str(watch_address(name, labels)) for name in self.watch)
         try:
@@ -238,10 +251,21 @@ class Checker:
             halves = dict.fromkeys([first[2], *(rom.prg[anim + i] for i in range(4)),
                                     *(first[2] + step for step in (2, 4, 6))])
             variants = [renderer.image(shown, tileset, first[:2] + (page, page + 1)) for page in halves]
-            entry["frames"] = compare_frames(
-                variants, folder, native,
-                lambda data: grid_from_tile_mem(data, level["vertical"], rows, columns, bases),
-                level["vertical"])
+
+            def read_grid(data):
+                return grid_from_tile_mem(data, level["vertical"], rows, columns, bases)
+
+            if not self.pswitch:
+                entry["frames"] = compare_frames(variants, folder, native, read_grid, level["vertical"])
+            else:
+                switched = variants if tileset in PSWITCH_OWN_PAGES else [
+                    renderer.image(shown, tileset, pswitch_pages(tileset, first))]
+                entry["frames"] = compare_frames(switched, folder, native, read_grid, level["vertical"])
+                # The same frames against the pages of a level with no switch running: if these also matched, the
+                # capture would say nothing about the switched graphics.
+                control = compare_frames(variants, folder, native, read_grid, level["vertical"])
+                entry["pswitch"] = {"timer_held_from_frame": self.pswitch, "pages_change": tileset not in PSWITCH_OWN_PAGES,
+                                    "normal_pages_differing_pixels": control["inner_pixels"] - control["inner_equal"]}
         except (OSError, RuntimeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
             entry["error"] = str(exc)
         return entry
@@ -261,7 +285,8 @@ def _one(path: Path) -> dict:
 
 def check(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe: Path,
           rgb_profile: Path, only: list[str], jobs: int = 1, hold: str = "", height: int = 0,
-          watch: tuple[str, ...] = (), heights: tuple[int, ...] = (), no_drag: int = 0, camera_cap: int = 0) -> dict:
+          watch: tuple[str, ...] = (), heights: tuple[int, ...] = (), no_drag: int = 0, camera_cap: int = 0,
+          pswitch: int = 0) -> dict:
     for target in (work, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -274,7 +299,8 @@ def check(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, e
     (work / "replay.nes").write_bytes(rom.image)
     results = []
     with ProcessPoolExecutor(max_workers=jobs, initializer=_start,
-                             initargs=(rom_path, work, files, exe, rgb_profile, hold, height, watch, heights, no_drag, camera_cap)) as pool:
+                             initargs=(rom_path, work, files, exe, rgb_profile, hold, height, watch, heights, no_drag, camera_cap,
+                                       pswitch)) as pool:
         for entry in pool.map(_one, paths):
             results.append(entry)
             print(json.dumps({k: entry[k] for k in ("map", "error") if k in entry}
@@ -293,7 +319,8 @@ def check(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, e
         "tool_git_commit": inventory.tool_commit(),
         "emulator_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
         "rgb_profile_sha256": hashlib.sha256(rgb_profile.read_bytes()).hexdigest(),
-        "method": "level forced at load time with an empty object list; player moved by script",
+        "method": "level forced at load time with an empty object list; player moved by script"
+        + (f"; P-switch timer held at $80 from frame {pswitch} after the load" if pswitch else ""),
         "maps_checked": len(results), "maps_captured": len(done),
         "maps_with_identical_tile_memory": sum(not r["tile_memory"]["unexplained"] for r in done),
         "maps_with_identical_pixels": sum(
@@ -342,6 +369,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="Keep the camera height at or below Y (camera position write; the game itself does not do this)")
     p.add_argument("--watch", nargs="+", default=[], metavar="LABEL",
                    help="Log these bytes (reference labels or addresses) every frame into each capture's watch.csv")
+    p.add_argument("--pswitch", type=int, default=0, metavar="FRAMES",
+                   help="Hold the P-switch timer from this many frames after the load (timer write only) and compare the "
+                   "frames with the pages the game shows while a switch runs")
     p.add_argument("--only", nargs="+", default=[], help="Level names to check; default is all")
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2),
                    help="Emulators to run at once")
@@ -353,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = check(a.rom, a.levels, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
                         a.rgb_profile, a.only, a.jobs, a.hold, a.height, tuple(a.watch),
-                        tuple(a.heights), a.no_drag, a.camera_cap)
+                        tuple(a.heights), a.no_drag, a.camera_cap, a.pswitch)
     except (OSError, ValueError, RuntimeError, KeyError, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"native_check: {exc}", file=sys.stderr)
         return 2
