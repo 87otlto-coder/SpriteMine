@@ -69,3 +69,8 @@ $env:PYTHONPATH = 'src'
 ```
 
 Expected: `"passed": true`; the render hashes depend on the GME version and are for comparison only.
+
+## p_meter and the unused $90 sound (2026-12-17)
+
+- `p_meter` ($04F1/$40, `SND_PLAYERPOWER`): the game re-queues it every frame while Mario has full power (`Sound_FullPowerRing` in prg008; the one use in prg003 is commented as barely audible). A single request, as first exported, was silent. The request is now rendered with the queue re-written before every engine call for 3 s (`sustain`, recorded as `sustained: true` in the manifest). This models the game's own behavior; the ring ends when the requests stop, so the exported length is a render window, not a native sound length.
+- `unknown_level1` ($04F2/$90, `SND_LEVELUNK`): no PRG file (all 32 banks of the pinned disassembly, searched by symbol and by the `Sound_QLevel1` store pattern) requests it. The sound routine still holds its data. It is labelled an unused sound; whether it was ever used in an earlier build is not established. `lost_shoe` ($A0) and `tail_wag` ($B0) are requested by prg000 and prg008 respectively and now carry their source symbols.
