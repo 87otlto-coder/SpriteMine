@@ -52,8 +52,8 @@ PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 def looks(f) -> tuple:
     """What a recorded frame shows: its visible sprites as (y, tile, attributes, x), whichever sprite entries hold them
     (the game moves an object between entries from frame to frame, so raw sprite memory differs without the picture doing so)."""
-    o = f["oam"]
-    return tuple(sorted((o[4 * k], o[4 * k + 1], o[4 * k + 2], o[4 * k + 3]) for k in range(64) if o[4 * k] < 0xEF))
+    o, cx, cy = f["oam"], f.get("camera_x", 0), f.get("camera_y", 0)      # world positions: the camera may still be scrolling
+    return tuple(sorted((o[4 * k] + cy, o[4 * k + 1], o[4 * k + 2], o[4 * k + 3] + cx) for k in range(64) if o[4 * k] < 0xEF))
 
 
 def places(f) -> tuple:
@@ -61,7 +61,7 @@ def places(f) -> tuple:
     return tuple(sorted((y, x) for y, _, _, x in looks(f)))
 
 
-def repeat_period(frames: list, starts=(0, 60), longest: int = 320, key=looks) -> tuple[int, int] | None:
+def repeat_period(frames: list, starts=(0, 60, 120), longest: int = 320, key=looks) -> tuple[int, int] | None:
     """(start, period) of the shortest exact repeat of a recording, or None.
 
     Exact means the object position and ``key`` of the frame (by default every visible sprite) match one period later, from

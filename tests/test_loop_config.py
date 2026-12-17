@@ -82,6 +82,10 @@ def test_repeat_period_finds_exact_repeats_only():
     assert tool.repeat_period(plant) == (0, 7)
     shifted = [{"x": 10, "y": 20, "oam": oam((k % 7, 1, 8), entry=k % 5)} for k in range(100)]
     assert tool.repeat_period(shifted) == (0, 7)           # the game moves the sprite between entries: same picture
+    scrolling = [{"x": 10, "y": 20, "camera_x": 100 - k, "oam": oam((k % 7, 1, 8))} for k in range(100)]
+    assert tool.repeat_period(scrolling) is None                      # the sprite drifts across the world as well
+    held = [{"x": 10, "y": 20, "camera_x": 100 - min(k, 30), "oam": oam((k % 7, 1, 8))} for k in range(150)]
+    assert tool.repeat_period(held) == (60, 7)                        # same world place while the camera scrolls, then a repeat
     walker = [{"x": k, "y": 0, "oam": oam((0, 1, 8))} for k in range(100)]
     assert tool.repeat_period(walker) is None
     assert tool.repeat_period(plant[:10]) is None          # fewer than two periods
