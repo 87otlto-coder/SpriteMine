@@ -418,8 +418,29 @@ local function step(value, goal)
     return math.max(goal, value - speed)
 end
 
+-- SM_IDLE=<frames>: write no position at all. The level's own code moves Mario (the airship intros run a cutscene that
+-- scrolls the camera; dragging him through it killed him, and a dead Mario stops the scroll). The capture then ends this
+-- many frames after the load.
+local idle = tonumber(os.getenv("SM_IDLE"))
+-- Frames after the load before the first capture may be taken. An idle run starts sooner, because a cutscene's camera
+-- has already moved on by frame 90.
+local first = idle and 30 or 90
+-- SM_CAMERA_CAP=<pixels> with SM_VSCROLL=<address of Vert_Scroll>: hold the camera's height at that value or less. The
+-- airship intro leaves for the airship once its camera reaches 112; held short of that, its own code keeps scrolling
+-- right, so the columns the cutscene never shows can be drawn. Camera and Mario position writes only; the game does not do this.
+local camera_cap, VSCROLL = tonumber(os.getenv("SM_CAMERA_CAP")), tonumber(os.getenv("SM_VSCROLL"))
+if camera_cap then
+    emu.addEventCallback(function()
+        if not hooked or frame <= hooked + 30 or read(VSCROLL) < camera_cap then return end
+        write(VSCROLL, camera_cap)
+        -- Mario hangs still on the anchor, and the camera passing him kills him, which stops the scroll: keep him on screen.
+        local x, y = read(0x12) * 256 + read(0xFD) + 96, camera_cap + 96
+        write(0x90, x); write(0x75, x >> 8); write(0xA2, y); write(0x87, y >> 8)
+        write(0xBD, 0); write(0xCF, 0); write(0x552, 100)
+    end, emu.eventType.startFrame)
+end
 emu.addEventCallback(function()
-    if not hooked or frame < hooked + 90 then return end
+    if not hooked or frame < hooked + 90 or idle then return end
     if #script > 0 then
         if suit > 0 and frame == hooked + 90 then write(queue_suit, suit + 1) end
         return
@@ -447,21 +468,24 @@ emu.addEventCallback(function()
     if not hooked then return end
     if frame == hooked + 90 then
         save("tile_mem.bin", block(ram, 0x6000, 0x1950))
+        save("palette.bin", block(emu.memType.nesPaletteRam, 0, 32))       -- the palette the level was loaded with
         if ram_log then save("sram.bin", block(ram, 0x6000, 0x2000)) end     -- all of WRAM: tile attribute table, spawn flags
         save("loaded.txt", string.format("tileset=%d width=%d vertical=%d\n",
             read(0x70A), read(0x22), read(0x3EF)))
     end
-    if frame > hooked + 90 and (frame - hooked) % every == 0 then
+    if frame > hooked + first and (frame - hooked) % every == 0 then
         captures = captures + 1
         local name = string.format("c%03d", captures)
         save(name .. "_screen_rgb.bin", screen())
         save(name .. "_oam.bin", block(emu.memType.nesSpriteRam, 0, 256))
         save(name .. "_mem.bin", block(ram, 0x6000, 0x1950))   -- blocks broken or collected so far
+        save(name .. "_pal.bin", block(emu.memType.nesPaletteRam, 0, 32))
         if ram_log then save(name .. "_sram.bin", block(ram, 0x6000, 0x2000)) end
         index:write(string.format("%d,%s,%d,%d,%d\n", frame, name,
             read(0x12) * 256 + read(0xFD), read(0x13) * 256 + read(0xFC), read(RASTER)))
     end
     if finished_script or (movie_dir and movie_polls >= #movie_inputs) then finish("path complete") end
+    if idle and frame >= hooked + idle then finish("path complete") end
     if px ~= nil and target == #waypoints and px == waypoints[target][1] and py == waypoints[target][2] then
         finished_at = finished_at or frame
         if frame >= finished_at + 2 * every then finish("path complete") end

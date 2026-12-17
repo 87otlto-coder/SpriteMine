@@ -2,7 +2,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "m5_objects"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "m4_levels"))
 import asset_enemies as ae  # noqa: E402
+import native_check  # noqa: E402
 import terrain_check as tc  # noqa: E402
 
 REGULAR, PLANT = [0x60, 0x62, 0x64, 0x66], [0x60, 0x3E, 0x06]
@@ -42,3 +44,40 @@ def test_later_captures_replace_earlier_ones(tmp_path):
         (folder / "tile_mem.bin").write_bytes(b"")
     jobs = tc.jobs_for(tmp_path / "levels", [first, second], [])
     assert [(p.stem, c) for p, c in jobs] == [("a", first / "a"), ("b", second / "b")]
+
+
+def _capture(folder, at_load, frames):
+    folder.mkdir()
+    if at_load is not None:
+        (folder / "palette.bin").write_bytes(at_load)
+    rows = ["frame,capture,scroll_x,scroll_y,raster"]
+    for n, data in enumerate(frames, 1):
+        rows.append(f"{n},c{n:03d},0,0,0")
+        (folder / f"c{n:03d}_pal.bin").write_bytes(data)
+    (folder / "frames.csv").write_text("\n".join(rows) + "\n")
+    return folder
+
+
+def test_palette_change_looks_at_shown_background_entries_only(tmp_path):
+    base = bytes(range(32))
+    hidden = bytearray(base)
+    hidden[4], hidden[8], hidden[12], hidden[17] = 60, 61, 62, 63          # never shown, or a sprite colour
+    assert tc.palette_change(_capture(tmp_path / "a", base, [base, bytes(hidden)])) == ("unchanged", [])
+    moved = bytearray(base)
+    moved[7] = 39
+    status, records = tc.palette_change(_capture(tmp_path / "b", base, [base, bytes(moved), bytes(moved)]))
+    assert status == "changed"
+    assert records == [{"entries_index_load_now": [[7, 7, 39]], "captures": ["c002", "c003"]}]
+
+
+def test_palette_of_an_older_capture_is_not_recorded(tmp_path):
+    assert tc.palette_change(_capture(tmp_path / "old", None, [])) == ("not_recorded", [])
+
+
+def test_height_sweep_visits_every_height_and_ends_at_the_far_side():
+    path = native_check.height_sweep(1280, [48, 200, 288])
+    assert {y for _, y in path} == {48, 200, 288}
+    assert path[:4] == [(24, 48), (960, 48), (960, 200), (24, 200)]
+    assert path[-3:] == [(1256, 288), (1256, 200), (1256, 48)]
+    even = native_check.height_sweep(640, [48, 288])
+    assert even[:5] == [(24, 48), (320, 48), (320, 288), (24, 288), (320, 288)]

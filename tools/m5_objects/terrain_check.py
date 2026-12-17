@@ -16,6 +16,7 @@ a level that passes with less than half of its cells seen is labelled ``passed_p
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -28,6 +29,32 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / d) for d in ("m4_levels", "m4_sprites")] + [str(HERE)]
 
 SEEN_FOR_FULL_PASS = 0.5
+# Background palette entries the screen can show: the backdrop and colours 1 to 3 of the four background palettes.
+BACKGROUND_ENTRIES = tuple(i for i in range(16) if i == 0 or i % 4)
+
+
+def palette_change(folder: Path) -> tuple[str, list[dict]]:
+    """Whether the background palette in any captured frame differs from the one at load.
+
+    ``not_recorded`` for captures made before the palette was dumped. Returns the status and, for a change, one record per
+    distinct palette: the frames that had it and the entries that differ.
+    """
+    at_load = folder / "palette.bin"
+    if not at_load.is_file():
+        return "not_recorded", []
+    first = at_load.read_bytes()
+    found: dict = {}
+    with (folder / "frames.csv").open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            path = folder / f"{row['capture']}_pal.bin"
+            if not path.is_file():
+                return "not_recorded", []
+            now = path.read_bytes()
+            differing = tuple((i, first[i], now[i]) for i in BACKGROUND_ENTRIES if now[i] != first[i])
+            if differing:
+                found.setdefault(differing, []).append(row["capture"])
+    return ("changed" if found else "unchanged",
+            [{"entries_index_load_now": [list(d) for d in key], "captures": value} for key, value in found.items()])
 
 
 def status(compared: int, equal: int, frames: int, seen: int, cells: int) -> str:
@@ -39,15 +66,16 @@ def status(compared: int, equal: int, frames: int, seen: int, cells: int) -> str
 
 
 def table(rows: list[dict]) -> str:
-    lines = ["| Level | World | Status | Pixels equal / compared | Share | Frames | Cells seen | Random cells left out |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = ["| Level | World | Status | Pixels equal / compared | Share | Frames | Cells seen | Random cells left out | Background palette |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         if "error" in r:
-            lines.append(f"| {r['level']} | {r['world']} | error: {r['error']} | | | | | |")
+            lines.append(f"| {r['level']} | {r['world']} | error: {r['error']} | | | | | | |")
             continue
         share = f"{100 * r['equal'] / r['compared']:.3f}%" if r["compared"] else "-"
         lines.append(f"| {r['level']} | {r['world']} | {r['status']} | {r['equal']:,} / {r['compared']:,} | {share} | "
-                     f"{r['frames']} | {r['cells_seen']} / {r['cells']} | {r['random_cells_excluded']} |")
+                     f"{r['frames']} | {r['cells_seen']} / {r['cells']} | {r['random_cells_excluded']} | "
+                     f"{r.get('background_palette', 'not_recorded')} |")
     return "\n".join(lines) + "\n"
 
 
@@ -114,6 +142,7 @@ def check_level(item: tuple[Path, Path]) -> dict:
                    worst_frames=result["worst_frames"], cells_seen=result["cells_seen"], cells=result["cells_total"],
                    random_cells_excluded=len(differ), cells_differing_not_random=unexplained,
                    animation_pages=anim, level_pages=list(pages0))
+        row["background_palette"], row["palette_changes"] = palette_change(folder)
         row["status"] = status(row["compared"], row["equal"], row["frames"], row["cells_seen"], row["cells"])
         if row["cells_differing_not_random"]:
             row["status"] = "failed"
@@ -164,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         counts[r.get("status", "error")] = counts.get(r.get("status", "error"), 0) + 1
     summary = {"schema": 1, "tool_git_commit": inventory.tool_commit(), "captures": [str(c) for c in (a.captures, *a.also)],
                "pass_rule": f"every compared pixel equal; passed_partly_seen if under {SEEN_FOR_FULL_PASS:.0%} of cells were seen",
+               "background_palette_changed": [r["level"] for r in rows if r.get("background_palette") == "changed"],
+               "background_palette_not_recorded": sum(r.get("background_palette") == "not_recorded" for r in rows),
                "counts": counts, "pixels_compared": sum(r.get("compared", 0) for r in rows),
                "pixels_equal": sum(r.get("equal", 0) for r in rows), "levels": rows}
     (a.report / "terrain_check.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
