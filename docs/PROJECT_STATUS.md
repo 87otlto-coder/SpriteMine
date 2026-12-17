@@ -301,3 +301,9 @@ HUD or moving map sprites. The prototype map extractor is not yet integrated.
 M3 remains in progress pending owner review, flexible import/editing and
 native Windows browser/FFmpeg validation. See [M3 workbench](creative/M3_ASSET_LIBRARY.md).
 No private game assets or generated media are committed.
+
+## Level gaps and terrain check (2026-12-17)
+
+The two unexplained object-list entries are explained (one rebuild bug, fixed; one entry the game never spawns) and the
+panoramas' terrain layer is checked against the emulator: 191 of 202 levels pass, 11 pass on the part seen, none fail.
+Details, limits and commands are in [LEVELS.md](LEVELS.md).

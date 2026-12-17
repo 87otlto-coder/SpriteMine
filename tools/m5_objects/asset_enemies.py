@@ -33,7 +33,7 @@ import asset_rebuild as ar  # noqa: E402
 import loop_config as lc  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from spritemine import cpu6502, inventory, level_build as lb, sprite_capture as sp  # noqa: E402
+from spritemine import cpu6502, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
@@ -150,6 +150,42 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
             "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
 
 
+def animation_pages(tileset: int, base: int, regular: list[int], plant: list[int]) -> tuple[list[int], int]:
+    """The CHR pages the game swaps into the second background half, and the frames each stays (prg030, the animation
+    code). ``base`` is the level's own page, ``regular`` the four PT2_Anim pages, ``plant`` the plant infestation table.
+    Not modelled: a running P-switch."""
+    if tileset == 5:                               # World 7 plant levels have their own table, a step every 8 frames
+        return plant, 8
+    if tileset == 7:                               # toad houses do not animate
+        return [base], 8
+    if tileset == 10:                              # airship tileset: page $6A stands still, others step by two to $74
+        if base == 0x6A:
+            return [base], 4
+        pages, page = [], base
+        while page not in pages:
+            pages.append(page)
+            page = 0x70 if page + 2 == 0x76 else page + 2
+        return pages, 4
+    return regular, 8
+
+
+def terrain_layer(checker, worker, level: dict, level_name: str, seed: bytes, make_game):
+    """What the panorama draws behind the sprites: (level with the loader's grid, CHR pages, the animated page numbers it
+    cycles with the frames each stays, palette override or None). terrain_check.py compares exactly this with the emulator."""
+    grid = lb.run_loader(worker.rom.prg, worker.assembly, level["prg_offset"], level["tileset"],
+                         max((level["world"] or 1) - 1, 0), seed)["grid"]
+    shown = dict(level, grid=grid)
+    pages0 = checker.renderer.pages(shown, level["tileset"])
+    offsets = worker.assembly.label_offsets
+    table = offsets["PlantInfest_PatTablePerACnt"]
+    anim, ticks = animation_pages(level["tileset"], pages0[2], [worker.rom.prg[offsets["PT2_Anim"] + i] for i in range(4)],
+                                  list(worker.rom.prg[table:table + 27]))
+    # The level decoder's static palette table is only verified for World 1-1; for any other level the background
+    # colours are the ones the game's own Setup_PalData produced.
+    palette = list(make_game().palette[:16]) if level_name != w11.LEVEL else None
+    return shown, pages0, (anim, ticks), palette
+
+
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
         rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0, loops: Path | None = None) -> dict:
     for target in (output, report):
@@ -183,25 +219,17 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
-        grid = lb.run_loader(worker.rom.prg, worker.assembly, level["prg_offset"], level["tileset"],
-                             max((level["world"] or 1) - 1, 0), seed)["grid"]
-        shown = dict(level, grid=grid)
-        pages0 = checker.renderer.pages(shown, level["tileset"])
-        anim = [worker.rom.prg[worker.assembly.label_offsets["PT2_Anim"] + i] for i in range(4)]
+        shown, pages0, (anim, ticks), override = terrain_layer(checker, worker, level, level_name, seed, make_game)
         cache: dict = {}
-        # The level decoder's static palette table is only verified for World 1-1; for any other level the background
-        # colours are the ones the game's own Setup_PalData produced.
-        use_game_palette = level_name != w11.LEVEL
-        game_palette = list(make_game().palette[:16])
 
         def terrain(bank1: int):
             if bank1 not in cache:
                 cache[bank1] = checker.renderer.image(
                     shown, level["tileset"], (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1),
-                    game_palette if use_game_palette else None).convert("RGBA")
+                    override).convert("RGBA")
             return cache[bank1]
 
-        size = terrain(anim[0]).size
+        size = terrain(anim[0]).size      # every page gives the same size
         cy = min(239, size[1] - pb.VIEW_H)
         palette = make_game().palette
         quant = Image.new("P", (1, 1))
@@ -284,7 +312,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             pb.draw_poof(image, poof_poses[g], x, y, rgb)
 
         def render(g: int) -> Image.Image:
-            image = terrain(anim[(g >> 3) & 3]).copy()
+            image = terrain(anim[(g // ticks) % len(anim)]).copy()
             for inst in lives:
                 frames, n = inst["frames"], len(inst["frames"])
                 if inst["id"] == card_id:                      # a roulette card: its own loop, no respawn needed
@@ -340,6 +368,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                        "colours from Setup_PalData"},
             "camera_speed": "0.5 px per frame, Mario parked at the screen's left edge",
             "decoded_entries": len(entries), "entries_with_an_instance": len(found),
+            "entries_unreachable_by_spawn_walk": [f"{n} {entries[n]['name']}"
+                                                  for n in object_spawn.unreachable(entries, bool(level["vertical"]))],
             "entries_beyond_level_width": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if entries[n]["x"] * 16 >= width],
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],

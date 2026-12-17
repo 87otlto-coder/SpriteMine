@@ -349,6 +349,32 @@ if os.getenv("SM_OBJLOG") then
     end, emu.eventType.endFrame)
 end
 
+-- SM_HOLD="x,y": keep Mario still at that pixel from the load until the drag starts. Rooms entered this way can drop him
+-- into lava before frame 90, and a dead Mario never moves the camera. Position writes only.
+local hold_x, hold_y = (os.getenv("SM_HOLD") or ""):match("^(%d+),(%d+)$")
+if hold_x then
+    emu.addEventCallback(function()
+        if not hooked or frame >= hooked + 90 then return end
+        local x, y = tonumber(hold_x), tonumber(hold_y)
+        write(0x90, x); write(0x75, x >> 8); write(0xA2, y); write(0x87, y >> 8)
+        write(0xBD, 0); write(0xCF, 0)
+    end, emu.eventType.startFrame)
+end
+
+-- Optional watch log (SM_WATCH="addr,addr,..."): those bytes at the end of every frame from the level load.
+local watch_log, watched = nil, {}
+for address in (os.getenv("SM_WATCH") or ""):gmatch("%d+") do watched[#watched + 1] = tonumber(address) end
+if #watched > 0 then
+    watch_log = assert(io.open(dir .. "/watch.csv", "wb"))
+    watch_log:write("frame," .. table.concat(watched, ",") .. "\n")
+    emu.addEventCallback(function()
+        if not hooked then return end
+        local row = { frame }
+        for _, address in ipairs(watched) do row[#row + 1] = read(address) end
+        watch_log:write(table.concat(row, ","), "\n")
+    end, emu.eventType.endFrame)
+end
+
 -- Optional RAM log (SM_RAMLOG=1): the 2 KiB of CPU RAM at the end of every frame from the level load, so
 -- that one frame of the game's own object code can be rerun from any recorded state.
 if os.getenv("SM_RAMLOG") then
@@ -378,6 +404,7 @@ local function finish(reason)
     index:close()
     if tile_log then tile_log:close() end
     if object_log then object_log:close() end
+    if watch_log then watch_log:close() end
     if ram_log then ram_log:close() end
     if sprite_log then sprite_log:close() end
     if slot_log then slot_log:close() end

@@ -30,6 +30,8 @@ import sprite_run  # noqa: E402
 from spritemine import inventory  # noqa: E402
 
 SPEED = 2                  # pixels a frame: columns are 16 px, so the game looks at every column
+HOLD = "32,200"            # where Mario waits at load in further runs when the camera stopped short (see run)
+HIGH = 200                 # the one height of the last of those runs, above the lava
 
 
 def waypoints(objects: list, width: int, height: int, vertical: bool) -> list[tuple[int, int]]:
@@ -56,6 +58,11 @@ def camera_reach(rows: list, cameras: list, vertical: bool) -> int:
     were never looked at; the first rows of a log, before the level is loaded, hold junk (Mario at 8192) and are skipped."""
     seen = [cy if vertical else cx for cx, cy, mario_x in cameras if mario_x < 8000]
     return (max(seen) if seen else 0) + (240 if vertical else 256)
+
+
+def vertical_or_done(cameras: list, width: int, vertical: bool) -> bool:
+    """Whether a sideways level's camera got to the last screen (vertical levels are not retried)."""
+    return vertical or camera_reach([], cameras, False) >= width - 16
 
 
 def reach_for(name: str) -> tuple[int, int]:
@@ -96,13 +103,27 @@ def run(worker, level_json: Path, scratch: Path) -> dict:
                     SM_PATH=";".join(f"{x},{y}" for x, y in waypoints(objects, width, height, level["vertical"])))
     folder = scratch / level["name"]
     native_check.capture(worker.exe, scratch / "replay.nes", folder, settings)
+    # A room loaded this way can drop Mario into lava before the drag starts or during it; a dead Mario moves no camera
+    # (this, not a scroll lock, is what stopped 5-2's alternate room). If the camera fell short, run again holding him
+    # still first, then also dragging him above the lava, and keep the run that got furthest.
+    held = ""
+    if not vertical_or_done(read_cameras(folder / "objects.csv"), width, level["vertical"]):
+        high = ";".join(f"{x},{min(y, HIGH)}" for x, y in waypoints(objects, width, height, False))
+        for label, extra in (("held", {"SM_HOLD": HOLD}), ("held_high", {"SM_HOLD": HOLD, "SM_PATH": high})):
+            again = scratch / f"{level['name']}-{label}"
+            native_check.capture(worker.exe, scratch / "replay.nes", again, dict(settings, **extra))
+            if camera_reach([], read_cameras(again / "objects.csv"), False) > camera_reach([], read_cameras(folder / "objects.csv"), False):
+                shutil.copy(again / "objects.csv", folder / "objects.csv")
+                held = label
+            if vertical_or_done(read_cameras(folder / "objects.csv"), width, False):
+                break
     rows = read_log(folder / "objects.csv")
     found = {n: appeared(rows, e, reach_for(e["name"])) for n, e in enumerate(objects)}
     far = camera_reach(rows, read_cameras(folder / "objects.csv"), level["vertical"])
     axis = "y" if level["vertical"] else "x"
     unreached = [n for n, v in found.items() if v is None and objects[n][axis] * 16 > far]
     return {"level": level["name"], "camera_reached": far,
-            "not_reached": [f"{n} {objects[n]['name']}" for n in unreached], "entries": len(objects), "frames_logged": len(rows),
+            "not_reached": [f"{n} {objects[n]['name']}" for n in unreached], "entries": len(objects), "frames_logged": len(rows), "retry_used": held,
             "appeared": sum(v is not None for v in found.values()),
             "not_seen": [f"{n} {objects[n]['name']}" for n, v in found.items() if v is None and n not in unreached]}
 

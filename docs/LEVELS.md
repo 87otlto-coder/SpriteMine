@@ -72,7 +72,9 @@ python tools\m4_levels\native_check.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros.
 ```
 
 `--mesen` needs a `settings.json` beside `Mesen.exe` with script file access allowed. Use
-`--only W101L W703L` to check named levels and `--jobs` to set how many emulators run at once.
+`--only W101L W703L` to check named levels and `--jobs` to set how many emulators run at once. Some rooms drop Mario into lava
+on load or during the drag, and a dead Mario moves no camera, so only the first screen is seen. `--hold 32,300` keeps him still
+until the drag starts and `--height 200` drags sideways levels at one height above the lava (both are position writes only).
 
 ## Measured result, 2026-12-14
 
@@ -107,6 +109,9 @@ a wrong map:
 
 ## Not verified or not covered
 
+The cell counts below are those of the 2026-12-14 run. Reruns of the rooms that had stayed on one screen are counted in the
+terrain check further down.
+
 - 17% of map cells were never in a compared frame. In locked rooms and short areas the scripted
   sweep leaves the level early; 30 maps are less than half covered. 449 frames taken after the
   game had moved to another area, and 109 with the camera outside the map, were not used.
@@ -114,6 +119,54 @@ a wrong map:
 - Among the 40 other blocks are hammer brother arenas, two-player arenas and bonus layouts, which
   are loaded by paths this tool does not follow yet. The rest are mostly labelled unused.
 - Sprites, effects drawn at run time and map changes made during play are not reconstructed.
+
+## Terrain check of the enemy panoramas (`tools/m5_objects/terrain_check.py`)
+
+`native_check.py` verifies the decoded maps. The enemy panoramas draw their own terrain layer (palette from the game's
+`Setup_PalData`, the level's CHR pages, the animated block pages, a zero random seed), so it is checked on its own: the tool
+builds exactly that layer (`asset_enemies.terrain_layer`) and compares it with the frames of a `native_check.py` run, with
+sprites masked out. No emulator is started by this step.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+$fixture = "F:\Dev\ROMMAGE\FIXTURE\SMB3"
+python tools\m5_objects\terrain_check.py "F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip" <level_build output folder>\levels <native_check capture folder> "F:\Dev\ROMMAGE\REPORTS\SMB3\Terrain-$stamp" --also <rerun capture folders> --rgb-profile "$fixture\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin" --fetch-reference
+```
+
+Expected: `terrain_check.json` and `terrain_check.md` in the report folder, one row per level with objects. `--also` is
+optional; a level takes its capture from the last folder that has it.
+
+**Pass rule.** A level's terrain is validated (`passed`) when every compared pixel is equal (playfield, screen columns 16 to
+239, sprites excluded, in every usable frame), every tile-memory difference from the zero-seed map is between two
+random-decoration values, and at least half of its cells appeared in a compared frame. With less than half seen it is
+`passed_partly_seen` and only the seen part is validated.
+
+**Result, 2026-12-17** (202 levels with objects; captures: the full run of 2026-12-14 plus reruns with `--hold` and `--height`
+for the rooms that had stayed on one screen):
+
+| World | Levels | Passed | Passed, partly seen |
+|---|---|---|---|
+| 1 | 20 | 19 | 1 |
+| 2 | 20 | 19 | 1 |
+| 3 | 35 | 34 | 1 |
+| 4 | 21 | 20 | 1 |
+| 5 | 29 | 27 | 2 |
+| 6 | 29 | 28 | 1 |
+| 7 | 28 | 27 | 1 |
+| 8 | 20 | 17 | 3 |
+| Total | 202 | 191 | 11 |
+
+322,081,293 of 322,081,293 compared pixels are equal. 442,304 of 495,216 map cells (89%) were seen; 324 cells hold a
+different random decoration and were left out of the pixel comparison. No level failed. The 11 partly seen are the seven
+airship intro maps (only the first screen is shown before the game moves on), 5F2 and the three 8H levels (lava rooms, about
+43% seen). Not covered: the panorama's sprites and loop, a running P-switch, and palettes that change during play.
+
+**Bug found and fixed.** The panoramas animated every level with the regular `PT2_Anim` pages. The game does not: airship
+tileset levels keep page `$6A` still (or step two pages at a time up to `$74`), World 7 plant levels have their own table and
+toad houses do not animate. The first run of the check showed 98.75% on `W1AirshipL` for this reason.
+`asset_enemies.animation_pages` now follows the game's code. Panoramas of those levels built before 2026-12-17 show wrong
+animated tiles and should be rebuilt.
 
 ## Objects in World 1-1 (`tools/m5_objects/world11_objects.py`)
 
@@ -461,7 +514,7 @@ decoder's static table (which is only verified for World 1-1; it shows the same 
 four emulator screens of a scripted Mario drag through the level (not part of the panorama, private): 98.3% and 98.2% of the
 playfield pixels equal on the two screens with little Mario, water and coin overlap, 89.1% and 75.0% on the two with water,
 coins and Mario in view (those pixels are not separated from sprites). Terrain is therefore plausible but not yet verified
-tile by tile for this level.
+tile by tile for this level. (Superseded: the terrain check above passes for 1-5.)
 
 **Castle, World 1 fortress (`W10FL`, tileset 2), tried for comparison.** All 12 entries spawn (7 Podoboos, 3 Roto-Discs,
 a Dry Bones and the Boom-Boom boss). The first version missed the three Roto-Discs: the object is the disc, which starts up
@@ -515,7 +568,7 @@ the approved castle GIF frame for frame (compared by hash). Tested by `tests/tes
 phase settings were run once on the castle and looked as expected in stills.
 
 **Coverage of the World 1 levels (enemy-only build, no reference video).** Terrain colours are the game's `Setup_PalData`.
-Terrain was compared with the emulator only for 1-5 (98%). The others were looked at, not compared.
+Terrain is checked by the terrain check above.
 
 | Level | Entries | Spawned | Not spawned, and why |
 |---|---|---|---|
@@ -541,27 +594,25 @@ generators are not shown.
 
 Run with `tools/m5_objects/enemy_batch.py`, which runs `asset_enemies.py` for every decoded level that has objects. 181 levels
 ran without an error (one name, W504_EndL, is shared by two levels, and the tool picks by name, so only one of them is run).
-Terrain colours are the game's own; terrain was compared with the emulator only for 1-5, so for these levels it is looked at, not
-verified. Mario, enemy-made objects and generators are not shown.
+Terrain colours are the game's own; terrain is checked by the terrain check above. Mario, enemy-made objects and generators are not shown.
 
-| World | Levels run | Entries | Spawned | Not enemies | Beyond level width | Unexplained |
-|---|---|---|---|---|---|---|
-| 1 | 20 | 148 | 119 | 29 | 0 | 0 |
-| 2 | 20 | 154 | 128 | 26 | 0 | 0 |
-| 3 | 35 | 223 | 183 | 40 | 0 | 0 |
-| 4 | 20 | 182 | 157 | 24 | 0 | 1 |
-| 5 | 29 | 250 | 215 | 34 | 1 | 0 |
-| 6 | 29 | 235 | 223 | 12 | 0 | 0 |
-| 7 | 28 | 249 | 216 | 19 | 13 | 1 |
-| 8 | 20 | 266 | 163 | 103 | 0 | 0 |
-| Total (1 to 8) | 201 | 1707 | 1404 | 287 | 14 | 2 |
+| World | Levels run | Entries | Spawned | Not enemies | Beyond level width | Out of list order | Unexplained |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 148 | 119 | 29 | 0 | 0 | 0 |
+| 2 | 20 | 154 | 128 | 26 | 0 | 0 | 0 |
+| 3 | 35 | 223 | 183 | 40 | 0 | 0 | 0 |
+| 4 | 20 | 182 | 157 | 24 | 0 | 1 | 0 |
+| 5 | 29 | 250 | 215 | 34 | 1 | 0 | 0 |
+| 6 | 29 | 235 | 223 | 12 | 0 | 0 | 0 |
+| 7 | 28 | 249 | 217 | 19 | 13 | 0 | 0 |
+| 8 | 20 | 266 | 163 | 103 | 0 | 0 | 0 |
+| Total (1 to 8) | 201 | 1707 | 1405 | 287 | 14 | 1 | 0 |
 
-This table replaces the earlier World 1 table above. Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench
+Rebuilt 2026-12-17. This table replaces the earlier World 1 table above. Columns: "not enemies" are generators (cannons, Bullet Bills, Rocky Wrench
 holes, Cheep swarm events), controllers (auto-scroll, pipe-way, bonus) and scene objects (treasure boxes, Toad and the King).
 "Beyond level width" are entries placed past the level's last screen (the end cards of 5-7, 7-7 and 7-9, and 7-7's
 Paragoombas): the game spawns by scrolling and the camera cannot scroll that far, according to the decoded level width (not
-an emulator test). "Unexplained" are two entries in vertical levels: a sideways piranha in the 4-F2 bonus room and a red
-troopa at the end of the 7-1 maze.
+an emulator test). "Out of list order" is the 4-F2 sideways piranha, which the game never spawns (below). No entry is left unexplained.
 
 Fixes made while diagnosing: dual Roto-Discs failed to match because the matching radius covered only the single-disc kinds;
 Boom-Boom is not spawned at its decoded y (4-F2: decoded 624, spawned at 368), so a boss is matched by its column; vertical
@@ -576,12 +627,33 @@ The spawned entries have only been counted, not watched.
 
 `tools/m5_objects/star_bot.py` loads a level in MesenCE, drags Mario through every entry with the star timer held (so the
 game's own star contact kills what he touches and frees slots) and records which entries appear. It was run on the 14 levels
-that had unexplained misses before the "alone" retrace. Of those 29 previously unexplained entries, 20 appeared in the game,
-including the 7-1 red troopa that the rebuild still misses. 4 could not be tested (the camera never leaves the first screen
-in 5-2's alternate room, W5F2_AltL). 5 did not appear: a flipped red piranha in W606_UnderL, a Podoboo in W8H2L, the
-sideways piranha in the 4-F2 bonus room (also missed by the rebuild), and two Cheep swarm triggers (events, not objects).
-The 5-7 end card was not seen either, as expected for a card past the level width. So the retrace with other objects removed
-agrees with the game: those enemies do appear once earlier ones are gone.
-Limits: Mario is moved by position writes, not played; autoscroll is off; hazards a star cannot kill keep their slots; some
-rooms lock the camera (W5F2_AltL, the far end of W80F_AltL), so their later entries are not tested and are reported as
-`not_reached`. The camera reach was computed for the recorded runs after the fact.
+that had unexplained misses before the "alone" retrace. Of those 29 previously unexplained entries, 20 appeared in the game.
+The 5-7 end card was not seen, as expected for a card past the level width. So the retrace with other objects removed agrees
+with the game: those enemies do appear once earlier ones are gone.
+
+**Rooms that were wrongly called "camera locked" (2026-12-17).** In 5-2's alternate room (`W5F2_AltL`) and at the far end of
+`W80F_AltL` the camera had stopped, and their later entries were reported as untested. The cause was not a scroll lock: Mario
+had died (loaded this way he falls into lava in 5-2; in 8-F he dies during the drag), and a dead Mario moves no camera. Watched
+in the emulator: `Player_IsDying` is set and `LevelJctBQ_Flag` (the game's sideways lock) and `Level_AScrlConfig` stay 0. The
+bot now reruns a room whose camera stopped short, first holding Mario still on load and then also dragging him above the lava.
+Result: the camera reaches the end of both rooms, 25 of 26 entries appear in `W5F2_AltL` (the one not seen is a Podoboo, 10 or
+11 between runs, and Podoboos keep their slots) and all 22 in `W80F_AltL`. This holds for a Mario who is held and flown by
+position writes, not for play.
+
+Limits: Mario is moved by position writes, not played; autoscroll is off; hazards a star cannot kill keep their slots. Not
+seen in the earlier run and not retested: a flipped red piranha in `W606_UnderL`, a Podoboo in `W8H2L` and two Cheep swarm
+triggers (events, not objects).
+
+### The last two unexplained entries (2026-12-17)
+
+**7-1 maze, the red troopa at the end (rebuild bug, fixed).** The rebuild told the game's spawn routine that a vertical level
+was scrolling up while its camera moved down. In vertical levels `Scroll_LastDir` is 1 for down and 0 for up (prg008), the
+reverse of what the rebuild wrote, so the game looked for objects above the screen. With the direction corrected the troopa
+spawns (without the fix it does not). Sideways levels are unchanged.
+
+**4-F2 bonus room, the sideways piranha (the game never spawns it).** The list has its entries on rows 13, 46, 55 and 47. On
+entering an area the game indexes the list by screen (row / 16) assuming it is in screen order (prg005, `PRG005_BEB6`), and
+each spawn walk stops at the first entry of another screen. Row 47 is on screen 2 but sits after a screen 3 entry, so no walk
+reaches it. The game's own index table, read from the emulator, is the same as the one `spritemine.object_spawn` computes.
+Across all levels only one other entry is out of order this way (an auto-scroll controller in `W306L`). The star bot did not
+see the piranha either. Summaries now list such entries as `entries_unreachable_by_spawn_walk`.

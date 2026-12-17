@@ -89,7 +89,7 @@ def capture(exe: Path, rom: Path, folder: Path, settings: dict) -> None:
 
 
 def compare_frames(variants: list[Image.Image], folder: Path, initial: list, read_grid,
-                   vertical: bool = False) -> dict:
+                   vertical: bool = False, exclude: frozenset = frozenset()) -> dict:
     """Compare every usable capture of one level.
 
     Each capture carries the tile memory of that moment. Cells the player has since changed are
@@ -126,7 +126,7 @@ def compare_frames(variants: list[Image.Image], folder: Path, initial: list, rea
             pinned = PARTITION if int(row["raster"]) == RASTER_PARTITION and not vertical else None
             split_frames += pinned is not None
             result, ox, oy, variant = frame_match.match_near(
-                variants, frame, scroll_x, y, skip_cells=changed, pinned=pinned)
+                variants, frame, scroll_x, y, skip_cells=changed | exclude, pinned=pinned)
             frames += 1
             for key in totals:
                 totals[key] += result[key]
@@ -144,7 +144,8 @@ def compare_frames(variants: list[Image.Image], folder: Path, initial: list, rea
 class Checker:
     """Everything one worker needs to check maps."""
 
-    def __init__(self, rom_path: Path, work: Path, files: dict, exe: Path, rgb_profile: Path):
+    def __init__(self, rom_path: Path, work: Path, files: dict, exe: Path, rgb_profile: Path, hold: str = "", height: int = 0):
+        self.hold, self.height = hold, height
         self.rom = load_rom(rom_path)
         if self.rom.metadata.rom_sha256 != inventory.ROM_SHA256:
             raise ValueError("Unverified ROM: expected SMB3 US PRG1 / Revision A")
@@ -175,6 +176,10 @@ class Checker:
                     "SM_RANDOM": labels["RandomN"], "SM_PSWITCH": labels["Level_PSwitchCnt"],
                     "SM_RASTER": labels["Raster_Effect"], "SM_SPEED": SPEED, "SM_EVERY": EVERY,
                     "SM_PATH": ";".join(f"{x},{y}" for x, y in sweep(columns * 16, rows * 16, level["vertical"]))}
+        if self.height and not level["vertical"]:      # keep the whole drag above the lava
+            settings["SM_PATH"] = ";".join(f"{x},{self.height}" for x, _ in sweep(columns * 16, rows * 16, False))
+        if self.hold:
+            settings["SM_HOLD"] = self.hold
         try:
             capture(self.exe, self.work / "replay.nes", folder, settings)
             memory = (folder / "tile_mem.bin").read_bytes()
@@ -225,7 +230,7 @@ def _one(path: Path) -> dict:
 
 
 def check(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, exe: Path,
-          rgb_profile: Path, only: list[str], jobs: int = 1) -> dict:
+          rgb_profile: Path, only: list[str], jobs: int = 1, hold: str = "", height: int = 0) -> dict:
     for target in (work, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -238,7 +243,7 @@ def check(rom_path: Path, levels: Path, work: Path, report: Path, files: dict, e
     (work / "replay.nes").write_bytes(rom.image)
     results = []
     with ProcessPoolExecutor(max_workers=jobs, initializer=_start,
-                             initargs=(rom_path, work, files, exe, rgb_profile)) as pool:
+                             initargs=(rom_path, work, files, exe, rgb_profile, hold, height)) as pool:
         for entry in pool.map(_one, paths):
             results.append(entry)
             print(json.dumps({k: entry[k] for k in ("map", "error") if k in entry}
@@ -294,6 +299,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--mesen", type=Path, required=True,
                    help="Mesen.exe with a settings.json beside it that allows script file access")
     p.add_argument("--rgb-profile", type=Path, required=True)
+    p.add_argument("--hold", default="", metavar="X,Y",
+                   help="Keep Mario at this pixel until the drag starts, for rooms that drop him into lava on load")
+    p.add_argument("--height", type=int, default=0, metavar="Y",
+                   help="Drag sideways levels at this one height only, for rooms with lava below")
     p.add_argument("--only", nargs="+", default=[], help="Level names to check; default is all")
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2),
                    help="Emulators to run at once")
@@ -304,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = check(a.rom, a.levels, a.work.resolve(), a.report, files, a.mesen.resolve(strict=True),
-                        a.rgb_profile, a.only, a.jobs)
+                        a.rgb_profile, a.only, a.jobs, a.hold, a.height)
     except (OSError, ValueError, RuntimeError, KeyError, zipfile.BadZipFile, tarfile.TarError) as exc:
         print(f"native_check: {exc}", file=sys.stderr)
         return 2
