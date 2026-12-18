@@ -159,6 +159,10 @@ The build now passes them.
 
 ## Creative quality audit (2026-12-18)
 
+### Direct ROM world maps
+
+On SMB3 USA PRG1, `library assemble` and `library build` now add decoded overworld layouts and rendered background maps for all eight worlds automatically. No map package or reference download is needed for this stage. `--rgb-profile` is optional for the map renderer. It supplies an exact RGB24 transfer profile when available; otherwise the renderer uses its built-in approximate NES RGB wheel. See [WORLD_MAPS.md](WORLD_MAPS.md) for the verified scope and animation variants. Package imports can still accompany these entries for validation.
+
 `library audit LIBRARY [--seam-level LEVEL ...]` reads existing catalogue, sprite capture metadata and loop settings without modifying the library. It reports map entries by declared world tag, unverified cut tracks and misaligned measured periods, and exact repeated pose/hold cycles found within a single contiguous observed state. A candidate needs at least three repeats and two distinct pose indices. It is not a named action, proof of movement closure, or a complete animation. The optional seam metric compares the last-to-first changed pixel fraction against internal transitions; it is a triage signal, not a visual acceptance test. The library remains untouched.
 
 The unified `assemble` and `build` commands also accept repeatable `--map-source WORLD=PATH` arguments to import already-existing, user-supplied map render packages (folder or ZIP). Each package must provide `manifest.json` with the matching ROM SHA-256 and a nonempty filename-to-SHA-256 map. Filenames must be flat and safe, and images must be readable PNG or GIF. An optional manifest `world` must agree with the explicit world argument. Duplicate world packages are refused. Use a new output library and retain the original inputs; the original `--map-package` build option remains supported. This does not generate maps or establish native coverage. No additional world map package was present in the inspected workspace.
