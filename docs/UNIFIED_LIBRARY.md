@@ -181,4 +181,15 @@ The two previously inspected levels were remeasured from both the older library 
 
 The wrap is below the largest internal transition in all four GIFs. The current library still needs visual and actor-position closure validation.
 
+The complete scan of all 201 current panorama GIFs found 86 whose wrap changed more pixels than any internal transition (84 with cut tracks and two without). Sixty-one GIFs had a zero-pixel wrap. The median wrap change was 0.4312%, and the largest was 5.5477% at W5T2L (largest internal 5.3379%). The metric measures full-frame pixel changes and provides a shortlist for review. A zero-pixel wrap alone establishes neither actor closure nor consistent timing.
+
+To reproduce the complete scan, pass each catalogue level to the existing optional argument and write the JSON outside the library. The original run is retained privately in `F:\Dev\ROMMAGE\REPORTS\creative-quality-audit-20261218.json`.
+
+```powershell
+$library = 'F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-20261218-010043'
+$catalog = Get-Content -Raw (Join-Path $library 'catalog.json') | ConvertFrom-Json
+$seamArgs = @($catalog.entries | Where-Object kind -eq 'panorama' | ForEach-Object { '--seam-level'; $_.meta.level })
+python -m spritemine.cli library audit $library @seamArgs
+```
+
 The existing private World 1 ZIP also passed the new importer. Running `library assemble --rom` with the original ROM ZIP and `--map-source` with the World 1 package produced 144 raw CHR entries and six rendered map entries in a new private library. `library verify` checked all 151 files with zero problems, and the ROM ZIP SHA-256 was unchanged. Package imports remain optional and their map entries have explicit import provenance.
