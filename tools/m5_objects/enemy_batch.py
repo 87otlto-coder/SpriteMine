@@ -87,7 +87,9 @@ def main(argv=None) -> int:
             err = "" if r.returncode == 0 else (r.stderr.strip().splitlines() or ["failed"])[-1][:200]
         except subprocess.TimeoutExpired:
             err = "timeout 900 s"
-        status.append({"world": w, "level": name, "error": err, "seconds": round(time.time() - t)})
+        result = {"world": w, "level": name, "error": err, "seconds": round(time.time() - t)}
+        status.append(result)
+        print(json.dumps(result), flush=True)
 
     with ThreadPoolExecutor(a.jobs) as ex:
         list(ex.map(run, names))
