@@ -8,7 +8,7 @@
 
 ## Creative quality (2026-12-18, feature branch)
 
-ROM-only library preparation now discovers the installed emulator and audio library, derives the validated RGB profile, acquires the pinned reference, and captures a fresh World 1-1 graphics frame. A local fresh capture produced all 201 legacy stage image/GIF assets byte-for-byte. The full fresh build and complete Creative Loop audit are measured separately.
+ROM-only library preparation now discovers the installed emulator and audio library, derives the validated RGB profile, acquires the pinned reference, and captures a fresh World 1-1 graphics frame. A clean full build completed all stages, and the final assembly from its own generated intermediates verified 1,313 catalogue entries and 2,007 files with no missing stages or verification problems. All previous catalogue IDs are retained, and the 201 Creative Loop panoramas passed the complete closure and seam audit. See [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md) and [CREATIVE_LOOP.md](CREATIVE_LOOP.md).
 
 The direct world-map stage now decodes and renders all eight original overworld backgrounds from the verified ROM. See [WORLD_MAPS.md](WORLD_MAPS.md) for byte comparison, package parity, and the remaining native screenshot and runtime-state validation.
 

@@ -1,8 +1,10 @@
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from spritemine import world_maps as maps
+from spritemine.unified.catalog import Builder
 
 
 def synthetic_prg():
@@ -45,3 +47,17 @@ def test_bad_layout_and_wrong_world_refused():
         maps.decode_map(prg, 1)
     with pytest.raises(ValueError, match='world from 1 through 8'):
         maps.decode_map(prg, 9)
+
+
+def test_world1_historical_exports_preserve_formats_and_ids(tmp_path):
+    b = Builder(tmp_path / 'library', rom_sha256='a'*64)
+    images = [Image.new('RGB', (2, 3), color) for color in ('red', 'blue', 'green', 'yellow')]
+    provenance = {'stage': 'graphics-library', 'source_file': 'ROM PRG/CHR'}
+    maps.ingest_world1_exports(b, images, [300]*4, provenance, ['world 1'])
+    assert len(b.entries) == 6
+    maps.ingest_world1_exports(b, images, [300]*4, provenance, ['world 1'])
+    assert len(b.entries) == 6
+    gif = next(e for e in b.entries if e['id'] == 'map:world1_4x.gif')
+    with Image.open(b.out / gif['files'][0]['path']) as im:
+        assert im.n_frames == 4 and im.size == (8, 12)
+    b.finish()
