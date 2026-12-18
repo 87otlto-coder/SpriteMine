@@ -1,5 +1,7 @@
 # SpriteMine M1 — provisional World 1-1 source compiler (chat prototype)
 
+The unified library build now acquires the required graphics frame and display profile automatically from the ROM and installed MesenCE. See the [unified build instructions](../../docs/UNIFIED_LIBRARY.md) for the current entry point. The standalone commands below remain available for historical comparisons.
+
 This is an original Python implementation of a **partial, read-only** SMB3 USA
 PRG1 World 1-1 construction interpreter. It runs without Work Mode and requires
 the user's original ROM ZIP. **It is not a finished Milestone 1 release.**

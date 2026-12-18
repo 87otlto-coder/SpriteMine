@@ -31,11 +31,12 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--rom", type=Path, required=True)
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--work", type=Path, help="Intermediate folders (default: <out>.work)")
-    b.add_argument("--rgb-profile", type=Path)
-    b.add_argument("--graphics-zip", type=Path, help="Captured same-frame PPU/palette ZIP (frame 450840)")
+    b.add_argument("--rgb-profile", type=Path, help="Optional RGB24 override; defaults to the installed Mesen display profile")
+    b.add_argument("--graphics-zip", type=Path, help="Optional same-frame PPU/palette validation override; normally captured from the ROM")
     b.add_argument("--map-package", type=Path)
-    b.add_argument("--mesen", type=Path, help="Mesen.exe (headless script access enabled)")
-    b.add_argument("--gme", type=Path, help="Game Music Emu shared library")
+    b.add_argument("--mesen", type=Path, help="Optional Mesen.exe location (normally discovered)")
+    b.add_argument("--gme", type=Path, help="Optional Game Music Emu shared library location (normally discovered)")
+    b.add_argument('--reference-dir', type=Path, help='Optional pinned reference cache; normally acquired automatically')
     b.add_argument("--worlds", type=int, nargs="+", default=list(range(1, 9)))
     b.add_argument("--jobs", type=int, default=4)
     b.add_argument('--panorama-mode', choices=('source', 'creative'), default='source')
@@ -88,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
                 reuse[role] = Path(path)
             work = args.work or args.out.with_name(args.out.name + ".work")
             r = pipeline.run({k: getattr(args, k) for k in ("rom", "rgb_profile", "graphics_zip", "map_package", "mesen", "gme",
-                                                            "worlds", "jobs", "panorama_mode")}, args.out, work, reuse=reuse,
+                                                            "worlds", "jobs", "panorama_mode", "reference_dir")}, args.out, work, reuse=reuse,
                              skip=set(args.skip), dry_run=args.dry_run, link=args.link,
                              provided_maps=map_sources.parse_sources(args.map_source))
             if not r.get("dry_run"):

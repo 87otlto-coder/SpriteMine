@@ -33,4 +33,13 @@ Generated four playable GIFs from the verified ROM. All 30 rendered actor states
 
 The prior W5T2L export had a 5.5477% wrap. The authored phase places its current wrap on a lower-change transition; the large internal visual change still exists. First-frame visual samples were inspected locally. The prior World 1-1 Source GIF and the new default Source GIF had identical SHA-256 hashes. The Creative Loop batch, direct and recipe-replay World 1-1 exports also had identical SHA-256 hashes. Unified assembly of that batch verified all 173 files, preserved authored provenance and reported clock closure for all 15 actors. The ROM ZIP SHA-256 was unchanged.
 
-The full 201-panorama Creative Loop export and per-actor visual review remain outstanding. The original Source cut-track measurements remain valid for Source playback.
+### Full 201-panorama validation
+
+The complete independent Creative Loop batch succeeded on all 201 existing panorama levels. `validate_creative.py` decoded all 3,864 GIF frames, checked the total exported durations, infinite repeat flags, per-actor clocks and rendered closure evidence, and verified that every recipe had authored provenance. All 201 passed. The 1,405 rendered actor instances include 195 terrain-aware patrols and 100 respawn lifecycles. Of 1,707 decoded object-list entries, 302 did not spawn an instance (287 existing controller/non-enemy classifications, 13 beyond level width, one blocked, one out-of-order). Twenty-six panoramas have no rendered actors. There were zero unexplained missing entries in the existing batch classification.
+
+No GIF had a wrap transition larger than its largest internal transition (previous Source library: 86). Seventy-one wraps changed zero pixels, the median was 0.1358%, and the largest was 1.5090% (W302L; internal maximum 1.7128%). Last/first/second-frame contact sheets from the ten largest wraps were visually reviewed; expected background animation and authored respawn changes are visible. This establishes the measured wrap conditions across the full baseline library; a complete human review of every actor action throughout every GIF has not been performed. The original Source cut-track measurements remain valid for Source playback.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+python tools\m5_objects\validate_creative.py F:\Dev\ROMMAGE\OUTPUT\SMB3\CreativeLoop-All201-20261218 F:\Dev\ROMMAGE\REPORTS\CreativeLoop-All201-20261218 F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-20261218-010043\catalog.json F:\Dev\ROMMAGE\REPORTS\CreativeLoop-All201-Validation-20261218.json
+```

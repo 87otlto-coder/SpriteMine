@@ -269,6 +269,16 @@ local function block(kind, first, count)
     return table.concat(t)
 end
 
+-- Optional fresh, same-frame graphics sampling for the World 1-1 composition.
+if os.getenv("SM_GRAPHICS") then
+    emu.addEventCallback(function()
+        if not hooked or frame < hooked + 90 or frame >= hooked + 180 then return end
+        local name = string.format("%06d", frame + 1)
+        save(name .. "-start-ppu.bin", block(emu.memType.nesPpuMemory, 0, 0x3000))
+        save(name .. "-start-palette.bin", block(emu.memType.nesPaletteRam, 0, 32))
+    end, emu.eventType.startFrame)
+end
+
 local function screen()
     local pixels, t = emu.getScreenBuffer(), {}
     assert(#pixels == 256 * 240, "Unexpected screen size")

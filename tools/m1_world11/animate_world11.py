@@ -24,7 +24,7 @@ from preview_tiles import ROM_QUADS, ROM_QUAD_SHA, ROM_SHA, decode_native_graphi
 
 PHASE_BANK_BASES = (0x60, 0x62, 0x64, 0x66)
 PHASE_NES_TICKS = 8
-# First output tick is tied to the actual supplied MesenCE frame 450840
+# First output tick uses the same mapping as the approved historical frame
 # (background pages 100/101). Subsequent phases use observed source order.
 START_PAIR = (100, 101)
 GIF_MS_PER_PHASE = 130  # 10ms GIF granularity, versus ~133.1 ms/8 NTSC ticks.
@@ -96,7 +96,7 @@ def build(rom_zip: Path, source_recipe: Path, graphics_zip: Path,
     chr_rom=raw[16+0x40000:16+0x40000+0x20000]
     pages,groups,profile=read_graphics_zip(graphics_zip,rgb_profile,raw)
     if pages!=(8,9,100,101):
-        raise ValueError('Expected synchronized 450840 main-area graphics pages [8,9,100,101]')
+        raise ValueError('Expected synchronized main-area graphics pages [8,9,100,101]')
     existing=json.loads(source_recipe.read_text('utf8'))
     if existing['size']!=[2816,432] or existing['tile_size']!=[16,16] or existing['ticks']!=1:
         raise ValueError('Expected the static 176x27 scene from the source compiler')

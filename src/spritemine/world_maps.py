@@ -7,6 +7,8 @@ import io
 import json
 from pathlib import Path
 
+from PIL import Image
+
 from . import inventory, inventory_decode as dec
 
 
@@ -80,6 +82,29 @@ def render_map(rom, layout: dict, state: int, profile):
                           layout["screens"] * 16, layout["palette_indices"], profile)
 
 
+def ingest_world1_exports(builder, images, durations, provenance, tags):
+    """Keep the historical map package IDs and formats available from ROM frames."""
+    def add(name, frames, format_name, animated=False):
+        ident = 'map:' + name
+        if ident in builder.ids:
+            return
+        buf = io.BytesIO()
+        options = {'save_all': True, 'append_images': frames[1:], 'duration': durations, 'loop': 0} if animated else {}
+        frames[0].save(buf, format=format_name, **options)
+        file = builder.write(buf.getvalue(), 'graphics/map/' + name)
+        title = {'world1_4x.gif': 'World 1 — animated map (4×)',
+                 'world1_native.apng': 'World 1 — animated map (native)'}.get(name, name.replace('_', ' '))
+        builder.add(ident, 'graphics', 'animation' if animated else 'graphic', title, 'rendered', [file],
+                    tags=tags, provenance={**provenance, 'format': format_name},
+                    meta={'world': 1, 'frames': len(frames), 'dimensions': list(frames[0].size)})
+
+    for i, image in enumerate(images):
+        add(f'world1_frame_{i:02}.png', [image], 'PNG')
+    add('world1_native.apng', images, 'PNG', True)
+    scaled = [image.resize((image.width*4, image.height*4), Image.Resampling.NEAREST) for image in images]
+    add('world1_4x.gif', scaled, 'GIF', True)
+
+
 def ingest(builder, rom, rgb_profile: Path | None = None) -> dict:
     if rom.metadata.rom_sha256 != inventory.ROM_SHA256:
         raise ValueError("World map decoding requires verified SMB3 USA PRG1")
@@ -99,18 +124,21 @@ def ingest(builder, rom, rgb_profile: Path | None = None) -> dict:
                     [data], tags=tags, provenance=provenance, meta={"world": world, "screens": layout["screens"]})
         for variant, states in layout["variants"].items():
             images = [render_map(rom, layout, state, profile) for state in states]
+            durations = [round(layout["ticks_per_state"][state] * 1000 / NTSC_HZ) for state in states]
             buf = io.BytesIO()
             images[0].save(buf, format="PNG")
             files = [builder.write(buf.getvalue(), f"{prefix}/{variant}.png")]
             if len(images) > 1:
                 buf = io.BytesIO()
-                durations = [round(layout["ticks_per_state"][state] * 1000 / NTSC_HZ) for state in states]
                 images[0].save(buf, format="PNG", save_all=True, append_images=images[1:], duration=durations, loop=0)
                 files.append(builder.write(buf.getvalue(), f"{prefix}/{variant}.apng"))
+            render_provenance = {**provenance, "palette_profile": profile_source, "palette_sha256": profile_hash,
+                                 "animation_variant": variant, "layers": "background only"}
             builder.add(f"map:rom:world{world}:{variant}", "graphics", "animation" if len(images) > 1 else "graphic",
                         f"World {world} {variant} background", "rendered", files, tags=tags,
-                        provenance={**provenance, "palette_profile": profile_source, "palette_sha256": profile_hash,
-                                    "animation_variant": variant, "layers": "background only"},
+                        provenance=render_provenance,
                         meta={"world": world, "frames": len(images), "dimensions": list(images[0].size)})
+            if world == 1:
+                ingest_world1_exports(builder, images, durations, render_provenance, tags)
             n += 1
     return {"stage": "rom-world-maps", "worlds": 8, "rendered_variants": n, "palette_profile": profile_source}

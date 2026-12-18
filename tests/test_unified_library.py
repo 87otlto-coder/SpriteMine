@@ -209,9 +209,13 @@ def test_build_plan_commands(tmp_path):
     assert plans["audio"].commands[0][-3:] == ["--stems", "overworld", "underground"]   # solo voices, as in docs/audio
 
 
-def test_build_stops_when_input_missing(tmp_path, rom):
-    with pytest.raises(SystemExit, match="rgb-profile"):
-        pipeline.run({"rom": rom}, tmp_path / "o", tmp_path / "w", reuse={}, skip=set(), dry_run=True)
+def test_rom_only_build_plans_generated_inputs(tmp_path, rom, capsys):
+    result = pipeline.run({"rom": rom}, tmp_path / "o", tmp_path / "w", reuse={}, skip=set(), dry_run=True)
+    assert result == {"dry_run": True}
+    output = capsys.readouterr().out
+    assert "capture_graphics.py" in output and "graphics_snapshot.zip" in output
+    assert "rgb_profile.bin" in output and "--reference-dir" in output
+    assert not (tmp_path / "w").exists()
 
 
 def test_build_dry_run_runs_nothing(tmp_path, rom, capsys):

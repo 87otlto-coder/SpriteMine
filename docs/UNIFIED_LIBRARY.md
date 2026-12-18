@@ -121,21 +121,32 @@ Start-Process (Join-Path $out 'index.html')
 Expected: a JSON summary of entry counts per section, `verify` printing `"problems": []`, and the page opening with six tabs.
 Search without the page: `python -m spritemine library search $out goomba --section sprites`.
 
-One command from the ROM ZIP (runs every stage, including MesenCE for sprites; hours):
+One command from the ROM (iNES or ZIP), with no prepared game-data packages. Install the supported MesenCE 2.2.1 executable and Game Music Emu library under `F:\Dev\ROMMAGE\TOOLS` or make them discoverable on PATH. The build derives the validated 2C02 RGB profile from the installed emulator, acquires the pinned and hash-checked reference automatically, and boots the ROM to capture the same-frame PPU/palette pair needed by the legacy World 1-1 composition.
 
 ```powershell
 .\.venv\Scripts\python.exe -m spritemine library build `
   --rom 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' --out $out `
-  --rgb-profile 'F:\Dev\ROMMAGE\FIXTURE\SMB3\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin' `
-  --graphics-zip 'F:\Dev\ROMMAGE\OUTPUT\SMB3\World11M1\World11_Frame450840_Graphics.zip' `
-  --map-package 'F:\Dev\ROMMAGE\FIXTURE\packages\SpriteMine_World1_Map_Animated_Private.zip' `
-  --mesen 'F:\Dev\ROMMAGE\TOOLS\Mesence\Mesen.exe' --gme 'F:\Dev\ROMMAGE\TOOLS\GameMusicEmu\gme.dll' --dry-run
+  --panorama-mode creative
+.\.venv\Scripts\python.exe -m spritemine library verify $out
 ```
 
-`--dry-run` prints the exact stage commands and stops; drop it to run. `--reuse levels=<path> sprites=<path> ...` uses a
+`--dry-run` prints the stage commands without writes or network access. `--panorama-mode` defaults to `source` and accepts `creative` for authored closed loops. `--rgb-profile`, `--graphics-zip`, `--map-package`, `--map-source` and `--reference-dir` are optional validation overrides. `--mesen` and `--gme` optionally locate installed program dependencies. `--reuse levels=<path> sprites=<path> ...` uses a
 finished folder instead of running that stage (roles: `levels` (the `levels` folder), `links`, `sprites`, `graphics`,
 `panoramas`, `panorama_reports`, `audio`); `--skip` leaves a stage out. Intermediate folders go to `<out>.work`.
 A failing stage stops the build before assembling.
+
+The freshly generated graphics capture is accepted only when its physical CHR bytes match the six required ROM pages. The build retains its actual capture frame and file hashes in provenance. On the project PC, a fresh frame at 1013 reproduced all 201 legacy stage image/GIF IDs and SHA-256 hashes exactly. The generated RGB profile also matched the previous independently verified palette profile. The ROM input is read-only; emulator copies, snapshots and other intermediates are private under the build's work directory.
+
+## Verified ROM-only full library (2026-12-18)
+
+Ran `library build --rom <original ROM ZIP> --out <new library> --panorama-mode creative --jobs 6` with no supplied graphics ZIP, RGB profile, map package, capture, reference directory or tool paths. The full build completed every stage. Mesen and GME were discovered from the installed workspace tools. The reference was fetched and verified once, and all game-data intermediates were generated within the build work directory.
+
+- 222 terrain maps, 262 link/special-block entries, 174 sprite catalogue entries, 201 Creative Loop panoramas, 85 audio entries and eight direct overworld maps. All 392 sprite runs completed; the generated sprite catalogue was identical to the previous one and all 9,946,051 compared sprite pixels agreed. All 27 music loop periods were confirmed; the existing `resume` request still emits no signal.
+- The 201 Creative Loop GIFs and editable loop recipes were identical to a separate complete, validated batch. See [CREATIVE_LOOP.md](CREATIVE_LOOP.md).
+- Initial clean assembly had 1,307 entries and 2,001 verified files. A final reassembly using only that same fresh build's intermediates restored the six historical World 1 map IDs and formats from directly decoded frames. All six matched the prior exported pixels and frame timings. All previous 1,295 catalogue IDs are present, plus 18 direct map entries. The other 1,088 original non-panorama, non-package entries retained their file hashes exactly.
+- Final catalogue (`ROMOnly-Full-Verified-20261218`) has 1,313 entries and 2,007 files. `verify` and `validate` returned zero problems, the missing-stage list is empty, all eight worlds are present and `library audit` confirmed all 201 Creative Loop records. The original ROM ZIP SHA-256 was unchanged.
+
+The clean build and final reassembly are private under `F:\Dev\ROMMAGE\OUTPUT\SMB3`. The complete original and current map state, source object coverage and native visual limits remain described in their stage-specific documents.
 
 ## First full build (2026-12-17, project PC, commit b233b2b)
 

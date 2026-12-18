@@ -8,6 +8,8 @@
 
 ## Creative quality (2026-12-18, feature branch)
 
+ROM-only library preparation now discovers the installed emulator and audio library, derives the validated RGB profile, acquires the pinned reference, and captures a fresh World 1-1 graphics frame. A clean full build completed all stages, and the final assembly from its own generated intermediates verified 1,313 catalogue entries and 2,007 files with no missing stages or verification problems. All previous catalogue IDs are retained, and the 201 Creative Loop panoramas passed the complete closure and seam audit. See [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md) and [CREATIVE_LOOP.md](CREATIVE_LOOP.md).
+
 The direct world-map stage now decodes and renders all eight original overworld backgrounds from the verified ROM. See [WORLD_MAPS.md](WORLD_MAPS.md) for byte comparison, package parity, and the remaining native screenshot and runtime-state validation.
 
 The unified library adds a read-only quality audit and optional hash-verified map package imports. Local evidence and the reproduction command are recorded in [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md). The optional [Creative Loop engine](CREATIVE_LOOP.md) adds editable independent authored actor clocks and verifies exact wrap closure. Source panorama cuts and native game-specific spatial closure remain separate open evidence.
