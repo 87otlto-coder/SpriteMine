@@ -15,14 +15,8 @@ from preview_tiles import (render, export_private_scene_bundle,
 
 
 def load_single_rom_zip(path: Path) -> bytes:
-    with zipfile.ZipFile(path) as archive:
-        matches=[item for item in archive.infolist()
-                 if not item.is_dir() and item.filename.lower().endswith('.nes')]
-        if len(matches)!=1:
-            raise ValueError('ZIP must contain exactly one .nes image')
-        if matches[0].file_size>1024*1024:
-            raise ValueError('Unexpected oversized ROM')
-        return archive.read(matches[0])
+    from spritemine.rom import load_rom
+    return load_rom(path).image
 
 
 def build(rom_zip: Path, output: Path, *, ppu: Path|None=None,

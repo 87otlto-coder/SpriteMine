@@ -53,6 +53,7 @@ def main(argv=None) -> int:
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--only", nargs="+", default=[], help="Level names to run; default is every level of the worlds")
     p.add_argument('--mode', choices=('source', 'creative'), default='source')
+    p.add_argument('--reference-dir', type=Path, help='Pinned disassembly source already acquired by the build')
     a = p.parse_args(argv)
     for target in (a.output, a.report):
         if target.exists():
@@ -77,7 +78,8 @@ def main(argv=None) -> int:
         t = time.time()
         cmd = [sys.executable, str(HERE / "asset_enemies.py"), str(a.rom), str(a.levels), str(a.library),
                str(a.output / name), str(a.report / name), "--level", name, "--every", "4",
-               "--rgb-profile", str(a.rgb_profile), "--fetch-reference"]
+               "--rgb-profile", str(a.rgb_profile)]
+        cmd += ['--reference-dir', str(a.reference_dir)] if a.reference_dir else ['--fetch-reference']
         if a.mode == 'creative':
             cmd += ['--mode', 'creative']
         try:

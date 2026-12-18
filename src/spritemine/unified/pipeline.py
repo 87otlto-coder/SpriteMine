@@ -1,7 +1,8 @@
-"""Run the producers in order from one ROM ZIP, then assemble. Each stage is the existing command, unchanged.
+"""Run the producers in order from one ROM, then assemble.
 
 Stages: levels, links, sprites, graphics, panoramas, audio. A stage whose finished folder is passed with --reuse is not run.
-Stages that drive MesenCE (sprites) need --mesen; the audio stage needs --gme. Everything lands under the work folder
+Installed MesenCE and GME are discovered automatically. Graphics snapshots and the RGB profile are produced in the work folder.
+Everything lands under the work folder
 (default <out>.work), the library under <out>. Nothing here touches the ROM.
 """
 from __future__ import annotations
@@ -26,13 +27,16 @@ class Plan:
 def plan(a: dict, work: Path, reuse: dict | None = None) -> list[Plan]:
     """Commands per stage. `a` holds rom, rgb_profile, graphics_zip, mesen, gme, worlds, jobs (strings or Paths)."""
     py = sys.executable
-    rom, rgb = str(a["rom"]), str(a.get("rgb_profile") or "")
+    rom, rgb = str(a["rom"]), str(a.get("rgb_profile") or work / 'rgb_profile.bin')
     w = work
     levels_out, levels_rep = w / "levels", w / "levels_report"
     reuse = reuse or {}
     lv = Path(reuse.get("levels", levels_out / "levels"))
     sprites_out = Path(reuse.get("sprites", w / "sprites"))
-    ref = ["--fetch-reference"]
+    ref = (["--reference-dir", str(a['reference_dir'])] if a.get('reference_dir') else ["--fetch-reference"])
+    graphics_zip = Path(a.get('graphics_zip') or w / 'graphics_snapshot.zip')
+    capture_commands = [] if a.get('graphics_zip') else [[py, str(REPO / 'tools/m1_world11/capture_graphics.py'),
+        rom, str(lv), str(w / 'graphics_capture'), str(graphics_zip), str(a.get('mesen') or 'Mesen.exe'), *ref]]
     plans = [
         Plan("levels", [[py, "-m", "spritemine.level_build", rom, str(levels_out), str(levels_rep), *ref, "--rgb-profile", rgb]],
              {"levels": lv}, ["rgb_profile"]),
@@ -41,14 +45,15 @@ def plan(a: dict, work: Path, reuse: dict | None = None) -> list[Plan]:
         Plan("sprites", [[py, str(REPO / "tools/m4_sprites/sprite_run.py"), rom, str(lv), str(w / "sprites_work"),
                           str(sprites_out), str(w / "sprites_report"), "--mesen", str(a.get("mesen")), "--rgb-profile", rgb,
                           *ref, "--jobs", str(a.get("jobs", 4))]], {"sprites": sprites_out}, ["rgb_profile", "mesen"]),
-        Plan("graphics", [[py, str(REPO / "tools/m1_world11/build_library.py"), rom, str(a.get("graphics_zip")), rgb,
+        Plan("graphics", capture_commands + [[py, str(REPO / "tools/m1_world11/build_library.py"), rom, str(graphics_zip), rgb,
                            str(w / "graphics"), "--work-dir", str(w / "graphics_work"), "--skip-audio",
                            *(["--map-package", str(a["map_package"])] if a.get("map_package") else [])]],
-             {"graphics": w / "graphics"}, ["rgb_profile", "graphics_zip"]),
+             {"graphics": w / "graphics"}, ["rgb_profile"] + ([] if a.get('graphics_zip') else ['mesen'])),
         Plan("panoramas", [[py, str(REPO / "tools/m5_objects/enemy_batch.py"), rom, str(lv), str(sprites_out),
                             str(w / "panoramas"), str(w / "panoramas_report"), "--rgb-profile", rgb,
                             "--worlds", *[str(x) for x in a.get("worlds", range(1, 9))], "--jobs", str(a.get("jobs", 4)),
-                            *(['--mode', 'creative'] if a.get('panorama_mode') == 'creative' else [])]],
+                            *(['--mode', 'creative'] if a.get('panorama_mode') == 'creative' else []),
+                            *(['--reference-dir', str(a['reference_dir'])] if a.get('reference_dir') else [])]],
              {"panoramas": w / "panoramas", "panorama_reports": w / "panoramas_report"}, ["rgb_profile"]),
         Plan("audio", [[py, "-m", "spritemine.audio_catalog", rom, str(w / "audio"), "--gme", str(a.get("gme")),
                         "--stems", "overworld", "underground"],
@@ -61,7 +66,35 @@ def plan(a: dict, work: Path, reuse: dict | None = None) -> list[Plan]:
 
 def run(a: dict, out: Path, work: Path, *, reuse: dict[str, Path], skip: set[str], dry_run: bool, link: bool = False, provided_maps: dict[int, Path] | None = None) -> dict:
     from .assemble import assemble
+    from . import toolchain
+    from .. import inventory
     out, work = Path(out), Path(work)
+    a = dict(a)
+    active = [p for p in plan(a, work, reuse) if p.stage not in skip and not any(r in reuse for r in p.folders)]
+    needs = {n for p in active for n in p.needs}
+    if 'rgb_profile' in needs and not a.get('rgb_profile'):
+        needs.add('mesen')
+    for name, fallback in (('mesen', 'Mesen.exe'), ('gme', 'gme.dll')):
+        if name in needs and not a.get(name):
+            a[name] = fallback if dry_run else toolchain.find_tool(name, REPO.parent.parent)
+    if 'rgb_profile' in needs and not a.get('rgb_profile'):
+        target = work / 'rgb_profile.bin'
+        if not dry_run:
+            profile = toolchain.rgb_profile_from_mesen(Path(a['mesen']))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() and target.read_bytes() != profile:
+                raise ValueError(f'Existing work RGB profile differs: {target}')
+            if not target.exists():
+                target.write_bytes(profile)
+        a['rgb_profile'] = target
+    if any(p.stage in ('levels', 'links', 'sprites', 'graphics', 'panoramas') for p in active):
+        ref_dir = Path(a.get('reference_dir') or work / 'reference')
+        if not dry_run:
+            if not ref_dir.exists():
+                toolchain.acquire_reference(ref_dir)
+            elif inventory.reference_digest(inventory.read_reference_dir(ref_dir)) != inventory.REF_TEXT_SHA256:
+                raise ValueError('Existing work reference digest mismatch')
+        a['reference_dir'] = ref_dir
     folders: dict[str, Path] = {}
     for p in plan(a, work, reuse):
         reused = [r for r in p.folders if r in reuse]

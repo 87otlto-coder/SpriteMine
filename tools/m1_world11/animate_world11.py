@@ -96,7 +96,7 @@ def build(rom_zip: Path, source_recipe: Path, graphics_zip: Path,
     chr_rom=raw[16+0x40000:16+0x40000+0x20000]
     pages,groups,profile=read_graphics_zip(graphics_zip,rgb_profile,raw)
     if pages!=(8,9,100,101):
-        raise ValueError('Expected synchronized 450840 main-area graphics pages [8,9,100,101]')
+        raise ValueError('Expected synchronized main-area graphics pages [8,9,100,101]')
     existing=json.loads(source_recipe.read_text('utf8'))
     if existing['size']!=[2816,432] or existing['tile_size']!=[16,16] or existing['ticks']!=1:
         raise ValueError('Expected the static 176x27 scene from the source compiler')

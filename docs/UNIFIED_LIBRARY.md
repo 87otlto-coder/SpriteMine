@@ -121,21 +121,21 @@ Start-Process (Join-Path $out 'index.html')
 Expected: a JSON summary of entry counts per section, `verify` printing `"problems": []`, and the page opening with six tabs.
 Search without the page: `python -m spritemine library search $out goomba --section sprites`.
 
-One command from the ROM ZIP (runs every stage, including MesenCE for sprites; hours):
+One command from the ROM (iNES or ZIP), with no prepared game-data packages. Install the supported MesenCE 2.2.1 executable and Game Music Emu library under `F:\Dev\ROMMAGE\TOOLS` or make them discoverable on PATH. The build derives the validated 2C02 RGB profile from the installed emulator, acquires the pinned and hash-checked reference automatically, and boots the ROM to capture the same-frame PPU/palette pair needed by the legacy World 1-1 composition.
 
 ```powershell
 .\.venv\Scripts\python.exe -m spritemine library build `
   --rom 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' --out $out `
-  --rgb-profile 'F:\Dev\ROMMAGE\FIXTURE\SMB3\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin' `
-  --graphics-zip 'F:\Dev\ROMMAGE\OUTPUT\SMB3\World11M1\World11_Frame450840_Graphics.zip' `
-  --map-package 'F:\Dev\ROMMAGE\FIXTURE\packages\SpriteMine_World1_Map_Animated_Private.zip' `
-  --mesen 'F:\Dev\ROMMAGE\TOOLS\Mesence\Mesen.exe' --gme 'F:\Dev\ROMMAGE\TOOLS\GameMusicEmu\gme.dll' --dry-run
+  --panorama-mode creative
+.\.venv\Scripts\python.exe -m spritemine library verify $out
 ```
 
-`--dry-run` prints the exact stage commands and stops; drop it to run. `--reuse levels=<path> sprites=<path> ...` uses a
+`--dry-run` prints the stage commands without writes or network access. `--panorama-mode` defaults to `source` and accepts `creative` for authored closed loops. `--rgb-profile`, `--graphics-zip`, `--map-package`, `--map-source` and `--reference-dir` are optional validation overrides. `--mesen` and `--gme` optionally locate installed program dependencies. `--reuse levels=<path> sprites=<path> ...` uses a
 finished folder instead of running that stage (roles: `levels` (the `levels` folder), `links`, `sprites`, `graphics`,
 `panoramas`, `panorama_reports`, `audio`); `--skip` leaves a stage out. Intermediate folders go to `<out>.work`.
 A failing stage stops the build before assembling.
+
+The freshly generated graphics capture is accepted only when its physical CHR bytes match the six required ROM pages. The build retains its actual capture frame and file hashes in provenance. On the project PC, a fresh frame at 1013 reproduced all 201 legacy stage image/GIF IDs and SHA-256 hashes exactly. The generated RGB profile also matched the previous independently verified palette profile. The ROM input is read-only; emulator copies, snapshots and other intermediates are private under the build's work directory.
 
 ## First full build (2026-12-17, project PC, commit b233b2b)
 

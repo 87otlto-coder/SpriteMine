@@ -179,7 +179,7 @@ def build(
                     "right_half_hflip": True,
                     "frame": frame_number,
                     "source_class": "decoded",
-                    "pixel_reference": "original_CHR_ROM_1k_page_4_matches_450840_PPU",
+                    "pixel_reference": "original CHR-ROM 1 KiB page 4 matches the supplied same-frame PPU",
                 },
             }
             tracks.append({"asset": name, "ticks": 1})
