@@ -6,6 +6,10 @@
 
 **Updated: 2026-11-22 — owner-approved creative production realignment.** GitHub is authoritative. This file distinguishes merged code, unmerged evidence and actual creative outputs.
 
+## Animation QA follow-up (M4; private validation pending)
+
+The read-only `spritemine.animation_audit` command measures known-pose vs listed and export-backed sequence coverage, exported GIF/APNG timing, visual seam candidates and declared panorama loop alignment. See [ANIMATION_QA.md](ANIMATION_QA.md) for the private before/after check. It is separate from the active animation export fixes in PR #75; no existing loop settings or assets are modified. Synthetic tests cover the report and timing/seam checks; the full-size owner library has not yet been audited.
+
 ## Status as of 2026-12-17 (M4 headless coverage, all merged to `main`)
 
 Numbers below come from the merged PR descriptions and the docs linked in each row; emulator results were produced on the project PC (MesenCE 2.2.1) and are private. Nothing here claims complete coverage.
