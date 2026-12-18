@@ -104,6 +104,8 @@ def audit(library: Path, seam_levels: list[str] | None = None) -> dict:
                     raise ValueError('Missing creative scene duration')
                 creative_loop.scene_period(actors, rec['background_period'], rec['export_step'], length)
                 phase = rec.get('scene_phase', 0)
+                if type(phase) is not int or not 0 <= phase < length or phase % rec['export_step']:
+                    raise ValueError('Creative scene phase is outside its export samples')
                 closed = all(creative_loop.actor_state(actor, phase) == creative_loop.actor_state(actor, phase + length)
                              for actor in actors)
                 creative.append({'level': level, 'actors': len(actors), 'clock_closure': closed})

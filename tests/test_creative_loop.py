@@ -55,6 +55,8 @@ def test_respawn_with_and_without_puff_uses_own_lifecycle():
     b = actor([[0, 0], [1, 0], [2, 0]], [1, 2], active=2, respawn=True)
     assert actor_state(b, 2)['position'] == (16, 32)
     assert actor_state(b, 2)['puff'] is None
+    a['motion']['phase'] = 1
+    assert actor_state(a, 0)['position'] == actor_state(a, 1)['position'] == (17, 32)
 
 
 def test_palindrome_has_contiguous_wrap():

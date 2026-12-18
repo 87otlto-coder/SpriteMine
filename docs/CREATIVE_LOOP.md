@@ -19,3 +19,18 @@ python tools\m5_objects\asset_enemies.py 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bro
 ```
 
 Pass `--loops` with the generated, edited level JSON and a new output/report directory to rerender. The batch renderer accepts `--mode creative` and unified `library build` accepts `--panorama-mode creative`. A unified library built from the creative stage retains the complete recipe in `loops.json`, labels its panorama `composed` and records authored movement in provenance. `library audit` distinguishes exact creative clock closure from unresolved source cut tracks. Visual acceptance continues to require reviewing the rendered animation, including intentional lifecycle changes.
+
+## Private local validation (2026-12-18)
+
+Generated four playable GIFs from the verified ROM. All 30 rendered actor states and the complete rendered frame matched exactly at the chosen export phase and one full scene period later. World 1-1 included seven terrain-aware patrols and three respawn lifecycles. The measured GIF wrap transition was below the largest internal transition in every sample.
+
+| Level | Actors | Scene ticks | Wrap changed pixels | Largest internal change |
+| --- | ---: | ---: | ---: | ---: |
+| W101L | 15 | 128 | 0.4669% | 0.6371% |
+| W7I1L | 7 | 1,664 | 0.2473% | 0.5642% |
+| W7I2L | 6 | 1,664 | 0.5213% | 0.7636% |
+| W5T2L | 2 | 64 | 0.1661% | 5.5351% |
+
+The prior W5T2L export had a 5.5477% wrap. The authored phase places its current wrap on a lower-change transition; the large internal visual change still exists. First-frame visual samples were inspected locally. The prior World 1-1 Source GIF and the new default Source GIF had identical SHA-256 hashes. The Creative Loop batch, direct and recipe-replay World 1-1 exports also had identical SHA-256 hashes. Unified assembly of that batch verified all 173 files, preserved authored provenance and reported clock closure for all 15 actors. The ROM ZIP SHA-256 was unchanged.
+
+The full 201-panorama Creative Loop export and per-actor visual review remain outstanding. The original Source cut-track measurements remain valid for Source playback.

@@ -105,7 +105,8 @@ def actor_state(actor: dict, tick: int) -> dict:
         direction = following - offset[0] or offset[0] - preceding
         result['flip'] = bool(direction and direction * motion.get('source_direction', 1) < 0)
     if local < puff:
-        result.update(position=(x, y), visible=False, puff=local)
+        start = motion['offsets'][motion.get('phase', 0) % movement]
+        result.update(position=(x + start[0], y + start[1]), visible=False, puff=local)
     elif life_tick >= active:
         result['visible'] = False
         if life_tick < active + puff:
