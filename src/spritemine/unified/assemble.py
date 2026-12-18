@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from .. import inventory, world_maps
 from ..rom import load_rom
 from . import ingest, map_sources
 from .catalog import Builder
@@ -20,10 +21,11 @@ def git_commit() -> str | None:
 
 def assemble(rom: Path, out: Path, *, graphics: Path | None = None, levels: Path | None = None,
              panoramas: Path | None = None, panorama_reports: Path | None = None, sprites: Path | None = None,
-             links: Path | None = None, audio: Path | None = None, link: bool = False, provided_maps: dict[int, Path] | None = None) -> dict:
+             links: Path | None = None, audio: Path | None = None, link: bool = False,
+             provided_maps: dict[int, Path] | None = None, rgb_profile: Path | None = None) -> dict:
     """Write a new library to `out`. Stage folders that are not given are listed under `missing`; nothing is invented."""
-    sha = load_rom(rom).metadata.rom_sha256
-    b = Builder(out, rom_sha256=sha, tool_commit=git_commit(), link=link)
+    source = load_rom(rom)
+    b = Builder(out, rom_sha256=source.metadata.rom_sha256, tool_commit=git_commit(), link=link)
     missing = []
     b.sources.append(ingest.ingest_chr(b, rom))
     plan = (("graphics library (World 1-1 stage graphics, map package)", graphics, lambda: ingest.ingest_graphics_library(b, graphics)),
@@ -41,4 +43,6 @@ def assemble(rom: Path, out: Path, *, graphics: Path | None = None, levels: Path
         missing.append("enemy panoramas: no report folder given, so no loop settings or per-level counts")
     for world, package in sorted((provided_maps or {}).items()):
         b.sources.append(map_sources.ingest(b, world, package))
+    if source.metadata.rom_sha256 == inventory.ROM_SHA256:
+        b.sources.append(world_maps.ingest(b, source, rgb_profile))
     return b.finish({"missing": missing})

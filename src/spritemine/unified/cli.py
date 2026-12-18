@@ -16,6 +16,7 @@ def main(argv: list[str] | None = None) -> int:
 
     a = sub.add_parser("assemble", help="Assemble stage output folders that already exist into one library")
     a.add_argument("--rom", type=Path, required=True)
+    a.add_argument("--rgb-profile", type=Path, help="Optional RGB24 profile for direct ROM world map rendering")
     a.add_argument("--out", type=Path, required=True, help="New library folder (must be empty or missing)")
     a.add_argument("--graphics", type=Path, help="Folder from tools/m1_world11/build_library.py")
     a.add_argument("--sprites", type=Path, help="Folder from tools/m4_sprites/sprite_run.py (catalogue.json)")
@@ -73,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "assemble":
             r = assemble(args.rom, args.out, graphics=args.graphics, levels=args.levels, panoramas=args.panoramas,
                          panorama_reports=args.panorama_reports, sprites=args.sprites, links=args.links, audio=args.audio,
-                         link=args.link, provided_maps=map_sources.parse_sources(args.map_source))
+                         link=args.link, provided_maps=map_sources.parse_sources(args.map_source), rgb_profile=args.rgb_profile)
             print(json.dumps({"entries": r["entry_count"], "files": r["file_count"], "counts": r["counts"],
                               "missing": r["missing"]}, indent=1))
             return 0

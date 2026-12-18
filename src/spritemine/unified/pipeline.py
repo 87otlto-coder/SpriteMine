@@ -85,4 +85,5 @@ def run(a: dict, out: Path, work: Path, *, reuse: dict[str, Path], skip: set[str
         if provided_maps:
             print("[assemble] would import provided map packages:", provided_maps)
         return {"dry_run": True}
-    return assemble(a["rom"], out, link=link, provided_maps=provided_maps, **folders)
+    return assemble(a["rom"], out, link=link, provided_maps=provided_maps,
+                    rgb_profile=a.get("rgb_profile"), **folders)
