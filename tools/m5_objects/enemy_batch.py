@@ -104,6 +104,10 @@ def main(argv=None) -> int:
                      f"{sum(r['not_enemies'] for r in ok)} | {sum(r['blocked'] for r in ok)} | {sum(r['beyond_width'] for r in ok)} | {sum(r['out_of_order'] for r in ok)} | {sum(len(r['unexplained']) for r in ok)} |")
     (a.report / "coverage.md").write_text("\n".join(lines) + "\n", "utf-8")
     print("\n".join(lines))
+    failed = [r["level"] for r in rows if r["error"]]
+    if failed:          # the table is written either way, but a caller must not take the run for complete
+        print(f"{len(failed)} level(s) failed: {', '.join(failed)}", file=sys.stderr)
+        return 1
     return 0
 
 

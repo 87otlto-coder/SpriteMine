@@ -150,6 +150,12 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
             "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
 
 
+def plant_pages(prg: bytes, table: int) -> list[int]:
+    """PlantInfest_PatTablePerACnt as far as the game reads it: the byte in front holds the counter's limit (26), and the
+    counter goes back to 0 on reaching it, so the table's last byte is never shown."""
+    return list(prg[table:table + prg[table - 1]])
+
+
 def animation_pages(tileset: int, base: int, regular: list[int], plant: list[int]) -> tuple[list[int], int]:
     """The CHR pages the game swaps into the second background half, and the frames each stays (prg030, the animation
     code). ``base`` is the level's own page, ``regular`` the four PT2_Anim pages, ``plant`` the plant infestation table.
@@ -179,7 +185,7 @@ def terrain_layer(checker, worker, level: dict, level_name: str, seed: bytes, ma
     offsets = worker.assembly.label_offsets
     table = offsets["PlantInfest_PatTablePerACnt"]
     anim, ticks = animation_pages(level["tileset"], pages0[2], [worker.rom.prg[offsets["PT2_Anim"] + i] for i in range(4)],
-                                  list(worker.rom.prg[table:table + 27]))
+                                  plant_pages(worker.rom.prg, table))
     # The level decoder's static palette table is only verified for World 1-1; for any other level the background
     # colours are the ones the game's own Setup_PalData produced.
     palette = list(make_game().palette[:16]) if level_name != w11.LEVEL else None
@@ -238,6 +244,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         total = PERIOD
         loop_specs: dict = {}
         if smooth:
+            # The loop must also close for the terrain, whose animation is 32 frames, or 208 in the plant infestation levels
+            span = LOOP - LOOP % (len(anim) * ticks)
             consts = worker.assembly.constants
             ids = {"podoboo": consts.get("OBJ_PODOBOO"), "boss": consts.get("OBJ_BOOMBOOMJUMP"),
                    "discs": (consts.get("OBJ_ROTODISCCLOCKWISE"), consts.get("OBJ_ROTODISCCCLOCKWISE"))}
@@ -246,11 +254,32 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             def visible(f):
                 return any(f["oam"][4 * k] < 0xEF for k in range(64))
 
+            def showing(inst) -> list[int]:
+                """Pixels of the object that are seen over the terrain, per recorded frame."""
+                base = terrain(anim[0]).convert("RGB")
+                out = []
+                for f in inst["frames"]:
+                    rec = SimpleNamespace(oam=f["oam"], banks=f["banks"], palette=palette)
+                    won = pb.won_pixels(rec, worker.rom.chr, lambda r, i: True, False)
+                    origin = (f["camera_x"], f.get("camera_y", cy))
+                    spots = [(x + origin[0], y + origin[1]) for x, y in won]
+                    spots = [(x, y) for x, y in spots if 0 <= x < base.width and 0 <= y < base.height]
+                    if not spots:
+                        out.append(0)
+                        continue
+                    box = (min(x for x, _ in spots), min(y for _, y in spots),
+                           max(x for x, _ in spots) + 1, max(y for _, y in spots) + 1)
+                    before = base.crop(box)
+                    after = before.copy()
+                    pb.draw(after, rec, won, rgb, (origin[0] - box[0], origin[1] - box[1]))
+                    out.append(sum(a != b for a, b in zip(before.getdata(), after.getdata())))
+                return out
+
             def measure(inst) -> dict:
                 """The loop the game's own recording suggests, with the reason; the user's settings are laid over it."""
                 fr = inst["frames"]
                 if inst["id"] == DRY_BONES:
-                    return {"mode": "own_life", "length": LOOP, "pad_to": LOOP, "stomp_at": None,
+                    return {"mode": "own_life", "length": span, "pad_to": span, "stomp_at": None,
                             "source": "decoded: walk, collapse, stand-up and walk back by the game's routine; authored: the one stomp"}
                 if inst["id"] in ids["discs"] and len(fr) >= 60 + ROTO_CYCLE:
                     return {"mode": "cycle", "start": 60, "length": ROTO_CYCLE,
@@ -270,7 +299,12 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     if best and best[0] <= 8:
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
-                return {"mode": "cut", "length": LOOP, "source": "decoded; cut to the loop length, no cycle of its own found"}
+                name = entries[inst["entry"]]["name"] or ""           # a few object ids have no name
+                if "PIRANHA" in name or "VENUSFIRETRAP" in name:
+                    plant = lc.hidden_cycle(showing(inst), span)
+                    if plant:
+                        return plant
+                return {"mode": "cut", "length": span, "source": "decoded; cut to the loop length, no cycle of its own found"}
 
             for inst in lives:
                 if inst["id"] == worker.assembly.constants["OBJ_ENDLEVELCARD"]:
@@ -284,14 +318,14 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                             break
                         inst["frames"], inst["loop_closed_by_walking_back"] = again["frames"], again["loop_closed_by_walking_back"]
                         inst["authored_stomps_at_life_frame"] = again["authored_stomps_at_life_frame"]
-                        if spec["stomp_at"] or (again["loop_closed_by_walking_back"] and abs(len(again["frames"]) - LOOP) <= 4):
+                        if spec["stomp_at"] or (again["loop_closed_by_walking_back"] and abs(len(again["frames"]) - span) <= 4):
                             break
-                        at += (LOOP - len(again["frames"])) if again["loop_closed_by_walking_back"] else -60
+                        at += (span - len(again["frames"])) if again["loop_closed_by_walking_back"] else -60
                     spec["stomp_at"] = max(at, 20)
                 inst["spec"] = spec
                 inst["frames"] = lc.apply(inst["frames"], spec)
                 loop_specs[str(inst["entry"])] = {"object": entries[inst["entry"]]["name"], **spec}
-            lengths = [len(i["frames"]) for i in lives if "spec" in i]
+            lengths = lc.cycle_lengths([(i["spec"]["mode"], len(i["frames"])) for i in lives if "spec" in i], span)
             total, seams = lc.loop_length(lengths, int((loops and lc.load(loops).get("loop_frames")) or 0))
             if seams:
                 print(f"note: {len(seams)} loop(s) do not divide the {total}-frame loop and restart with a seam")

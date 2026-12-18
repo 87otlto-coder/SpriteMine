@@ -142,8 +142,11 @@ complete or meant to look that way; the rules above are what guard against that.
 - World map sprites are only those the runs happened to pass.
 - Animations are **captured sequences**: consecutive frames of one object slot (or routine) in one
   run, with the number of game frames each pose stayed (60.0988 frames per second). They are not
-  the game's own animation tables and may start or end mid-cycle. Frames are anchored bottom-centre only, so objects that move their
-  hitbox relative to their art may jitter. GIF delays are rounded to centiseconds.
+  the game's own animation tables and may start or end mid-cycle. Frames share one edge and are centred, so objects that move their
+  hitbox relative to their art may jitter. The shared edge is the bottom, or the top where the recorded sprite positions
+  show that the top stays put and the bottom moves (ceiling plants, upside-down jets). GIF delays are rounded to centiseconds.
+- A pose seen only once is not put on a sheet. It is still shown in an animation when every tile it uses also appears in
+  a sheet pose (a plant rising from its pipe is one such pose per pixel of height). `animation.frames_seen_once` counts them.
 - Staged runs and position starts show what the game draws, not where it places things.
 
 ## The 37 ids that had no capture before this build
@@ -196,7 +199,9 @@ captured from this particular id.
 
 ## Exports
 
-`animations/<owner>.gif` and `.png` (APNG, exact millisecond timing, transparent) hold the best
-captured sequence per owner. `catalogue.json` gives, per owner, up to three sequences (`animations`:
+`animations/<owner>.gif` and `.png` (APNG, exact millisecond timing, transparent) hold the best captured
+sequence per owner, followed by parts of further ones until every sheet pose that can be shown has been. The added
+parts are **joined**, so there is a jump between them, and their holds are cut to 32 frames. `catalogue.json` lists them
+under `animation` (`anchor`, `poses_shown`, `stretches`) and gives, per owner, up to three sequences (`animations`:
 pose index, game frames, object state) and, per pose, `sheet_rect`: the
 `[x, y, width, height]` of the pose on the owner's sheet PNG (a mirrored facing has its own rectangle).

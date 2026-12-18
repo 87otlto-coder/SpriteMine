@@ -84,12 +84,38 @@ def apply(frames: list, spec: dict, pivot_x: int | None = None) -> list:
     return loop
 
 
+def cycle_lengths(loops: list, span: int) -> list[int]:
+    """The lengths that decide how long the whole loop is, from (mode, length) per object.
+
+    A cut object whose recording ran out early (it walked off, or the game removed it) has no cycle to keep: it starts
+    over whenever it ends. Counting it would stretch the loop and cut every other object mid-cycle."""
+    lengths = [n for mode, n in loops if mode != "cut" or n >= span]
+    return lengths or ([span] if loops else [])
+
+
 def loop_length(lengths: list, requested: int = 0, cap: int = 2400) -> tuple[int, list]:
     """The length of the whole loop: the requested one, or the smallest that every cycle divides (up to cap).
 
     Returns it with the indexes of cycles that do not divide it (they restart with a seam)."""
     total = requested or min(lcm(*lengths), cap) if lengths else requested or 1
     return total, [i for i, n in enumerate(lengths) if total % n]
+
+
+def hidden_cycle(showing: list[int], loop: int) -> dict | None:
+    """The loop of an enemy that goes completely out of sight, such as a plant in its pipe.
+
+    ``showing`` is the number of pixels of it on screen in each recorded frame. The loop starts where it first
+    disappears and ends at the latest later disappearance that fits in ``loop`` frames, so it holds whole appearances
+    only; the rest of the loop it stays out of sight (authored). ``phase`` keeps the recorded frame at the same frame of
+    the panorama, so objects keep their timing against each other. None when no whole appearance fits."""
+    gone = [i for i, n in enumerate(showing) if n == 0 and (i == 0 or showing[i - 1])]
+    ends = [i for i in gone[1:] if i - gone[0] < loop]
+    if not ends:
+        return None
+    start = gone[0]
+    return {"mode": "cycle", "start": start, "length": ends[-1] + 1 - start, "pad_to": loop, "phase": -start % loop,
+            "source": f"decoded; {len(ends)} whole appearance(s), measured from out of sight to out of sight; "
+                      f"authored: it stays out of sight until the loop of {loop} frames ends"}
 
 
 def load(path: Path) -> dict:

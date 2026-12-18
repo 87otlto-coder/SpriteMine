@@ -208,3 +208,18 @@ def test_a_pose_standing_on_low_ground_is_kept_but_its_last_lines_are_not_compar
     low = record([(165, 1, 0, 96)], owners=[(0xFF, 0xFF, 0)])        # lines 166 to 181
     assert list(sprites.poses(low, chr_rom(), routines))            # inside the 192 line playfield
     assert sprites.COMPARE_PLAYFIELD < sprites.PLAYFIELD
+
+
+def test_anchor_follows_the_edge_that_stays_when_the_height_changes():
+    heights = [16, 24, 32]
+    hanging = [(0, 100, 116), (1, 100, 124), (2, 100, 132)]
+    standing = [(0, 116, 132), (1, 108, 132), (2, 100, 132)]
+    assert sprites.anchor_edge([hanging], heights) == "top"
+    assert sprites.anchor_edge([standing], heights) == "bottom"
+    assert sprites.anchor_edge([], heights) == "bottom"
+
+
+def test_animation_frames_can_hang_from_a_shared_top_edge():
+    short, tall = Image.new("RGBA", (8, 8), (255, 0, 0, 255)), Image.new("RGBA", (8, 16), (0, 255, 0, 255))
+    frames, _ = sprites.animation_frames([short, tall], [(0, 1), (1, 1)], "top")
+    assert frames[0].getpixel((0, 0))[3] and not frames[0].getpixel((0, 15))[3]
