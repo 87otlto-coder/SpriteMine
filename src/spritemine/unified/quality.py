@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from PIL import Image, ImageChops
+from .. import creative_loop
 
 
 def repeated_clips(steps: list[dict]) -> list[dict]:
@@ -91,8 +92,21 @@ def audit(library: Path, seam_levels: list[str] | None = None) -> dict:
                     worlds[n].append(e["id"])
     panoramas = read("loops.json", {}).get("panoramas", {})
     risks = []
+    creative = []
     for level, rec in panoramas.items():
         length = rec.get("loop_frames") or 0
+        if rec.get('mode') == 'creative':
+            actors = list(rec.get('entries', {}).values())
+            try:
+                if not length:
+                    raise ValueError('Missing creative scene duration')
+                creative_loop.scene_period(actors, rec['background_period'], rec['export_step'], length)
+                closed = all(creative_loop.actor_state(actor, 0) == creative_loop.actor_state(actor, length)
+                             for actor in actors)
+                creative.append({'level': level, 'actors': len(actors), 'clock_closure': closed})
+            except (ValueError, TypeError, KeyError) as exc:
+                creative.append({'level': level, 'actors': len(actors), 'clock_closure': False, 'problem': str(exc)})
+            continue
         cuts, misaligned = [], []
         for key, obj in rec.get("entries", {}).items():
             if obj.get("mode") == "cut":
@@ -126,6 +140,7 @@ def audit(library: Path, seam_levels: list[str] | None = None) -> dict:
     counts = Counter(len((s.get("animation") or {}).get("stretches", [])) for s in sprites)
     return {"map_entries_by_world": worlds, "missing_map_worlds": [n for n, ids in worlds.items() if not ids],
             "panoramas_with_loop_metadata": len(panoramas), "panorama_loop_risks": risks,
+            "creative_loop_closure": creative,
             "seam_metrics": scores, "sprite_owners": len(sprites),
             "joined_reels": sum(n for k, n in counts.items() if k > 1),
             "observed_pose_cycle_candidates": clips,

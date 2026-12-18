@@ -31,9 +31,10 @@ import world11_playback as pb  # noqa: E402
 import enemy_check as ec  # noqa: E402
 import asset_rebuild as ar  # noqa: E402
 import loop_config as lc  # noqa: E402
+import creative_panorama as cp  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from spritemine import cpu6502, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
+from spritemine import cpu6502, creative_loop as cl, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
@@ -193,7 +194,10 @@ def terrain_layer(checker, worker, level: dict, level_name: str, seed: bytes, ma
 
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
-        rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0, loops: Path | None = None) -> dict:
+        rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0, loops: Path | None = None,
+        mode: str = 'source') -> dict:
+    if mode not in ('source', 'creative') or step < 1:
+        raise ValueError('Invalid panorama mode or export step')
     for target in (output, report):
         if target.exists():
             raise FileExistsError(f"Refusing to overwrite: {target}")
@@ -243,7 +247,22 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         smooth = level_name != w11.LEVEL      # other levels: a plain loop of each enemy, no respawn puff
         total = PERIOD
         loop_specs: dict = {}
-        if smooth:
+        if mode == 'creative':
+            terrain_model = cp.terrain_model(shown['grid'], level['tileset'], worker.rom.prg, worker.assembly.label_offsets)
+            recipe = json.loads(loops.read_text('utf-8')) if loops else {}
+            if recipe and (recipe.get('mode') != 'creative' or recipe.get('schema') != 2 or recipe.get('level') != level_name):
+                raise ValueError('Creative loop recipe must be schema 2 for this level')
+            overrides = recipe.get('entries', {})
+            for inst in lives:
+                key = str(inst['entry'])
+                actor = overrides.get(key) or cp.default_actor(inst, entries[inst['entry']]['name'], terrain_model)
+                actor = {**actor, 'source': 'authored motion, timing, direction and lifecycle; pose art from source game routines and ROM CHR'}
+                cp.validate_actor(actor, inst['frames'], terrain_model)
+                loop_specs[key] = actor
+            if set(overrides) - set(loop_specs):
+                raise ValueError('Creative recipe refers to unavailable actors')
+            total = cl.scene_period(list(loop_specs.values()), len(anim) * ticks, step, recipe.get('loop_frames', 0))
+        elif smooth:
             # The loop must also close for the terrain, whose animation is 32 frames, or 208 in the plant infestation levels
             span = LOOP - LOOP % (len(anim) * ticks)
             consts = worker.assembly.constants
@@ -331,6 +350,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 print(f"note: {len(seams)} loop(s) do not divide the {total}-frame loop and restart with a seam")
         poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
+        pose_cache = {}
 
         def centre(f):
             xs, ys = [], []
@@ -348,6 +368,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         def render(g: int) -> Image.Image:
             image = terrain(anim[(g // ticks) % len(anim)]).copy()
             for inst in lives:
+                if mode == 'creative':
+                    cp.draw_actor(image, loop_specs[str(inst['entry'])], inst, g, palette,
+                                  worker.rom.chr, rgb, poof_poses, pose_cache)
+                    continue
                 frames, n = inst["frames"], len(inst["frames"])
                 if inst["id"] == card_id:                      # a roulette card: its own loop, no respawn needed
                     f = frames[CARD_SKIP + g % (n - CARD_SKIP)]   # the first frames are the card still settling
@@ -372,10 +396,18 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
         indexes = list(range(0, total, step))
+        delays = [delay] * len(indexes)
+        if mode == 'creative':
+            delays = [round((g+step)*1000/sp.FRAME_RATE)-round(g*1000/sp.FRAME_RATE) for g in indexes]
         gif = output / f"{level_name}_enemies_panorama.gif"
         head = render(0)
+        if mode == 'creative':
+            if any(cl.actor_state(actor, 0) != cl.actor_state(actor, total) for actor in loop_specs.values()):
+                raise ValueError('Creative scene actor clocks fail to close')
+            if head.tobytes() != render(total).tobytes():
+                raise ValueError('Creative scene pixels fail to close')
         head.save(gif, format="GIF", save_all=True, append_images=(render(g) for g in indexes[1:]),
-                  duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
+                  duration=sp.gif_delays(delays), loop=0, optimize=False)
         stacked = None
         if stack > 1:
             # The panorama is very wide, so a viewer scales it down until little is seen to move: the same frames cut into
@@ -389,7 +421,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 return out.quantize(palette=quant, dither=Image.Dither.NONE)
             stacked = output / f"{level_name}_enemies_panorama_stacked.gif"
             strips(0).save(stacked, format="GIF", save_all=True, append_images=(strips(g) for g in indexes[1:]),
-                           duration=sp.gif_delays([delay] * len(indexes)), loop=0, optimize=False)
+                            duration=sp.gif_delays(delays), loop=0, optimize=False)
         for g in (0, total // 3):
             render(g).convert("RGB").save(output / f"still_{g:04d}.png")
         names = {v: k[4:] for k, v in sorted(worker.assembly.constants.items(), reverse=True)
@@ -413,7 +445,16 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
                         "panorama; the game has no such respawn. Movement before that is the game's",
             "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "stacked_gif": stacked.name if stacked else None, "gif_bytes": gif.stat().st_size}
-        if smooth:
+        if mode == 'creative':
+            summary['labels']['spawn_and_movement'] = 'authored independent world-coordinate actor tracks; source object placements and poses from game routines'
+            summary['camera_speed'] = 'none during authored playback; source camera used to recover local pose pixels'
+            summary['authored'] = 'per-actor motion, direction, phases, animation selection, lifecycle and optional respawn puff'
+            summary['playback_mode'] = 'creative'
+            summary['closure'] = {'actor_states_equal_at_wrap': True, 'rendered_pixels_equal_at_wrap': True}
+            (report / f'{level_name}_loops.json').write_text(json.dumps({'schema': 2, 'mode': 'creative',
+                'level': level_name, 'loop_frames': total, 'background_period': len(anim) * ticks,
+                'export_step': step, 'entries': loop_specs}, indent=1) + '\n', 'utf-8')
+        elif smooth:
             lc.dump(report / f"{level_name}_loops.json", level_name, total, loop_specs)
         (report / "asset_enemies.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")
         return summary
@@ -433,6 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--every", type=int, default=2)
     p.add_argument("--stack", type=int, default=0, help="Also write the panorama cut into this many strips laid one under another")
     p.add_argument("--loops", type=Path, help="Loop settings JSON (as written to the report folder) laid over the measured loops")
+    p.add_argument('--mode', choices=('source', 'creative'), default='source', help='Choose source or authored Creative Loop playback')
     p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
@@ -440,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack, a.loops)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack, a.loops, a.mode)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--gme", type=Path, help="Game Music Emu shared library")
     b.add_argument("--worlds", type=int, nargs="+", default=list(range(1, 9)))
     b.add_argument("--jobs", type=int, default=4)
+    b.add_argument('--panorama-mode', choices=('source', 'creative'), default='source')
     b.add_argument("--reuse", nargs="+", default=[], metavar="ROLE=PATH",
                    help="Use a finished folder instead of running the stage. Roles: " +
                         "levels (the 'levels' folder), links, sprites, graphics, panoramas, panorama_reports, audio")
@@ -87,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
                 reuse[role] = Path(path)
             work = args.work or args.out.with_name(args.out.name + ".work")
             r = pipeline.run({k: getattr(args, k) for k in ("rom", "rgb_profile", "graphics_zip", "map_package", "mesen", "gme",
-                                                            "worlds", "jobs")}, args.out, work, reuse=reuse,
+                                                            "worlds", "jobs", "panorama_mode")}, args.out, work, reuse=reuse,
                              skip=set(args.skip), dry_run=args.dry_run, link=args.link,
                              provided_maps=map_sources.parse_sources(args.map_source))
             if not r.get("dry_run"):

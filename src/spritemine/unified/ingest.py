@@ -166,6 +166,8 @@ def ingest_panoramas(b: Builder, out_dir: Path, report_dir: Path | None) -> dict
                         entries_with_an_instance=r.get("entries_with_an_instance"),
                         loop_frames=r.get("loop_frames"), frames_in_gif=r.get("frames_in_gif"),
                         camera_speed=r.get("camera_speed"), authored=r.get("authored"))
+            if r.get('playback_mode') == 'creative':
+                meta.update(playback_mode='creative', closure=r.get('closure'))
             loops = {"level": level, "loop_frames": r.get("loop_frames"), "entries": r.get("loop_settings", {}),
                      "source": "asset_enemies.json"}
             if (rep / f"{level}_loops.json").is_file():

@@ -1,0 +1,21 @@
+# Creative Loop playback
+
+Creative Loop is an optional authored panorama renderer using the source object's capture poses and decoded terrain. The default `source` mode retains the existing source playback pipeline.
+
+Each creative actor is described by an independent entry in the level's `_loops.json` (`schema: 2`, `mode: creative`). Coordinates are world pixels relative to its anchor. `origin`, `phase`, `motion.offsets`, `motion.phase`, `animation.frames`, `animation.phase` and `lifecycle` can all be edited as data. Animation frame numbers select the source capture's OAM poses; they are reproducible against the same verified ROM and decoder. All movement, timing and lifecycle are authored in provenance, including reversed source motion and retimed pose art.
+
+- `patrol` uses one-pixel horizontal steps, stops before an unsupported edge or wall and returns to its origin. The ROM's tileset floor threshold table supplies a conservative whole-cell collision model. Bounds describe the body relative to the actor anchor. Both feet must be supported at every step. Facing mirrors the source sprite about the actor anchor when it changes direction.
+- Unclassified actors use a reversible contiguous source motion/pose clip. Plants use a longer clip to include their travel. The roulette selects a source cycle and retimes its art for the scene clock. The chosen motion and timing are authored.
+- Respawn is independent per actor. The lifecycle has `active_ticks`, `hidden_ticks`, `puff_ticks`, `respawn`, and an optional phase and `puff_offset`. A respawn begins its motion track again at the anchor. A puff can play at the outgoing and incoming positions. Setting puff ticks to zero disables the effect; without a hidden interval an immediate authored reset is visible.
+- A scene duration is an exact common multiple of every movement, animation, lifecycle, terrain animation and export-sampling clock. Invalid requested durations and common multiples above 2,400 ticks are refused. Every actor state and the fully rendered frame are checked at tick zero and at the wrap before GIF export. The last exported frame is one sampling interval before wrap, so normal per-frame changes remain visible.
+
+Creative rendering converts OAM pixels to local actor coordinates once, then places them directly on the world canvas. The source viewport is used for pose discovery only. The game may omit parts of a sprite during its source capture; this does not reconstruct missing poses or projectile children. The terrain model is conservative and does not implement slope shapes, dynamic platforms, hazards or inter-actor collisions.
+
+## Headless use
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+python tools\m5_objects\asset_enemies.py 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' F:\Dev\ROMMAGE\OUTPUT\SMB3\Levels-20261213-231924\levels F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-20261218-010043\sprites F:\Dev\ROMMAGE\OUTPUT\SMB3\CreativeLoop-W101L F:\Dev\ROMMAGE\REPORTS\CreativeLoop-W101L --level W101L --mode creative --every 4 --fetch-reference --rgb-profile F:\Dev\ROMMAGE\FIXTURE\SMB3\Palettes\MesenCE_2.2.1_2C02_default_rgb24.bin
+```
+
+Pass `--loops` with the generated, edited level JSON and a new output/report directory to rerender. The batch renderer accepts `--mode creative` and unified `library build` accepts `--panorama-mode creative`. A unified library built from the creative stage retains the complete recipe in `loops.json`, labels its panorama `composed` and records authored movement in provenance. `library audit` distinguishes exact creative clock closure from unresolved source cut tracks. Visual acceptance continues to require reviewing the rendered animation, including intentional lifecycle changes.

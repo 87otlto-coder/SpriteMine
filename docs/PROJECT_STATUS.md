@@ -10,7 +10,7 @@
 
 The direct world-map stage now decodes and renders all eight original overworld backgrounds from the verified ROM. See [WORLD_MAPS.md](WORLD_MAPS.md) for byte comparison, package parity, and the remaining native screenshot and runtime-state validation.
 
-The unified library adds a read-only quality audit and optional hash-verified map package imports. Local evidence and the reproduction command are recorded in [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md). Observed sprite pose cycles and panorama cut tracks remain candidates for authored loop work, with native spatial and temporal closure still unresolved.
+The unified library adds a read-only quality audit and optional hash-verified map package imports. Local evidence and the reproduction command are recorded in [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md). The optional [Creative Loop engine](CREATIVE_LOOP.md) adds editable independent authored actor clocks and verifies exact wrap closure. Source panorama cuts and native game-specific spatial closure remain separate open evidence.
 
 ## Status as of 2026-12-17 (M4 headless coverage, all merged to `main`)
 
