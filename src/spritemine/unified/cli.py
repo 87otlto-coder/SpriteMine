@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import catalog, pipeline, schema
+from . import catalog, pipeline, schema, quality, map_sources
 from .assemble import assemble
 
 
@@ -57,12 +57,23 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("verify", help="Re-hash every file against catalog.json and cross-check catalog.sqlite")
     v.add_argument("library", type=Path)
 
+    q = sub.add_parser("audit", help="Read-only coverage and animation timing audit")
+    q.add_argument("library", type=Path)
+    q.add_argument("--seam-level", action="append", default=[])
+
+    for parser in (a, b):
+        parser.add_argument("--map-source", action="append", default=[], metavar="WORLD=PATH",
+                            help="Import existing hash-verified map package (repeatable)")
+
     args = p.parse_args(argv)
     try:
+        if args.cmd == "audit":
+            print(json.dumps(quality.audit(args.library, args.seam_level), indent=1))
+            return 0
         if args.cmd == "assemble":
             r = assemble(args.rom, args.out, graphics=args.graphics, levels=args.levels, panoramas=args.panoramas,
                          panorama_reports=args.panorama_reports, sprites=args.sprites, links=args.links, audio=args.audio,
-                         link=args.link)
+                         link=args.link, provided_maps=map_sources.parse_sources(args.map_source))
             print(json.dumps({"entries": r["entry_count"], "files": r["file_count"], "counts": r["counts"],
                               "missing": r["missing"]}, indent=1))
             return 0
@@ -76,7 +87,8 @@ def main(argv: list[str] | None = None) -> int:
             work = args.work or args.out.with_name(args.out.name + ".work")
             r = pipeline.run({k: getattr(args, k) for k in ("rom", "rgb_profile", "graphics_zip", "map_package", "mesen", "gme",
                                                             "worlds", "jobs")}, args.out, work, reuse=reuse,
-                             skip=set(args.skip), dry_run=args.dry_run, link=args.link)
+                             skip=set(args.skip), dry_run=args.dry_run, link=args.link,
+                             provided_maps=map_sources.parse_sources(args.map_source))
             if not r.get("dry_run"):
                 print(json.dumps({"entries": r["entry_count"], "counts": r["counts"], "missing": r["missing"]}, indent=1))
             return 0

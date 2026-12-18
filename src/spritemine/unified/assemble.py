@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from ..rom import load_rom
-from . import ingest
+from . import ingest, map_sources
 from .catalog import Builder
 
 
@@ -20,7 +20,7 @@ def git_commit() -> str | None:
 
 def assemble(rom: Path, out: Path, *, graphics: Path | None = None, levels: Path | None = None,
              panoramas: Path | None = None, panorama_reports: Path | None = None, sprites: Path | None = None,
-             links: Path | None = None, audio: Path | None = None, link: bool = False) -> dict:
+             links: Path | None = None, audio: Path | None = None, link: bool = False, provided_maps: dict[int, Path] | None = None) -> dict:
     """Write a new library to `out`. Stage folders that are not given are listed under `missing`; nothing is invented."""
     sha = load_rom(rom).metadata.rom_sha256
     b = Builder(out, rom_sha256=sha, tool_commit=git_commit(), link=link)
@@ -39,4 +39,6 @@ def assemble(rom: Path, out: Path, *, graphics: Path | None = None, levels: Path
             b.sources.append({**run(), "source_folder_name": Path(folder).name})
     if panoramas and not panorama_reports:
         missing.append("enemy panoramas: no report folder given, so no loop settings or per-level counts")
+    for world, package in sorted((provided_maps or {}).items()):
+        b.sources.append(map_sources.ingest(b, world, package))
     return b.finish({"missing": missing})

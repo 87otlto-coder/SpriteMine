@@ -58,7 +58,7 @@ def plan(a: dict, work: Path, reuse: dict | None = None) -> list[Plan]:
     return plans
 
 
-def run(a: dict, out: Path, work: Path, *, reuse: dict[str, Path], skip: set[str], dry_run: bool, link: bool = False) -> dict:
+def run(a: dict, out: Path, work: Path, *, reuse: dict[str, Path], skip: set[str], dry_run: bool, link: bool = False, provided_maps: dict[int, Path] | None = None) -> dict:
     from .assemble import assemble
     out, work = Path(out), Path(work)
     folders: dict[str, Path] = {}
@@ -82,5 +82,7 @@ def run(a: dict, out: Path, work: Path, *, reuse: dict[str, Path], skip: set[str
         folders.update(p.folders)
     if dry_run:
         print("[assemble] (dry run) would assemble:", {k: str(v) for k, v in folders.items()})
+        if provided_maps:
+            print("[assemble] would import provided map packages:", provided_maps)
         return {"dry_run": True}
-    return assemble(a["rom"], out, link=link, **folders)
+    return assemble(a["rom"], out, link=link, provided_maps=provided_maps, **folders)

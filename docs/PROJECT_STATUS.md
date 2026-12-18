@@ -6,6 +6,10 @@
 
 **Updated: 2026-11-22 — owner-approved creative production realignment.** GitHub is authoritative. This file distinguishes merged code, unmerged evidence and actual creative outputs.
 
+## Creative quality (2026-12-18, feature branch)
+
+The unified library adds a read-only quality audit and optional hash-verified map package imports. Local evidence and the reproduction command are recorded in [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md). Worlds 2–8 still need ROM-driven map extraction. Observed sprite pose cycles and panorama cut tracks remain candidates for authored loop work, with native spatial and temporal closure still unresolved.
+
 ## Status as of 2026-12-17 (M4 headless coverage, all merged to `main`)
 
 Numbers below come from the merged PR descriptions and the docs linked in each row; emulator results were produced on the project PC (MesenCE 2.2.1) and are private. Nothing here claims complete coverage.

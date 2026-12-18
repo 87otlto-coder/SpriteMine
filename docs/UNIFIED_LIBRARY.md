@@ -156,3 +156,40 @@ The build now passes them.
   controls, no console errors), not on the full-size one.
 - Disk use: files are copied (or hard-linked with `--link` on the same drive), so a library is as large as its parts
   (audio and GIFs dominate). The first full library is about 610 MB, plus 1.5 GB of intermediate folders.
+
+## Creative quality audit (2026-12-18)
+
+`library audit LIBRARY [--seam-level LEVEL ...]` reads existing catalogue, sprite capture metadata and loop settings without modifying the library. It reports map entries by declared world tag, unverified cut tracks and misaligned measured periods, and exact repeated pose/hold cycles found within a single contiguous observed state. A candidate needs at least three repeats and two distinct pose indices. It is not a named action, proof of movement closure, or a complete animation. The optional seam metric compares the last-to-first changed pixel fraction against internal transitions; it is a triage signal, not a visual acceptance test. The library remains untouched.
+
+The unified `assemble` and `build` commands also accept repeatable `--map-source WORLD=PATH` arguments to import already-existing, user-supplied map render packages (folder or ZIP). Each package must provide `manifest.json` with the matching ROM SHA-256 and a nonempty filename-to-SHA-256 map. Filenames must be flat and safe, and images must be readable PNG or GIF. An optional manifest `world` must agree with the explicit world argument. Duplicate world packages are refused. Use a new output library and retain the original inputs; the original `--map-package` build option remains supported. This does not generate maps or establish native coverage. No additional world map package was present in the inspected workspace.
+
+### Local evidence
+
+Reproduced locally on `Library-20261218-010043` using a feature branch based on GitHub main `c0eff2f`. Six map files are present for World 1. Worlds 2–8 have no map entries. Of 201 panorama loop records, 152 contain at least one unverified cut track and zero have a measured track whose declared period fails to divide the export period. Among 174 sprite catalogue entries, 93 have joined reels and 209 observed pose-cycle candidates span 83 distinct `(owner, id)` identities. These are metadata and pose-pattern measurements, with visual continuity and spatial closure still requiring validation.
+
+```powershell
+Set-Location F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main
+python -m spritemine.cli library audit F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-20261218-010043 --seam-level W7I1L --seam-level W7I2L
+```
+
+The two previously inspected levels were remeasured from both the older library (`Library-20261217-230012`) and the current library. Values are fractions of changed pixels, shown as percentages.
+
+| Level | Older wrap / largest internal | Current wrap / largest internal | Current GIF frames |
+| --- | --- | --- | --- |
+| W7I1L | 0.5900% / 5.5379% | 0.2760% / 0.3348% | 132 |
+| W7I2L | 0.8027% / 7.3303% | 0.6657% / 0.8317% | 156 |
+
+The wrap is below the largest internal transition in all four GIFs. The current library still needs visual and actor-position closure validation.
+
+The complete scan of all 201 current panorama GIFs found 86 whose wrap changed more pixels than any internal transition (84 with cut tracks and two without). Sixty-one GIFs had a zero-pixel wrap. The median wrap change was 0.4312%, and the largest was 5.5477% at W5T2L (largest internal 5.3379%). The metric measures full-frame pixel changes and provides a shortlist for review. A zero-pixel wrap alone establishes neither actor closure nor consistent timing.
+
+To reproduce the complete scan, pass each catalogue level to the existing optional argument and write the JSON outside the library. The original run is retained privately in `F:\Dev\ROMMAGE\REPORTS\creative-quality-audit-20261218.json`.
+
+```powershell
+$library = 'F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-20261218-010043'
+$catalog = Get-Content -Raw (Join-Path $library 'catalog.json') | ConvertFrom-Json
+$seamArgs = @($catalog.entries | Where-Object kind -eq 'panorama' | ForEach-Object { '--seam-level'; $_.meta.level })
+python -m spritemine.cli library audit $library @seamArgs
+```
+
+The existing private World 1 ZIP also passed the new importer. Running `library assemble --rom` with the original ROM ZIP and `--map-source` with the World 1 package produced 144 raw CHR entries and six rendered map entries in a new private library. `library verify` checked all 151 files with zero problems, and the ROM ZIP SHA-256 was unchanged. Package imports remain optional and their map entries have explicit import provenance.
