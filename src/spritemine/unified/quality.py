@@ -49,15 +49,17 @@ def repeated_clips(steps: list[dict]) -> list[dict]:
     return result
 
 
+def changed_fraction(a, b):
+    d = ImageChops.difference(a, b)
+    channels = d.split()
+    mask = channels[0]
+    for channel in channels[1:]:
+        mask = ImageChops.lighter(mask, channel)
+    return (a.width * a.height - mask.histogram()[0]) / (a.width * a.height)
+
+
 def seam_metrics(path: Path) -> dict:
     """Read an animation; compare its last-to-first change with internal frame changes."""
-    def distance(a, b):
-        d = ImageChops.difference(a, b)
-        channels = d.split()
-        mask = channels[0]
-        for channel in channels[1:]:
-            mask = ImageChops.lighter(mask, channel)
-        return (a.width * a.height - mask.histogram()[0]) / (a.width * a.height)
 
     with Image.open(path) as im:
         first = im.convert("RGBA")
@@ -66,9 +68,9 @@ def seam_metrics(path: Path) -> dict:
         for i in range(1, getattr(im, "n_frames", 1)):
             im.seek(i)
             current = im.convert("RGBA")
-            changes.append(distance(prev, current))
+            changes.append(changed_fraction(prev, current))
             prev = current
-        boundary = distance(prev, first)
+        boundary = changed_fraction(prev, first)
     return {"frames": len(changes) + 1, "boundary_changed_fraction": boundary,
             "max_internal_changed_fraction": max(changes, default=0),
             "boundary_exceeds_all_internal_changes": bool(changes and boundary > max(changes)),
@@ -101,7 +103,8 @@ def audit(library: Path, seam_levels: list[str] | None = None) -> dict:
                 if not length:
                     raise ValueError('Missing creative scene duration')
                 creative_loop.scene_period(actors, rec['background_period'], rec['export_step'], length)
-                closed = all(creative_loop.actor_state(actor, 0) == creative_loop.actor_state(actor, length)
+                phase = rec.get('scene_phase', 0)
+                closed = all(creative_loop.actor_state(actor, phase) == creative_loop.actor_state(actor, phase + length)
                              for actor in actors)
                 creative.append({'level': level, 'actors': len(actors), 'clock_closure': closed})
             except (ValueError, TypeError, KeyError) as exc:

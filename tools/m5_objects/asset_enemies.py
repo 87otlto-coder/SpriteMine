@@ -35,6 +35,7 @@ import creative_panorama as cp  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from spritemine import cpu6502, creative_loop as cl, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
+from spritemine.unified.quality import changed_fraction  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
 MAX_LIFE = 600           # frames of one enemy's life that are kept
@@ -392,6 +393,19 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 pb.draw(image, rec, won, rgb, (f["camera_x"], f.get("camera_y", cy)))
             return image.convert("RGB").quantize(palette=quant, dither=Image.Dither.NONE)
 
+        scene_phase = 0
+        if mode == 'creative':
+            if 'scene_phase' in recipe:
+                scene_phase = recipe['scene_phase']
+                if type(scene_phase) is not int or not 0 <= scene_phase < total or scene_phase % step:
+                    raise ValueError('Creative scene phase must be an export sample within the scene duration')
+            else:
+                scene_phase = cl.choose_phase(total, step, lambda a,b: changed_fraction(
+                    render(a).convert('RGB'), render(b).convert('RGB')))
+
+        def export_frame(g: int) -> Image.Image:
+            return render(g + scene_phase)
+
         output.mkdir(parents=True)
         report.mkdir(parents=True)
         delay = round(step * 1000 / sp.FRAME_RATE)
@@ -400,20 +414,20 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         if mode == 'creative':
             delays = [round((g+step)*1000/sp.FRAME_RATE)-round(g*1000/sp.FRAME_RATE) for g in indexes]
         gif = output / f"{level_name}_enemies_panorama.gif"
-        head = render(0)
+        head = export_frame(0)
         if mode == 'creative':
-            if any(cl.actor_state(actor, 0) != cl.actor_state(actor, total) for actor in loop_specs.values()):
+            if any(cl.actor_state(actor, scene_phase) != cl.actor_state(actor, scene_phase + total) for actor in loop_specs.values()):
                 raise ValueError('Creative scene actor clocks fail to close')
-            if head.tobytes() != render(total).tobytes():
+            if head.tobytes() != export_frame(total).tobytes():
                 raise ValueError('Creative scene pixels fail to close')
-        head.save(gif, format="GIF", save_all=True, append_images=(render(g) for g in indexes[1:]),
+        head.save(gif, format="GIF", save_all=True, append_images=(export_frame(g) for g in indexes[1:]),
                   duration=sp.gif_delays(delays), loop=0, optimize=False)
         stacked = None
         if stack > 1:
             # The panorama is very wide, so a viewer scales it down until little is seen to move: the same frames cut into
             # `stack` strips laid one under another (every part of the level is shown; nothing is added).
             def strips(g: int) -> Image.Image:
-                full = render(g).convert("RGB")
+                full = export_frame(g).convert("RGB")
                 w = -(-full.width // stack)
                 out = Image.new("RGB", (w, full.height * stack))
                 for n in range(stack):
@@ -423,7 +437,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             strips(0).save(stacked, format="GIF", save_all=True, append_images=(strips(g) for g in indexes[1:]),
                             duration=sp.gif_delays(delays), loop=0, optimize=False)
         for g in (0, total // 3):
-            render(g).convert("RGB").save(output / f"still_{g:04d}.png")
+            export_frame(g).convert("RGB").save(output / f"still_{g:04d}.png")
         names = {v: k[4:] for k, v in sorted(worker.assembly.constants.items(), reverse=True)
                  if k.startswith("OBJ_") and 0 <= v <= 0xD6}
         found = sorted({i["entry"] for i in lives if i["entry"] is not None})
@@ -450,10 +464,11 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             summary['camera_speed'] = 'none during authored playback; source camera used to recover local pose pixels'
             summary['authored'] = 'per-actor motion, direction, phases, animation selection, lifecycle and optional respawn puff'
             summary['playback_mode'] = 'creative'
+            summary['scene_phase'] = scene_phase
             summary['closure'] = {'actor_states_equal_at_wrap': True, 'rendered_pixels_equal_at_wrap': True}
             (report / f'{level_name}_loops.json').write_text(json.dumps({'schema': 2, 'mode': 'creative',
                 'level': level_name, 'loop_frames': total, 'background_period': len(anim) * ticks,
-                'export_step': step, 'entries': loop_specs}, indent=1) + '\n', 'utf-8')
+                'export_step': step, 'scene_phase': scene_phase, 'entries': loop_specs}, indent=1) + '\n', 'utf-8')
         elif smooth:
             lc.dump(report / f"{level_name}_loops.json", level_name, total, loop_specs)
         (report / "asset_enemies.json").write_text(json.dumps(summary, indent=1) + "\n", "utf-8")

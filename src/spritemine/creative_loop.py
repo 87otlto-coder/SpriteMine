@@ -73,6 +73,15 @@ def scene_period(actors: list[dict], background: int, step: int = 1,
     return total
 
 
+def choose_phase(total: int, step: int, transition_score, candidates: int = 16) -> int:
+    """Select a low-change edit point on an otherwise complete cyclic sequence."""
+    if min(total, step, candidates) < 1 or total % step:
+        raise ValueError('Invalid export phase sampling')
+    count = total // step
+    phases = [i * count // min(count, candidates) * step for i in range(min(count, candidates))]
+    return min(phases, key=lambda phase: transition_score((phase-step) % total, phase))
+
+
 def actor_state(actor: dict, tick: int) -> dict:
     movement, poses, lifespan = _periods(actor)
     motion, animation, life = actor['motion'], actor['animation'], actor['lifecycle']

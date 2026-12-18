@@ -1,6 +1,6 @@
 import pytest
 
-from spritemine.creative_loop import actor_state, palindrome, patrol, scene_period
+from spritemine.creative_loop import actor_state, choose_phase, palindrome, patrol, scene_period
 from spritemine.terrain_motion import Terrain
 
 
@@ -60,3 +60,12 @@ def test_respawn_with_and_without_puff_uses_own_lifecycle():
 def test_palindrome_has_contiguous_wrap():
     assert palindrome([0, 1, 2, 3]) == [0, 1, 2, 3, 2, 1]
     assert palindrome([5]) == [5]
+
+
+def test_scene_phase_chooses_an_actual_sample_and_wrap_transition():
+    pairs = []
+    def score(before, after):
+        pairs.append((before, after))
+        return abs(after-8)
+    assert choose_phase(16, 4, score) == 8
+    assert pairs == [(12, 0), (0, 4), (4, 8), (8, 12)]
