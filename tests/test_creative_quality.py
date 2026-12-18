@@ -85,3 +85,14 @@ def test_audit_distinguishes_cuts_and_misalignment(tmp_path):
         {'level': 'cut', 'unverified_cut_tracks': ['a'], 'misaligned_measured_tracks': []},
         {'level': 'misaligned', 'unverified_cut_tracks': [], 'misaligned_measured_tracks': ['b']},
     ]
+
+
+def test_audit_reports_invalid_creative_phase(tmp_path):
+    (tmp_path / 'catalog.json').write_text(json.dumps({'entries': []}))
+    base = {'mode': 'creative', 'loop_frames': 16, 'background_period': 8,
+            'export_step': 4, 'entries': {}}
+    (tmp_path / 'loops.json').write_text(json.dumps({'panoramas': {
+        'good': {**base, 'scene_phase': 4}, 'bad': {**base, 'scene_phase': 3}}}))
+    result = audit(tmp_path)
+    assert result['creative_loop_closure'][0]['clock_closure']
+    assert not result['creative_loop_closure'][1]['clock_closure']

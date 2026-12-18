@@ -52,6 +52,7 @@ def main(argv=None) -> int:
     p.add_argument("--worlds", type=int, nargs="+", required=True)
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--only", nargs="+", default=[], help="Level names to run; default is every level of the worlds")
+    p.add_argument('--mode', choices=('source', 'creative'), default='source')
     a = p.parse_args(argv)
     for target in (a.output, a.report):
         if target.exists():
@@ -77,6 +78,8 @@ def main(argv=None) -> int:
         cmd = [sys.executable, str(HERE / "asset_enemies.py"), str(a.rom), str(a.levels), str(a.library),
                str(a.output / name), str(a.report / name), "--level", name, "--every", "4",
                "--rgb-profile", str(a.rgb_profile), "--fetch-reference"]
+        if a.mode == 'creative':
+            cmd += ['--mode', 'creative']
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
             err = "" if r.returncode == 0 else (r.stderr.strip().splitlines() or ["failed"])[-1][:200]
