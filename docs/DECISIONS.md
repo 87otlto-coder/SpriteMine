@@ -46,3 +46,7 @@ Decision: only legacy iNES parsing is implemented in Phase 0; detect/reject NES 
 ## 2026-12-13 — M4 becomes headless full-game asset coverage
 
 **Decision:** M4 is broader headless extraction (palettes, sprites, all world maps, more levels, all audio) with a coverage inventory; the PySide6 UI moves to M5. **Why:** Jason wants all assets across the game; the browser library already works as a viewer. **Consequences:** every package passes the research gate and is accepted on its own evidence; all-level and all-sprite decoding are staged, not promised. See [M4_FULL_GAME_COVERAGE.md](M4_FULL_GAME_COVERAGE.md).
+
+## Workbench toolkit and workflow (2026-12-18)
+
+Jason selected Tkinter/ttk and Pillow for M5 to align with ScummBucket. Explore, Create and Export are the shared workflow. Headless library extraction remains independent of presentation. Scene references carry game, ROM fingerprint, catalogue ID, media path, hash and evidence label for future interchange. Authored motion belongs to the scene recipe.
