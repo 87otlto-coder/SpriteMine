@@ -6,6 +6,10 @@
 
 **Updated: 2026-11-22 — owner-approved creative production realignment.** GitHub is authoritative. This file distinguishes merged code, unmerged evidence and actual creative outputs.
 
+## Tkinter Workbench (feature branch)
+
+The owner selected Tkinter and the ScummBucket Explore, Create and Export workflow. The initial native Workbench integrates the verified ROM-only library, editable authored layers, project JSON and scene exports. See [WORKBENCH.md](WORKBENCH.md) for scope, launch and validation.
+
 ## Creative quality (2026-12-18, feature branch)
 
 ROM-only library preparation now discovers the installed emulator and audio library, derives the validated RGB profile, acquires the pinned reference, and captures a fresh World 1-1 graphics frame. A clean full build completed all stages, and the final assembly from its own generated intermediates verified 1,313 catalogue entries and 2,007 files with no missing stages or verification problems. All previous catalogue IDs are retained, and the 201 Creative Loop panoramas passed the complete closure and seam audit. See [UNIFIED_LIBRARY.md](UNIFIED_LIBRARY.md) and [CREATIVE_LOOP.md](CREATIVE_LOOP.md).

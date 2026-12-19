@@ -1,0 +1,241 @@
+"""Verified workbench libraries and portable, authored scene recipes."""
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import mkdtemp
+
+from PIL import Image
+
+from .rom import load_rom
+from .scene_export import encode_gif
+from .unified.catalog import sha256_file, verify
+
+IMAGE_SUFFIXES = {".png", ".gif", ".apng"}
+GAME = "smb3"
+SCHEMA = 1
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+class Library:
+    def __init__(self, directory):
+        self.directory = Path(directory).resolve()
+        self.catalog = json.loads((self.directory / "catalog.json").read_text("utf-8"))
+        self.entries = {entry["id"]: entry for entry in self.catalog["entries"]}
+        self.rom_sha256 = self.catalog["rom_sha256"]
+        for record in [*self.catalog["detail_files"],
+                       *(record for entry in self.entries.values() for record in entry["files"])]:
+            self.path(record["path"])
+        result = verify(self.directory)
+        if result["problems"]:
+            raise ValueError(result["problems"][0])
+        self.checked = result["checked"]
+
+    def path(self, relative):
+        path = (self.directory / relative).resolve()
+        if self.directory not in path.parents:
+            raise ValueError("Media path escapes library")
+        return path
+
+    def reference(self, asset_id, relative):
+        entry = self.entries[asset_id]
+        record = next(record for record in entry["files"] if record["path"] == relative)
+        return {"game": GAME, "rom_sha256": self.rom_sha256, "asset_id": asset_id,
+                "media_path": relative, "sha256": record["sha256"], "label": entry["label"]}
+
+    def resolve(self, reference):
+        expected = self.reference(reference["asset_id"], reference["media_path"])
+        if reference != expected:
+            raise ValueError("Scene asset identity differs from this library")
+        path = self.path(reference["media_path"])
+        if sha256_file(path) != reference["sha256"]:
+            raise ValueError("Scene media hash differs")
+        return path
+
+
+def full_creative_library(library):
+    report_path = library.directory / "build_report.json"
+    if not report_path.is_file():
+        return False
+    report = json.loads(report_path.read_text("utf-8"))
+    panoramas = [entry for entry in library.entries.values()
+                 if entry["id"].startswith("level:panorama:")]
+    return (report.get("missing") == [] and bool(panoramas)
+            and all(entry["meta"].get("playback_mode") == "creative" for entry in panoramas))
+
+
+def open_rom(rom_path, cache, existing=None):
+    """Build privately and publish only a complete, verified library."""
+    digest = load_rom(rom_path).metadata.rom_sha256
+    if existing and existing.rom_sha256 == digest and full_creative_library(existing):
+        return Library(existing.directory)
+    cache.mkdir(parents=True, exist_ok=True)
+    destination = cache / f"{digest}-creative-v1"
+    if destination.is_dir():
+        library = Library(destination)
+        if library.rom_sha256 != digest or not full_creative_library(library):
+            raise ValueError("Cached ROM identity or Creative coverage differs")
+        return library
+    staging = Path(mkdtemp(prefix="build-", dir=cache))
+    output = staging / "library"
+    log = staging / "build.log"
+    command = [sys.executable, "-u", "-m", "spritemine.cli", "library", "build",
+               "--rom", str(Path(rom_path).resolve()), "--out", str(output),
+               "--work", str(staging / "work"), "--panorama-mode", "creative"]
+    with log.open("w", encoding="utf-8") as stream:
+        result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
+                                cwd=Path(__file__).resolve().parents[2])
+    if result.returncode:
+        raise ValueError(f"ROM build failed. See {log}")
+    library = Library(output)
+    if not full_creative_library(library) or library.rom_sha256 != digest:
+        raise ValueError(f"Incomplete ROM build. See {log}")
+    output.rename(destination)
+    return Library(destination)
+
+
+class Media:
+    def __init__(self, path):
+        self.image = Image.open(path)
+        self.ends = []
+        elapsed = 0
+        for index in range(getattr(self.image, "n_frames", 1)):
+            self.image.seek(index)
+            elapsed += max(1, round(self.image.info.get("duration", 100)))
+            self.ends.append(elapsed)
+        self.duration = elapsed
+        self.image.seek(0)
+
+    def frame(self, time_ms):
+        from bisect import bisect_right
+        self.image.seek(bisect_right(self.ends, time_ms % self.duration))
+        return self.image.convert("RGBA")
+
+    def close(self):
+        self.image.close()
+
+
+def new_scene():
+    return {"schema": SCHEMA, "size": [320, 240], "duration_ms": 2000,
+            "background": None, "layers": [], "movement_label": "authored"}
+
+
+class Scene:
+    def __init__(self, library, recipe):
+        if recipe["schema"] != SCHEMA or recipe["movement_label"] != "authored":
+            raise ValueError("Unsupported scene format")
+        self.recipe = recipe
+        self.duration = recipe["duration_ms"]
+        self.size = tuple(recipe["size"])
+        if (not isinstance(self.duration, int) or not 10 <= self.duration <= 120000
+                or self.duration % 10 or len(self.size) != 2
+                or any(not isinstance(n, int) or not 1 <= n <= 8192 for n in self.size)):
+            raise ValueError("Use a 10 ms multiple up to 120 seconds and dimensions 1–8192")
+        self.media = {}
+        self.tick_ms = math.gcd(self.duration, 40)
+        self.ticks = self.duration // self.tick_ms
+        refs = []
+        if recipe["background"]:
+            refs.append(recipe["background"])
+        for layer in recipe["layers"]:
+            period = layer["period_ms"]
+            if not isinstance(period, int) or period <= 0 or self.duration % period:
+                raise ValueError("Each actor period must divide the scene duration")
+            if not 1 <= layer["scale"] <= 8:
+                raise ValueError("Scale must be 1–8")
+            refs.append(layer["asset"])
+        try:
+            for ref in refs:
+                key = ref["media_path"]
+                path = library.resolve(ref)
+                if key not in self.media:
+                    self.media[key] = Media(path)
+        except Exception:
+            self.close()
+            raise
+
+    def _frame(self, ref, time_ms, period):
+        media = self.media[ref["media_path"]]
+        return media.frame((time_ms % period) * media.duration // period)
+
+    def at(self, time_ms):
+        time_ms %= self.duration
+        canvas = Image.new("RGBA", self.size, (25, 26, 30, 255))
+        background = self.recipe["background"]
+        if background:
+            canvas.alpha_composite(self._frame(background, time_ms, self.duration), (0, 0))
+        for layer in self.recipe["layers"]:
+            if not layer["visible"]:
+                continue
+            period = layer["period_ms"]
+            fraction = (time_ms % period) / period
+            patrol = 1 - abs(2 * fraction - 1)
+            position = tuple(round(layer[start] + (layer[end] - layer[start]) * patrol)
+                             for start, end in (("x", "to_x"), ("y", "to_y")))
+            frame = self._frame(layer["asset"], time_ms + layer["phase_ms"], period)
+            scale = layer["scale"]
+            if scale != 1:
+                frame = frame.resize((frame.width * scale, frame.height * scale), Image.Resampling.NEAREST)
+            canvas.alpha_composite(frame, position)
+        return canvas.convert("RGB")
+
+    def render(self, tick):
+        return self.at(tick * self.tick_ms)
+
+    def close(self):
+        for media in self.media.values():
+            media.close()
+
+
+def export_scene(library, recipe, destination, format_name):
+    scene = Scene(library, recipe)
+    destination = Path(destination)
+    manifest = destination.with_name(destination.name + ".json")
+    if destination.exists() or manifest.exists():
+        scene.close()
+        raise FileExistsError(destination)
+    try:
+        if scene.at(0).tobytes() != scene.at(scene.duration).tobytes():
+            raise ValueError("Scene does not close")
+        if format_name == "GIF":
+            encode_gif(scene, destination)
+        elif format_name == "APNG":
+            scene.render(0).save(destination, format="PNG", save_all=True,
+                                 append_images=[scene.render(i) for i in range(1, scene.ticks)],
+                                 duration=scene.tick_ms, loop=0, disposal=0, blend=0)
+        elif format_name == "PNG":
+            scene.render(0).save(destination, format="PNG")
+        else:
+            raise ValueError("Unknown export format")
+        with Image.open(destination) as image:
+            if format_name == "PNG":
+                if image.convert("RGB").tobytes() != scene.render(0).tobytes():
+                    raise ValueError("Export first frame differs")
+            else:
+                tick = 0
+                for index in range(getattr(image, "n_frames", 1)):
+                    image.seek(index)
+                    duration = round(image.info.get("duration", 0))
+                    if duration <= 0 or duration % scene.tick_ms:
+                        raise ValueError("Export frame duration differs")
+                    pixels = image.convert("RGB").tobytes()
+                    for _ in range(duration // scene.tick_ms):
+                        if tick >= scene.ticks or pixels != scene.render(tick).tobytes():
+                            raise ValueError(f"Export pixels differ at tick {tick}")
+                        tick += 1
+                if tick != scene.ticks or image.info.get("loop") != 0:
+                    raise ValueError("Export duration or repeat differs")
+        write_json(manifest,
+                   {"scene": recipe, "format": format_name, "sha256": sha256_file(destination)})
+    except Exception:
+        destination.unlink(missing_ok=True)
+        manifest.unlink(missing_ok=True)
+        raise
+    finally:
+        scene.close()

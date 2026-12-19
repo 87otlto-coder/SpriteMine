@@ -16,6 +16,7 @@ dev = ["pytest>=8,<10"]
 
 [project.scripts]
 spritemine = "spritemine.cli:main"
+spritemine-workbench = "spritemine.workbench:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
