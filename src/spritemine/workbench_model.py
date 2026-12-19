@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import shutil
 import subprocess
 import sys
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -70,7 +74,60 @@ def full_creative_library(library):
             and all(entry["meta"].get("playback_mode") == "creative" for entry in panoramas))
 
 
-def open_rom(rom_path, cache, existing=None):
+class Cancelled(Exception):
+    """The user cancelled a long operation."""
+
+
+def kill_tree(process):
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        import signal
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
+
+
+def run_build(command, log, progress=None, cancel=None, cwd=None):
+    """Run a build command, streaming each output line to the log and progress callback.
+
+    Returns the exit code. Raises Cancelled after killing the whole process tree
+    when the cancel event is set."""
+    cancel = cancel or threading.Event()
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+               else {"start_new_session": True})
+    with Path(log).open("w", encoding="utf-8") as stream:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace", cwd=cwd, **options)
+
+        def pump():
+            for line in process.stdout:
+                stream.write(line)
+                stream.flush()
+                if progress:
+                    progress(line.rstrip("\r\n"))
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        try:
+            while process.poll() is None:
+                if cancel.wait(0.1):
+                    kill_tree(process)
+                    reader.join(5)
+                    raise Cancelled("Cancelled")
+        except BaseException:
+            kill_tree(process)
+            raise
+        reader.join(5)
+        return process.returncode
+
+
+def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     """Build privately and publish only a complete, verified library."""
     digest = load_rom(rom_path).metadata.rom_sha256
     if existing and existing.rom_sha256 == digest and full_creative_library(existing):
@@ -88,10 +145,12 @@ def open_rom(rom_path, cache, existing=None):
     command = [sys.executable, "-u", "-m", "spritemine.cli", "library", "build",
                "--rom", str(Path(rom_path).resolve()), "--out", str(output),
                "--work", str(staging / "work"), "--panorama-mode", "creative"]
-    with log.open("w", encoding="utf-8") as stream:
-        result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
-                                cwd=Path(__file__).resolve().parents[2])
-    if result.returncode:
+    try:
+        code = run_build(command, log, progress, cancel, cwd=Path(__file__).resolve().parents[2])
+    except Cancelled:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if code:
         raise ValueError(f"ROM build failed. See {log}")
     library = Library(output)
     if not full_creative_library(library) or library.rom_sha256 != digest:
@@ -101,7 +160,14 @@ def open_rom(rom_path, cache, existing=None):
 
 
 class Media:
-    def __init__(self, path):
+    """Image or animation with random-access frames.
+
+    PIL can only decode a GIF forwards, so a backwards seek re-decodes from frame 0.
+    Decoded RGBA frames are kept in a byte-budgeted LRU cache, and a miss decodes
+    forwards (caching every frame passed) so scrubbing and loop wrap are fast after
+    the first pass. Returned frames are shared: do not modify them."""
+
+    def __init__(self, path, budget=512 * 1024 * 1024):
         self.image = Image.open(path)
         self.ends = []
         elapsed = 0
@@ -110,15 +176,56 @@ class Media:
             elapsed += max(1, round(self.image.info.get("duration", 100)))
             self.ends.append(elapsed)
         self.duration = elapsed
-        self.image.seek(0)
+        self.size = self.image.size
+        self.budget = budget
+        self.cache = OrderedDict()
+        self.cached_bytes = 0
+        self.position = -1
+        self.decode(0)
+
+    def decode(self, index):
+        if index <= self.position:
+            self.position = -1
+        for step in range(self.position + 1, index + 1):
+            self.image.seek(step)
+            self.position = step
+            if step == index or step not in self.cache:
+                self.store(step, self.image.convert("RGBA"))
+        return self.cache[index]
+
+    def store(self, index, frame):
+        size = frame.width * frame.height * 4
+        if index in self.cache:
+            return
+        while self.cache and self.cached_bytes + size > self.budget:
+            _, old = self.cache.popitem(last=False)
+            self.cached_bytes -= old.width * old.height * 4
+        self.cache[index] = frame
+        self.cached_bytes += size
 
     def frame(self, time_ms):
         from bisect import bisect_right
-        self.image.seek(bisect_right(self.ends, time_ms % self.duration))
-        return self.image.convert("RGBA")
+        index = min(bisect_right(self.ends, time_ms % self.duration), len(self.ends) - 1)
+        if index in self.cache:
+            self.cache.move_to_end(index)
+            return self.cache[index]
+        return self.decode(index)
 
     def close(self):
+        self.cache.clear()
         self.image.close()
+
+
+def copy_file(source, target, overwrite=False):
+    source, target = Path(source), Path(target)
+    if target.exists() and not overwrite:
+        raise FileExistsError(target)
+    partial = target.with_name(f".{target.name}.partial")
+    try:
+        shutil.copyfile(source, partial)
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def new_scene():
@@ -193,13 +300,17 @@ class Scene:
             media.close()
 
 
-def export_scene(library, recipe, destination, format_name):
+def export_scene(library, recipe, destination, format_name, overwrite=False):
+    """Render and verify an export. An existing file is replaced only when overwrite is set,
+    and only after the new export has been completely written and verified."""
     scene = Scene(library, recipe)
-    destination = Path(destination)
-    manifest = destination.with_name(destination.name + ".json")
-    if destination.exists() or manifest.exists():
+    final = Path(destination)
+    final_manifest = final.with_name(final.name + ".json")
+    if not overwrite and (final.exists() or final_manifest.exists()):
         scene.close()
-        raise FileExistsError(destination)
+        raise FileExistsError(final)
+    destination = final.with_name(f".{final.name}.partial")
+    manifest = final_manifest.with_name(f".{final_manifest.name}.partial")
     try:
         if scene.at(0).tobytes() != scene.at(scene.duration).tobytes():
             raise ValueError("Scene does not close")
@@ -233,6 +344,8 @@ def export_scene(library, recipe, destination, format_name):
                     raise ValueError("Export duration or repeat differs")
         write_json(manifest,
                    {"scene": recipe, "format": format_name, "sha256": sha256_file(destination)})
+        os.replace(destination, final)
+        os.replace(manifest, final_manifest)
     except Exception:
         destination.unlink(missing_ok=True)
         manifest.unlink(missing_ok=True)

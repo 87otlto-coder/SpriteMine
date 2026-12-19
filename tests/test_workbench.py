@@ -46,3 +46,53 @@ def test_scene_closure_and_export(tmp_path):
     invalid["layers"][0]["asset"]["sha256"] = "b" * 64
     with pytest.raises(ValueError, match="identity"):
         Scene(lib, invalid)
+
+
+def test_media_random_access_and_cache_budget(tmp_path):
+    from spritemine.workbench_model import Media
+    path = tmp_path / "m.gif"
+    frames = [Image.new("RGB", (4, 4), (i * 20, 0, 0)) for i in range(8)]
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=40, loop=0)
+    for budget in (10**9, 4 * 4 * 4 * 3):  # roomy cache and a three-frame cache
+        media = Media(path, budget=budget)
+        for index in (5, 2, 7, 0, 3, 3, 6, 1):
+            assert media.frame(index * 40).getpixel((0, 0))[0] == index * 20
+        assert media.frame(8 * 40 + 80).getpixel((0, 0))[0] == 40  # wraps
+        if budget < 10**9:
+            assert len(media.cache) <= 3
+        media.close()
+
+
+def test_export_overwrite_is_explicit_and_atomic(tmp_path):
+    lib = library(tmp_path)
+    recipe = new_scene()
+    recipe["size"] = [4, 4]
+    recipe["duration_ms"] = 80
+    out = tmp_path / "still.png"
+    export_scene(lib, recipe, out, "PNG")
+    first = out.read_bytes()
+    with pytest.raises(FileExistsError):
+        export_scene(lib, recipe, out, "PNG")
+    recipe["background"] = lib.reference("sprite:actor", "sprites/actor.gif")
+    export_scene(lib, recipe, out, "PNG", overwrite=True)
+    assert out.read_bytes() != first
+    assert sorted(p.name for p in tmp_path.glob(".*partial")) == []
+    bad = copy.deepcopy(recipe)
+    bad["duration_ms"] = 79
+    with pytest.raises(ValueError):
+        export_scene(lib, bad, out, "PNG", overwrite=True)
+    assert out.is_file()
+
+
+def test_run_build_streams_and_cancels(tmp_path):
+    import sys, threading
+    from spritemine.workbench_model import Cancelled, run_build
+    lines = []
+    code = run_build([sys.executable, "-c", "print('one'); print('two')"], tmp_path / "a.log", lines.append)
+    assert code == 0 and lines == ["one", "two"]
+    assert (tmp_path / "a.log").read_text().split() == ["one", "two"]
+    assert run_build([sys.executable, "-c", "raise SystemExit(3)"], tmp_path / "b.log") == 3
+    cancel = threading.Event()
+    threading.Timer(0.5, cancel.set).start()
+    with pytest.raises(Cancelled):
+        run_build([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path / "c.log", cancel=cancel)

@@ -6,7 +6,6 @@ import copy
 import json
 import os
 import queue
-import shutil
 import threading
 import time
 import tkinter as tk
@@ -15,7 +14,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from .workbench_model import IMAGE_SUFFIXES, Library, Media, Scene, export_scene, new_scene, open_rom, write_json
+from .workbench_model import (IMAGE_SUFFIXES, Cancelled, Library, Media, Scene, copy_file, export_scene,
+                              new_scene, open_rom, write_json)
 
 BG, PANEL, INK, MUTED, ACCENT = "#191a1e", "#24252b", "#f3efe8", "#b9b5af", "#e8b178"
 
@@ -34,6 +34,10 @@ class Workbench:
         self.media = self.scene = None
         self.recipe = new_scene()
         self.results = queue.Queue()
+        self.log_lines = queue.Queue()
+        self.cancel = threading.Event()
+        self.log_window = self.log_text = None
+        self.saved_recipe = new_scene()
         self.busy = False
         self.playing = False
         self.started = 0.0
@@ -69,8 +73,13 @@ class Workbench:
         ttk.Label(toolbar, textvariable=self.library_name).pack(side="left", fill="x", expand=True)
         ttk.Button(toolbar, text="Open ROM…", command=self.choose_rom).pack(side="right", padx=4)
         ttk.Button(toolbar, text="Open library…", command=self.choose_library).pack(side="right", padx=4)
+        footer = ttk.Frame(root)
+        footer.pack(side="bottom", fill="x")
         self.status = tk.StringVar(value="Ready")
-        ttk.Label(root, textvariable=self.status, padding=(12, 7), foreground=MUTED).pack(side="bottom", fill="x")
+        ttk.Label(footer, textvariable=self.status, padding=(12, 7), foreground=MUTED).pack(side="left", fill="x", expand=True)
+        self.progress = ttk.Progressbar(footer, mode="indeterminate", length=140)
+        self.log_button = ttk.Button(footer, text="Build log", command=self.show_log)
+        self.cancel_button = ttk.Button(footer, text="Cancel", command=self.cancel_build)
         self.tabs = ttk.Notebook(root)
         self.tabs.pack(fill="both", expand=True, padx=10)
         self.explore, self.create, self.export = (ttk.Frame(self.tabs, padding=8) for _ in range(3))
@@ -82,27 +91,56 @@ class Workbench:
         self.build_export()
         root.after(50, self.poll)
         root.after(40, self.animate)
+        root.protocol("WM_DELETE_WINDOW", self.close)
         if library:
             self.background(lambda: Library(library), self.set_library, "Verifying library…")
 
-    def background(self, work, callback, status):
+    def background(self, work, callback, status, cancellable=False):
         if self.busy:
             self.status.set("Another operation is running")
             return
         self.busy = True
+        self.cancel.clear()
         self.status.set(status)
+        self.progress.pack(side="right", padx=6)
+        self.progress.start(15)
+        if cancellable:
+            self.cancel_button.pack(side="right", padx=4)
+            self.log_button.pack(side="right", padx=4)
+            self.log_lines.put(None)
         def run():
             try:
                 self.results.put((callback, work(), None))
+            except Cancelled:
+                self.results.put((callback, None, Cancelled))
             except Exception as error:
                 self.results.put((callback, None, str(error)))
         threading.Thread(target=run, daemon=True).start()
 
     def poll(self):
+        while True:
+            try:
+                line = self.log_lines.get_nowait()
+            except queue.Empty:
+                break
+            if line is None:
+                if self.log_text:
+                    self.log_text.delete("1.0", "end")
+            else:
+                if line.strip():
+                    self.status.set(f"Building: {line.strip()[:160]}")
+                if self.log_text:
+                    self.log_text.insert("end", line + "\n")
+                    self.log_text.see("end")
         try:
             callback, result, error = self.results.get_nowait()
             self.busy = False
-            if error:
+            self.progress.stop()
+            for widget in (self.progress, self.cancel_button):
+                widget.pack_forget()
+            if error is Cancelled:
+                self.status.set("Cancelled. Nothing was published.")
+            elif error:
                 self.status.set(error)
                 messagebox.showerror("SpriteMine", error)
             else:
@@ -110,6 +148,35 @@ class Workbench:
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
+
+    def cancel_build(self):
+        self.cancel.set()
+        self.status.set("Cancelling…")
+
+    def show_log(self):
+        if self.log_window and self.log_window.winfo_exists():
+            self.log_window.lift()
+            return
+        self.log_window = tk.Toplevel(self.root)
+        self.log_window.title("SpriteMine build log")
+        self.log_window.geometry("800x400")
+        self.log_text = tk.Text(self.log_window, bg=PANEL, fg=INK, wrap="none")
+        self.log_text.pack(fill="both", expand=True)
+
+    def dirty(self):
+        return self.recipe != self.saved_recipe
+
+    def confirm_discard(self):
+        return not self.dirty() or messagebox.askyesno(
+            "SpriteMine", "The current scene has unsaved changes. Discard them?")
+
+    def close(self):
+        if self.busy and not messagebox.askyesno("SpriteMine", "An operation is still running. Quit anyway?"):
+            return
+        if not self.confirm_discard():
+            return
+        self.cancel.set()
+        self.root.destroy()
 
     def guard(self, action):
         try:
@@ -120,14 +187,16 @@ class Workbench:
 
     def choose_rom(self):
         path = filedialog.askopenfilename(filetypes=[("NES ROM", "*.nes *.zip"), ("All files", "*.*")])
-        if path:
-            existing = self.library
-            self.background(lambda: open_rom(path, self.cache, existing), self.set_library,
-                            "Preparing full ROM library. First import can take a long time…")
+        if path and self.confirm_discard():
+            existing, cancel = self.library, self.cancel
+            self.background(lambda: open_rom(path, self.cache, existing, self.log_lines.put, cancel),
+                            self.set_library,
+                            "Preparing full ROM library. First import can take a long time…",
+                            cancellable=True)
 
     def choose_library(self):
         path = filedialog.askdirectory()
-        if path:
+        if path and self.confirm_discard():
             self.background(lambda: Library(path), self.set_library, "Verifying library…")
 
     def set_library(self, library):
@@ -139,6 +208,7 @@ class Workbench:
         self.library = library
         self.library_name.set(f"Super Mario Bros. 3   ·   {len(library.entries):,} assets")
         self.recipe = new_scene()
+        self.saved_recipe = new_scene()
         self.update_scene()
         self.refresh_tree()
         self.status.set(f"Verified {library.checked:,} files   ·   {library.directory}")
@@ -301,12 +371,13 @@ class Workbench:
     def copy_media(self):
         ref = self.reference()
         source = self.library.resolve(ref)
-        destination = filedialog.asksaveasfilename(initialfile=source.name)
+        destination = filedialog.asksaveasfilename(initialfile=source.name, defaultextension=source.suffix,
+                                                   filetypes=[(f"{source.suffix} media", f"*{source.suffix}")])
         if destination:
             target = Path(destination)
-            if target.exists() or target.suffix.lower() != source.suffix.lower():
-                raise ValueError("Choose a new filename with the original extension")
-            shutil.copyfile(source, target)
+            if target.suffix.lower() != source.suffix.lower():
+                raise ValueError("Keep the original extension")
+            copy_file(source, target, overwrite=True)  # the save dialog already confirmed replacing
             self.status.set(f"Exported {target}")
 
     def build_create(self):
@@ -373,7 +444,9 @@ class Workbench:
         self.seek(0)
 
     def reset_scene(self):
-        self.update_scene(new_scene())
+        if self.confirm_discard():
+            self.update_scene(new_scene())
+            self.saved_recipe = new_scene()
 
     def layer_index(self):
         selection = self.layers.curselection()
@@ -430,14 +503,16 @@ class Workbench:
             if not path.lower().endswith(".json"):
                 raise ValueError("Project filename must end in .json")
             write_json(Path(path), self.recipe)
+            self.saved_recipe = copy.deepcopy(self.recipe)
             self.status.set(f"Saved {path}")
 
     def load_project(self):
         if not self.library:
             raise ValueError("Open the source library first")
         path = filedialog.askopenfilename(filetypes=[("SpriteMine scene", "*.json")])
-        if path:
+        if path and self.confirm_discard():
             self.update_scene(json.loads(Path(path).read_text("utf-8")))
+            self.saved_recipe = copy.deepcopy(self.recipe)
 
     def build_export(self):
         ttk.Label(self.export, text="Export scene", font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=12)
@@ -454,10 +529,11 @@ class Workbench:
         if not self.library or not self.scene:
             raise ValueError("Create a scene first")
         suffix = ".gif" if format_name == "GIF" else ".png"
-        path = filedialog.asksaveasfilename(defaultextension=suffix)
+        path = filedialog.asksaveasfilename(defaultextension=suffix, filetypes=[(format_name, f"*{suffix}")])
         if path:
             recipe, library = copy.deepcopy(self.recipe), self.library
-            self.background(lambda: export_scene(library, recipe, path, format_name),
+            # the save dialog already confirmed replacing an existing file
+            self.background(lambda: export_scene(library, recipe, path, format_name, overwrite=True),
                             lambda _: self.status.set(f"Exported {path}"), "Rendering scene…")
 
     def change_tab(self, _=None):
