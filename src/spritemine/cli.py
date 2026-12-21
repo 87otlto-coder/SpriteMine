@@ -74,9 +74,10 @@ def _bundle_export_all(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="spritemine bundle export-all")
     p.add_argument("--library", type=Path, required=True, help="A finished Library-<ts> folder (read only)")
     p.add_argument("--out", type=Path, required=True, help="Folder that receives one bundle folder per sequence")
+    p.add_argument("--parts", nargs="+", default=["sprites"], help="sprites maps terrain panoramas (default: sprites)")
     args = p.parse_args(argv)
     try:
-        summary = export_all_bundles(args.library, args.out,
+        summary = export_all_bundles(args.library, args.out, parts=args.parts,
                                      progress=lambda d, t, e: print(f"{d + 1}/{t} {e}", file=sys.stderr))
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "export_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

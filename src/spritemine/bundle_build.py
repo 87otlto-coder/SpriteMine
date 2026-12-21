@@ -8,7 +8,7 @@ Steps, each reported as a ``PROGRESS<TAB>fraction<TAB>message`` line on stdout (
    carries this ROM's hash, else one built earlier in ``--cache``. Nothing found: build one with only the stages the sprite
    bundles need (levels and sprites; no links, graphics, panoramas or audio), privately, and publish it into the cache only
    when it completed. The ROM is only read.
-2. Export every sprite entry that has captured sequences (``animbundle.export_all_bundles``) into ``<out>.partial``, then
+2. Export every entry of the requested ``--parts`` (``animbundle.export_all_bundles``) into ``<out>.partial``, then
    rename to ``<out>`` and write ``export_summary.json`` there. A cancelled or failed run leaves no ``<out>``.
 
 Cancel: create the ``--cancel-file`` (or press Ctrl+C). The build's whole process tree is killed (Windows Job Object) and the
@@ -28,8 +28,16 @@ from . import animbundle
 from .rom import RomFormatError, load_rom
 from .workbench_model import Cancelled, remove_tree, run_build
 
-BUILD_STAGES_SKIPPED = ["links", "graphics", "panoramas", "audio"]
-CACHE_SUFFIX = "-sprites-v1"
+DEFAULT_PARTS = ("sprites", "maps", "terrain")      # panoramas are opt-in: a 25 minute extra stage and very large frames
+
+
+def skipped_stages(parts) -> list[str]:
+    """Pipeline stages a library for these parts does not need. Levels feed sprites and terrain; world maps need no stage."""
+    return ["links", "graphics", "audio"] + ([] if "panoramas" in parts else ["panoramas"])
+
+
+def cache_suffix(parts) -> str:
+    return "-sprites" + ("-panoramas" if "panoramas" in parts else "") + "-v2"
 # Rough share of the progress bar: a first sprite-only build is about 15 minutes, nearly all of it the sprite stage.
 LEVELS_END, SPRITES_END, BUILD_END = 0.03, 0.88, 0.90
 EXPECTED_SPRITE_RUNS = 392
@@ -39,7 +47,7 @@ def report(fraction: float, message: str) -> None:
     print(f"PROGRESS\t{fraction:.4f}\t{message}", flush=True)
 
 
-def find_library(rom_sha256: str, explicit: Path | None, search: list[Path], cache: Path) -> Path | None:
+def find_library(rom_sha256: str, explicit: Path | None, search: list[Path], cache: Path, parts=("sprites",)) -> Path | None:
     """A finished library for this ROM, or None. An explicit library that is for another ROM is an error, not a miss."""
     def sha_of(folder: Path) -> str | None:
         try:
@@ -54,13 +62,14 @@ def find_library(rom_sha256: str, explicit: Path | None, search: list[Path], cac
         if got != rom_sha256:
             raise ValueError(f"library {explicit} was built from a different ROM ({got[:12]}, expected {rom_sha256[:12]})")
         return explicit
-    cached = cache / (rom_sha256[:16] + CACHE_SUFFIX) / "library"
+    cached = cache / (rom_sha256[:16] + cache_suffix(parts)) / "library"
     candidates = [cached] + [c for root in search if root.is_dir() for c in sorted(root.iterdir(), reverse=True) if c.is_dir()]
     for folder in candidates:
         if sha_of(folder) == rom_sha256 and (folder / "catalog.json").is_file():
-            # a library with no sprite section cannot feed bundles, whatever its ROM hash
+            # a library missing a requested part cannot feed those bundles, whatever its ROM hash
             cat = json.loads((folder / "catalog.json").read_text(encoding="utf-8"))
-            if any(e.get("section") == "sprites" for e in cat.get("entries", [])):
+            have = {animbundle._part_of(e) for e in cat.get("entries", [])}
+            if set(parts) <= have:
                 return folder
     return None
 
@@ -85,13 +94,13 @@ def stage_tracker(emit):
     return on_line
 
 
-def build_sprite_library(rom: Path, cache: Path, digest: str, cancel: threading.Event, jobs: int = 4) -> Path:
+def build_sprite_library(rom: Path, cache: Path, digest: str, cancel: threading.Event, jobs: int = 4, parts=DEFAULT_PARTS) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
-    destination = cache / (digest[:16] + CACHE_SUFFIX) / "library"
+    destination = cache / (digest[:16] + cache_suffix(parts)) / "library"
     staging = Path(mkdtemp(prefix="build-", dir=cache))
     output, log = staging / "library", staging / "build.log"
     command = [sys.executable, "-u", "-m", "spritemine.cli", "library", "build", "--rom", str(rom.resolve()),
-               "--out", str(output), "--work", str(staging / "work"), "--jobs", str(jobs), "--skip", *BUILD_STAGES_SKIPPED]
+               "--out", str(output), "--work", str(staging / "work"), "--jobs", str(jobs), "--skip", *skipped_stages(parts)]
     try:
         code = run_build(command, log, stage_tracker(report), cancel, cwd=Path(__file__).resolve().parents[2])
     except BaseException:
@@ -102,9 +111,9 @@ def build_sprite_library(rom: Path, cache: Path, digest: str, cancel: threading.
         keep.write_bytes(log.read_bytes()) if log.is_file() else None
         remove_tree(staging)
         raise ValueError(f"library build failed (exit {code}); log kept at {keep}")
-    if find_library(digest, output, [], cache) is None:
+    if find_library(digest, output, [], cache, parts) is None:
         remove_tree(staging)
-        raise ValueError("library build finished but has no sprite entries")
+        raise ValueError(f"library build finished but lacks entries for: {', '.join(parts)}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     output.rename(destination)
     remove_tree(staging)               # the multi-GB work folder is not needed once the library is published
@@ -120,6 +129,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--search", type=Path, action="append", default=[], help="Folder of finished Library-<ts> folders to reuse")
     p.add_argument("--cancel-file", type=Path, help="Cancel when this file appears")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--parts", nargs="+", default=list(DEFAULT_PARTS), choices=animbundle.PARTS,
+                   help="what to export (default: sprites maps terrain; panoramas adds a 25 minute build stage and big output)")
     args = p.parse_args(argv)
     cancel = threading.Event()
     if args.cancel_file:
@@ -134,10 +145,11 @@ def main(argv: list[str]) -> int:
             raise ValueError(f"output folder already exists: {args.out}")
         digest = load_rom(args.rom).metadata.rom_sha256
         report(0.0, f"ROM {digest[:12]} verified")
-        library = find_library(digest, args.library, args.search, args.cache)
+        library = find_library(digest, args.library, args.search, args.cache, args.parts)
         if library is None:
-            report(0.0, "No library for this ROM yet; building the sprite library (about 15 minutes, first time only)")
-            library = build_sprite_library(args.rom, args.cache, digest, cancel, args.jobs)
+            report(0.0, "No library for this ROM yet; building it (about 15 minutes, first time only"
+                        + ("; panoramas add about 25 more)" if "panoramas" in args.parts else ")"))
+            library = build_sprite_library(args.rom, args.cache, digest, cancel, args.jobs, args.parts)
         else:
             report(BUILD_END, f"Using existing library {library}")
         if partial.exists():
@@ -146,7 +158,7 @@ def main(argv: list[str]) -> int:
         def step(done, total, entry):
             report(BUILD_END + (1 - BUILD_END) * done / max(total, 1), f"Exporting {done + 1} of {total}: {entry}")
 
-        summary = animbundle.export_all_bundles(library, partial / "bundles", progress=step, cancel=cancel)
+        summary = animbundle.export_all_bundles(library, partial / "bundles", progress=step, cancel=cancel, parts=args.parts)
         if summary["cancelled"]:
             raise Cancelled("Cancelled")
         if not summary["bundles"]:

@@ -78,17 +78,22 @@ def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: 
     return _export_row(library, catalog, cat_path, find_entry(catalog, entry), out, builder_commit)
 
 
-def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None) -> dict:
+def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None,
+                       parts=("sprites",)) -> dict:
     """Export every sprite entry of a library that has captured sequences.
 
     ``progress(done, total, entry_id)`` is called before each entry; ``cancel`` is an object with ``is_set()`` (checked between
     entries, so a cancel never leaves half a bundle: the entry in flight finishes). An entry that cannot be exported does not stop the
     run; it is listed under ``skipped`` (no captured sequence) or ``failed`` (anything else) with its reason. Returns a summary;
-    ``cancelled`` is true when the run stopped early."""
+    ``cancelled`` is true when the run stopped early. ``parts`` picks what is exported: ``sprites`` (captured sequences),
+    ``maps`` (overworld map renders), ``terrain`` (decoded level terrain pictures) and ``panoramas`` (enemy panorama GIFs, large)."""
     library, out = Path(library), Path(out)
+    unknown = set(parts) - set(PARTS)
+    if unknown:
+        raise BundleError(f"unknown parts: {', '.join(sorted(unknown))} (choose from {', '.join(PARTS)})")
     cat_path, catalog = _load_catalog(library)
-    rows = [e for e in catalog["entries"] if e["section"] == "sprites"]
-    summary = {"library": str(library), "rom_sha256": catalog["rom_sha256"], "entries": len(rows), "bundles": 0,
+    rows = [e for e in catalog["entries"] if _part_of(e) in parts]
+    summary = {"library": str(library), "rom_sha256": catalog["rom_sha256"], "parts": list(parts), "entries": len(rows), "bundles": 0,
                "exported": [], "skipped": [], "failed": [], "cancelled": False}
     for done, row in enumerate(rows):
         if cancel is not None and cancel.is_set():
@@ -97,7 +102,9 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
         if progress:
             progress(done, len(rows), row["id"])
         try:
-            folders = _export_row(library, catalog, cat_path, row, out, builder_commit)
+            part = _part_of(row)
+            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit) if part == "sprites"
+                       else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
         except BundleError as exc:
             bucket = "skipped" if "no captured animation" in str(exc) else "failed"
             summary[bucket].append({"entry": row["id"], "reason": str(exc)})
@@ -183,6 +190,94 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
             "playback": {"loop": {"enabled": False, "start_frame": 0, "end_frame": len(entries) - 1, "verified": False},
                          "direction": "forward", "phase_ticks": 0, "flip_x": False},
             "extra": {"anchor_edge": anchor_edge, "game_frames_total": seq.get("frames")},
+        }
+        (folder / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+        written.append(folder)
+    return written
+
+
+PARTS = ("sprites", "maps", "terrain", "panoramas")
+MS_TIMEBASE = {"hz_num": 1000, "hz_den": 1, "unit": "millisecond"}
+
+
+def _part_of(row: dict) -> str | None:
+    """Which export part a catalog entry belongs to, or None when it is not exported as an animation bundle."""
+    if row["section"] == "sprites":
+        return "sprites"
+    if row["id"].startswith("map:rom:world") and row["kind"] in ("graphic", "animation"):
+        return "maps"
+    if row["id"].startswith("level:terrain:") and row["kind"] == "terrain-map":
+        return "terrain"
+    if row["id"].startswith("level:panorama:") and row["kind"] == "panorama":
+        return "panoramas"
+    return None
+
+
+_PICTURE_NOTE = {
+    "maps": "Overworld background rendered from the ROM's map data (background only: no sprites, no player). A picture of the map, not its layout data.",
+    "terrain": "Level terrain drawn from decoded level data, as one wide picture. Objects and enemies are not on it. A picture, not a scrollable room.",
+    "panoramas": "Enemy panorama of a level: a rendered, composed animation of enemies moving through the level. Not a gameplay capture and not a scrollable room.",
+}
+
+
+def _picture_files(row: dict, part: str) -> list[dict]:
+    """The catalog file records to turn into bundles, in order (one bundle per file)."""
+    files = row["files"]
+    if part == "maps":
+        animated = [f for f in files if f["path"].endswith(".apng")]
+        return animated or [f for f in files if f["path"].endswith(".png")][:1]
+    if part == "terrain":
+        return [f for f in files if f["path"].endswith(".png") and not f["path"].endswith("_objects.png")][:1]
+    return [f for f in files if f["path"].endswith(".gif")]
+
+
+def _export_picture_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path,
+                        builder_commit: str | None, part: str) -> list[Path]:
+    import io
+    from PIL import ImageSequence
+    chosen = _picture_files(row, part)
+    if not chosen:
+        raise BundleError(f"{row['id']} lists no {part} picture file")
+    written = []
+    for index, ref in enumerate(chosen):
+        image = Image.open(io.BytesIO(_checked(library, ref["path"], ref["sha256"])))
+        frames, durations = [], []
+        for frame in ImageSequence.Iterator(image):
+            durations.append(max(1, round(frame.info.get("duration", 100))))
+            frames.append(frame.convert("RGBA"))
+        width, height = frames[0].size
+        if any(f.size != (width, height) for f in frames):
+            raise BundleError(f"{ref['path']}: frames differ in size")
+        if any(a not in (0, 255) for f in frames for a in f.getchannel("A").getextrema()):
+            raise BundleError(f"{ref['path']}: partial transparency is not allowed in animbundle/1")
+        folder = out / f"{slug(row['id'])}.pic{index}"
+        if folder.exists() and any(folder.iterdir()):
+            raise BundleError(f"output folder is not empty: {folder}")
+        (folder / "frames").mkdir(parents=True, exist_ok=True)
+        by_hash: dict[bytes, dict] = {}
+        entries = []
+        for frame, ticks in zip(frames, durations):
+            raw = frame.tobytes()
+            if raw not in by_hash:
+                name = f"frames/{len(by_hash):04d}.png"
+                frame.save(folder / name)
+                by_hash[raw] = {"file": name, "sha256": _sha256((folder / name).read_bytes())}
+            entries.append({**by_hash[raw], "ticks": ticks, "anchor": [0, 0]})
+        animated = len(frames) > 1
+        suffix = "" if len(chosen) == 1 else f" ({Path(ref['path']).stem})"
+        bundle = {
+            "schema": SCHEMA, "id": f"smb3:{row['id']}:pic{index}", "name": row["name"] + suffix,
+            "source": {"tool": "spritemine", "tool_commit": builder_commit or row["provenance"].get("builder_commit"),
+                       "exporter": EXPORTER, "game": GAME, "edition": EDITION, "rom_sha256": catalog["rom_sha256"],
+                       "catalog_entry": row["id"], "stage": row["provenance"].get("stage"), "part": part,
+                       "source_file": ref["path"], "library_catalog_sha256": _sha256(cat_path.read_bytes())},
+            "label": row["label"], "note": _PICTURE_NOTE[part],
+            "canvas": {"width": width, "height": height, "transparency": "alpha",
+                       "palette": "baked colours of the library picture (never re-paletted)"},
+            "timebase": MS_TIMEBASE, "frames": entries,
+            "playback": {"loop": {"enabled": animated, "start_frame": 0, "end_frame": len(entries) - 1, "verified": False},
+                         "direction": "forward", "phase_ticks": 0, "flip_x": False},
+            "extra": {"anchor": "top-left", "frames_in_file": len(frames), "distinct_pictures": len(by_hash)},
         }
         (folder / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
         written.append(folder)

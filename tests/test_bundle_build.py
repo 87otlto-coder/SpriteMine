@@ -87,14 +87,14 @@ def test_build_uses_a_matching_library_and_publishes_atomically(tmp_path, capsys
     library_with(tmp_path / "libs" / "Library-0", ["Z"], "cd" * 32)          # another ROM: ignored
     out = tmp_path / "out"
     assert main(["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "cache"), "--out", str(out),
-                 "--search", str(tmp_path / "libs")]) == 0
+                 "--search", str(tmp_path / "libs"), "--parts", "sprites"]) == 0
     assert (out / "bundles" / "sprite_object_1_A.seq0" / "bundle.json").is_file() and (out / "export_summary.json").is_file()
     assert not (tmp_path / "out.partial").exists()
     lines = [l.split("\t") for l in capsys.readouterr().out.splitlines() if l.startswith("PROGRESS")]
     assert float(lines[-1][1]) == 1.0 and "2 bundles" in lines[-1][2]
     assert [float(l[1]) for l in lines] == sorted(float(l[1]) for l in lines)
     assert main(["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "cache"), "--out", str(out),
-                 "--library", str(lib)]) == 2                              # never overwrites an existing output
+                 "--library", str(lib), "--parts", "sprites"]) == 2                              # never overwrites an existing output
 
 
 def test_explicit_library_for_another_rom_is_refused(tmp_path, capsys):
@@ -120,11 +120,11 @@ def test_a_missing_library_is_built_from_sprite_stages_only_and_cached(tmp_path,
         return 0
 
     monkeypatch.setattr(bundle_build, "run_build", fake_run_build)
-    assert main(["bundle", "build", "--rom", str(rom), "--cache", str(cache), "--out", str(tmp_path / "o1")]) == 0
+    assert main(["bundle", "build", "--rom", str(rom), "--cache", str(cache), "--out", str(tmp_path / "o1"), "--parts", "sprites"]) == 0
     command = commands[0]
-    assert command[command.index("--skip") + 1:] == ["links", "graphics", "panoramas", "audio"]
+    assert command[command.index("--skip") + 1:] == ["links", "graphics", "audio", "panoramas"]
     assert (tmp_path / "o1" / "bundles").is_dir() and not list(cache.glob("build-*"))
-    assert main(["bundle", "build", "--rom", str(rom), "--cache", str(cache), "--out", str(tmp_path / "o2")]) == 0
+    assert main(["bundle", "build", "--rom", str(rom), "--cache", str(cache), "--out", str(tmp_path / "o2"), "--parts", "sprites"]) == 0
     assert len(commands) == 1                                            # second run reused the cached library
 
 
@@ -141,7 +141,7 @@ def test_cancel_during_build_removes_staging_and_output(tmp_path, monkeypatch, c
     assert main(["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "cache"), "--out", str(tmp_path / "o"),
                  "--cancel-file", str(flag)]) == 3
     assert not (tmp_path / "o").exists() and not (tmp_path / "o.partial").exists()
-    assert not list((tmp_path / "cache").glob("build-*")) and not list((tmp_path / "cache").glob("*-sprites-v1"))
+    assert not list((tmp_path / "cache").glob("build-*")) and not list((tmp_path / "cache").glob("*-sprites*-v2"))
 
 
 def test_failed_build_keeps_only_its_log(tmp_path, monkeypatch, capsys):
@@ -155,3 +155,70 @@ def test_failed_build_keeps_only_its_log(tmp_path, monkeypatch, capsys):
     assert main(["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "c"), "--out", str(tmp_path / "o")]) == 2
     assert "exit 7" in capsys.readouterr().err and len(list((tmp_path / "c").glob("failed-*.log"))) == 1
     assert not list((tmp_path / "c").glob("build-*"))
+
+
+def picture_library(root, rom_sha, panorama_gif=True):
+    """A library holding a 2-frame APNG map, a terrain PNG with an objects overlay, and a 3-frame panorama GIF."""
+    (root / "pics").mkdir(parents=True)
+    colours = [(200, 0, 0, 255), (0, 200, 0, 255), (0, 0, 200, 255)]
+    frames = [Image.new("RGBA", (6, 4), c) for c in colours]
+    frames[0].save(root / "pics" / "map.apng", format="PNG", save_all=True, append_images=frames[1:2], duration=[100, 250], loop=0)
+    frames[0].save(root / "pics" / "terrain.png")
+    frames[1].save(root / "pics" / "terrain_objects.png")
+    still = [f.convert("P") for f in frames]
+    still[0].save(root / "pics" / "pan.gif", save_all=True, append_images=[still[1], still[0]], duration=[40, 40, 80], loop=0)
+
+    def row(eid, section, kind, label, names, stage):
+        files = []
+        for n in names:
+            data = (root / "pics" / n).read_bytes()
+            files.append({"path": f"pics/{n}", "sha256": _sha(data), "bytes": len(data)})
+        return {"id": eid, "section": section, "kind": kind, "name": eid.split(":")[-1], "label": label, "files": files,
+                "provenance": {"builder_commit": "c0ffee", "stage": stage}, "meta": {}}
+
+    cat = {"schema": 2, "rom_sha256": rom_sha, "entries": [
+        row("map:rom:world1:still", "graphics", "animation", "rendered", ["map.apng"], "graphics-library"),
+        row("level:terrain:W1", "levels", "terrain-map", "decoded", ["terrain.png", "terrain_objects.png"], "levels"),
+        row("level:panorama:W1", "levels", "panorama", "composed", ["pan.gif"], "panoramas"),
+        row("link:area:x", "links", "area", "decoded", [], "links")], "detail_files": []}
+    (root / "catalog.json").write_text(json.dumps(cat))
+    return root
+
+
+def test_picture_parts_become_timed_bundles(tmp_path):
+    lib = picture_library(tmp_path / "lib", "ab" * 32)
+    summary = animbundle.export_all_bundles(lib, tmp_path / "out", parts=("maps", "terrain"))
+    assert summary["bundles"] == 2 and not summary["failed"]
+    m = json.loads((tmp_path / "out" / "map_rom_world1_still.pic0" / "bundle.json").read_text())
+    assert [f["ticks"] for f in m["frames"]] == [100, 250] and m["timebase"]["hz_num"] == 1000
+    assert m["label"] == "rendered" and m["playback"]["loop"]["enabled"] and not m["playback"]["loop"]["verified"]
+    assert m["canvas"]["width"] == 6 and m["frames"][0]["anchor"] == [0, 0] and m["source"]["part"] == "maps"
+    t = json.loads((tmp_path / "out" / "level_terrain_W1.pic0" / "bundle.json").read_text())
+    assert len(t["frames"]) == 1 and not t["playback"]["loop"]["enabled"] and t["source"]["source_file"] == "pics/terrain.png"
+
+
+def test_panorama_dedupes_equal_frames_and_is_opt_in(tmp_path):
+    lib = picture_library(tmp_path / "lib", "ab" * 32)
+    default = animbundle.export_all_bundles(lib, tmp_path / "o1")
+    assert default["bundles"] == 0                                        # default part is sprites only
+    summary = animbundle.export_all_bundles(lib, tmp_path / "o2", parts=("panoramas",))
+    b = json.loads((tmp_path / "o2" / "level_panorama_W1.pic0" / "bundle.json").read_text())
+    assert [f["ticks"] for f in b["frames"]] == [40, 40, 80] and b["extra"]["distinct_pictures"] == 2
+    assert len(list((tmp_path / "o2" / "level_panorama_W1.pic0" / "frames").iterdir())) == 2 and summary["bundles"] == 1
+
+
+def test_unknown_part_and_changed_picture_are_refused(tmp_path):
+    lib = picture_library(tmp_path / "lib", "ab" * 32)
+    with pytest.raises(animbundle.BundleError, match="unknown parts"):
+        animbundle.export_all_bundles(lib, tmp_path / "o", parts=("audio",))
+    (lib / "pics" / "terrain.png").write_bytes(b"x")
+    summary = animbundle.export_all_bundles(lib, tmp_path / "o2", parts=("terrain",))
+    assert "catalog hash" in summary["failed"][0]["reason"] and summary["bundles"] == 0
+
+
+def test_build_requires_requested_parts_in_a_found_library(tmp_path):
+    rom = rom_file(tmp_path)
+    picture_library(tmp_path / "libs" / "L1", ROM_SHA)
+    assert main(["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "c"), "--out", str(tmp_path / "o"),
+                 "--search", str(tmp_path / "libs"), "--parts", "maps", "terrain", "panoramas"]) == 0
+    assert bundle_build.find_library(ROM_SHA, None, [tmp_path / "libs"], tmp_path / "c", ("sprites",)) is None

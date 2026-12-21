@@ -49,4 +49,10 @@ Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
   SMB3 build made. Output goes to `<out>.partial` and is renamed to `<out>` on success; `<out>` must not exist.
 - Cancel: create the `--cancel-file` (the bridge does this from its Cancel command) or press Ctrl+C. The whole build
   process tree is killed (Windows Job Object), staging is removed, exit code 3. Exit 2 is an error, with a message.
+- `--parts` chooses what is exported (default for `build`: `sprites maps terrain`; `export-all` default: `sprites`):
+  `maps` (8 overworld renders, APNG variants where animated), `terrain` (222 decoded level terrain pictures, objects overlay not
+  included) and `panoramas` (201 enemy GIFs; opt-in because it needs the 25 minute panorama stage and every distinct frame
+  becomes a full-size PNG). Picture bundles use a millisecond timebase (1000/1), anchor top-left, keep the library label
+  (`rendered`, `decoded`, `composed`), and are not scrollable rooms. Identical frames share one file. Maps and terrain come
+  from stages a sprite build already runs, so they add no build time. Audio is not a bundle part.
 - Not verified here: the real sprite-only build on the PC. The automated tests use synthetic libraries and a stubbed build.
