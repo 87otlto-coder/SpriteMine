@@ -61,20 +61,68 @@ def find_entry(catalog: dict, entry: str) -> dict:
     return hits[0]
 
 
-def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: str | None = None) -> list[Path]:
-    """Write one bundle folder under ``out`` for each captured sequence of the sprite ``entry``; return their paths."""
-    library, out = Path(library), Path(out)
+def _load_catalog(library: Path) -> tuple[Path, dict]:
     cat_path = library / "catalog.json"
     if not cat_path.is_file():
         raise BundleError(f"not a unified library (no catalog.json): {library}")
     catalog = json.loads(cat_path.read_text(encoding="utf-8"))
     if catalog.get("schema") != 2:
         raise BundleError(f"unsupported catalog schema {catalog.get('schema')!r} (this exporter reads schema 2)")
-    row = find_entry(catalog, entry)
+    return cat_path, catalog
+
+
+def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: str | None = None) -> list[Path]:
+    """Write one bundle folder under ``out`` for each captured sequence of the sprite ``entry``; return their paths."""
+    library, out = Path(library), Path(out)
+    cat_path, catalog = _load_catalog(library)
+    return _export_row(library, catalog, cat_path, find_entry(catalog, entry), out, builder_commit)
+
+
+def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None,
+                       parts=("sprites",)) -> dict:
+    """Export every sprite entry of a library that has captured sequences.
+
+    ``progress(done, total, entry_id)`` is called before each entry; ``cancel`` is an object with ``is_set()`` (checked between
+    entries, so a cancel never leaves half a bundle: the entry in flight finishes). An entry that cannot be exported does not stop the
+    run; it is listed under ``skipped`` (no captured sequence) or ``failed`` (anything else) with its reason. Returns a summary;
+    ``cancelled`` is true when the run stopped early. ``parts`` picks what is exported: ``sprites`` (captured sequences),
+    ``maps`` (overworld map renders), ``terrain`` (decoded level terrain pictures) and ``panoramas`` (enemy panorama GIFs, large) and ``audio`` (WAVs as ``soundbundle/1`` folders)."""
+    library, out = Path(library), Path(out)
+    unknown = set(parts) - set(PARTS)
+    if unknown:
+        raise BundleError(f"unknown parts: {', '.join(sorted(unknown))} (choose from {', '.join(PARTS)})")
+    cat_path, catalog = _load_catalog(library)
+    rows = [e for e in catalog["entries"] if _part_of(e) in parts]
+    summary = {"library": str(library), "rom_sha256": catalog["rom_sha256"], "parts": list(parts), "entries": len(rows), "bundles": 0,
+               "exported": [], "skipped": [], "failed": [], "cancelled": False}
+    for done, row in enumerate(rows):
+        if cancel is not None and cancel.is_set():
+            summary["cancelled"] = True
+            break
+        if progress:
+            progress(done, len(rows), row["id"])
+        try:
+            part = _part_of(row)
+            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit) if part == "sprites"
+                       else _export_sound_row(library, catalog, cat_path, row, out, builder_commit) if part == "audio"
+                       else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
+        except BundleError as exc:
+            bucket = "skipped" if "no captured animation" in str(exc) else "failed"
+            summary[bucket].append({"entry": row["id"], "reason": str(exc)})
+            continue
+        summary["exported"].append({"entry": row["id"], "bundles": [f.name for f in folders]})
+        summary["bundles"] += len(folders)
+    return summary
+
+
+def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None) -> list[Path]:
     detail = next((d for d in catalog.get("detail_files", []) if d["path"] == row["meta"].get("detail")), None)
     if detail is None:
         raise BundleError("catalog has no sprites/catalogue.json detail record")
-    records = json.loads(_checked(library, detail["path"], detail["sha256"]))
+    cache = catalog.setdefault("_records", {})           # an export-all run reads each detail file once
+    if detail["path"] not in cache:
+        cache[detail["path"]] = json.loads(_checked(library, detail["path"], detail["sha256"]))
+    records = cache[detail["path"]]
     record = next((r for r in records if r["owner"] == row["kind"] and r["id"] == row["meta"]["object_id"]
                    and r["name"] == row["name"]), None)
     if record is None:
@@ -147,3 +195,128 @@ def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: 
         (folder / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
         written.append(folder)
     return written
+
+
+PARTS = ("sprites", "maps", "terrain", "panoramas", "audio")
+SOUND_SCHEMA = "soundbundle/1"
+MS_TIMEBASE = {"hz_num": 1000, "hz_den": 1, "unit": "millisecond"}
+
+
+def _part_of(row: dict) -> str | None:
+    """Which export part a catalog entry belongs to, or None when it is not exported as an animation bundle."""
+    if row["section"] == "sprites":
+        return "sprites"
+    if row["id"].startswith("map:rom:world") and row["kind"] in ("graphic", "animation"):
+        return "maps"
+    if row["id"].startswith("level:terrain:") and row["kind"] == "terrain-map":
+        return "terrain"
+    if row["id"].startswith("level:panorama:") and row["kind"] == "panorama":
+        return "panoramas"
+    if row["section"] == "audio" and any(f["path"].endswith(".wav") for f in row["files"]):
+        return "audio"
+    return None
+
+
+_PICTURE_NOTE = {
+    "maps": "Overworld background rendered from the ROM's map data (background only: no sprites, no player). A picture of the map, not its layout data.",
+    "terrain": "Level terrain drawn from decoded level data, as one wide picture. Objects and enemies are not on it. A picture, not a scrollable room.",
+    "panoramas": "Enemy panorama of a level: a rendered, composed animation of enemies moving through the level. Not a gameplay capture and not a scrollable room.",
+}
+
+
+def _picture_files(row: dict, part: str) -> list[dict]:
+    """The catalog file records to turn into bundles, in order (one bundle per file)."""
+    files = row["files"]
+    if part == "maps":
+        animated = [f for f in files if f["path"].endswith(".apng")]
+        return animated or [f for f in files if f["path"].endswith(".png")][:1]
+    if part == "terrain":
+        return [f for f in files if f["path"].endswith(".png") and not f["path"].endswith("_objects.png")][:1]
+    return [f for f in files if f["path"].endswith(".gif")]
+
+
+def _export_picture_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path,
+                        builder_commit: str | None, part: str) -> list[Path]:
+    import io
+    from PIL import ImageSequence
+    chosen = _picture_files(row, part)
+    if not chosen:
+        raise BundleError(f"{row['id']} lists no {part} picture file")
+    written = []
+    for index, ref in enumerate(chosen):
+        image = Image.open(io.BytesIO(_checked(library, ref["path"], ref["sha256"])))
+        frames, durations = [], []
+        for frame in ImageSequence.Iterator(image):
+            durations.append(max(1, round(frame.info.get("duration", 100))))
+            frames.append(frame.convert("RGBA"))
+        width, height = frames[0].size
+        if any(f.size != (width, height) for f in frames):
+            raise BundleError(f"{ref['path']}: frames differ in size")
+        if any(a not in (0, 255) for f in frames for a in f.getchannel("A").getextrema()):
+            raise BundleError(f"{ref['path']}: partial transparency is not allowed in animbundle/1")
+        folder = out / f"{slug(row['id'])}.pic{index}"
+        if folder.exists() and any(folder.iterdir()):
+            raise BundleError(f"output folder is not empty: {folder}")
+        (folder / "frames").mkdir(parents=True, exist_ok=True)
+        by_hash: dict[bytes, dict] = {}
+        entries = []
+        for frame, ticks in zip(frames, durations):
+            raw = frame.tobytes()
+            if raw not in by_hash:
+                name = f"frames/{len(by_hash):04d}.png"
+                frame.save(folder / name)
+                by_hash[raw] = {"file": name, "sha256": _sha256((folder / name).read_bytes())}
+            entries.append({**by_hash[raw], "ticks": ticks, "anchor": [0, 0]})
+        animated = len(frames) > 1
+        suffix = "" if len(chosen) == 1 else f" ({Path(ref['path']).stem})"
+        bundle = {
+            "schema": SCHEMA, "id": f"smb3:{row['id']}:pic{index}", "name": row["name"] + suffix,
+            "source": {"tool": "spritemine", "tool_commit": builder_commit or row["provenance"].get("builder_commit"),
+                       "exporter": EXPORTER, "game": GAME, "edition": EDITION, "rom_sha256": catalog["rom_sha256"],
+                       "catalog_entry": row["id"], "stage": row["provenance"].get("stage"), "part": part,
+                       "source_file": ref["path"], "library_catalog_sha256": _sha256(cat_path.read_bytes())},
+            "label": row["label"], "note": _PICTURE_NOTE[part],
+            "canvas": {"width": width, "height": height, "transparency": "alpha",
+                       "palette": "baked colours of the library picture (never re-paletted)"},
+            "timebase": MS_TIMEBASE, "frames": entries,
+            "playback": {"loop": {"enabled": animated, "start_frame": 0, "end_frame": len(entries) - 1, "verified": False},
+                         "direction": "forward", "phase_ticks": 0, "flip_x": False},
+            "extra": {"anchor": "top-left", "frames_in_file": len(frames), "distinct_pictures": len(by_hash)},
+        }
+        (folder / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+        written.append(folder)
+    return written
+
+
+def _export_sound_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None) -> list[Path]:
+    """One ``soundbundle/1`` folder (``sound.json`` + ``audio.wav``) for an audio catalog entry.
+
+    The WAV is a render of the original sound engine through an emulator (label ``captured``), not decoded music data. Loop
+    settings are copied from the library's ``loops.json`` as data; nothing here applies them to the audio."""
+    ref = next(f for f in row["files"] if f["path"].endswith(".wav"))
+    data = _checked(library, ref["path"], ref["sha256"])
+    loop = None
+    if row.get("loop"):
+        loops_path = library / "loops.json"
+        if loops_path.is_file():
+            document = json.loads(loops_path.read_text(encoding="utf-8"))
+            loop = {"key": row["loop"], "sample_rate": (document.get("audio") or {}).get("sample_rate"),
+                    "record": ((document.get("audio") or {}).get("assets") or {}).get(row["loop"].removeprefix("audio:"))}
+    folder = out / f"sound.{slug(row['id'])}"
+    if folder.exists() and any(folder.iterdir()):
+        raise BundleError(f"output folder is not empty: {folder}")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "audio.wav").write_bytes(data)
+    meta = row.get("meta", {})
+    doc = {"schema": SOUND_SCHEMA, "id": f"smb3:{row['id']}", "name": row["name"], "label": row["label"],
+           "note": ("Audio captured by running the original SMB3 sound engine in an emulator (Game Music Emu). It is not decoded "
+                    "note or sequence data. Loop settings are playback metadata only; the WAV file is unchanged."),
+           "source": {"tool": "spritemine", "tool_commit": builder_commit or row["provenance"].get("builder_commit"),
+                      "exporter": EXPORTER, "game": GAME, "edition": EDITION, "rom_sha256": catalog["rom_sha256"],
+                      "catalog_entry": row["id"], "stage": "audio", "part": "audio", "source_file": ref["path"],
+                      "request": meta.get("request"), "library_catalog_sha256": _sha256(cat_path.read_bytes())},
+           "audio": {"file": "audio.wav", "sha256": _sha256(data), "bytes": len(data), "seconds": meta.get("seconds"),
+                     "kind": row["kind"], "voice": meta.get("voice")},
+           "loop": loop, "tags": [t for t in row.get("tags", []) if t]}
+    (folder / "sound.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return [folder]
