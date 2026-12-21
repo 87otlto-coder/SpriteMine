@@ -32,7 +32,7 @@ Export a lossless indexed GIF for scenes within the 256-color limit, an APNG for
 - Animation frames are decoded once into a byte-budgeted cache (512 MiB), so scrubbing and loop wrap no longer re-decode a GIF from frame 0.
 - A save dialog's own overwrite confirmation is honoured. Replacement is atomic: the export and its JSON sidecar are written and verified under temporary names, then moved over the old files. Failed or cancelled exports leave existing files untouched.
 - Discarding a scene (New scene, Open project, Open library/ROM, closing the window) asks first when there are unsaved changes.
-- Open ROM shows a progress bar, the latest build line, a Build log window and a Cancel button. Cancel kills the whole build process tree and removes the private staging folder; nothing is published.
+- Open ROM shows a progress bar, the latest build line, a Build log window and a Cancel button. Cancel kills the whole build process tree and removes the private staging folder; nothing is published. On Windows the build runs inside a Job Object (started suspended, so no child escapes it), because `taskkill /T` alone let a worker start a new Mesen during the kill. A successful build also removes its staging folder after publishing.
 
 ## Validation
 

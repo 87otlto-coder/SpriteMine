@@ -78,19 +78,94 @@ class Cancelled(Exception):
     """The user cancelled a long operation."""
 
 
-def kill_tree(process):
-    if process.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        import signal
+class _Job:
+    """Windows Job Object holding a build and every descendant it ever spawns.
+
+    taskkill /T only kills the processes that exist when it takes its snapshot, so a
+    worker can still start a new Mesen during the kill. Terminating the job is atomic
+    and also covers processes created while it runs."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.k32 = kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        self.handle = kernel32.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError("CreateJobObject failed")
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                        ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", wintypes.DWORD),
+                        ("f", ctypes.c_size_t), ("g", wintypes.DWORD), ("h", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in "abcdef"]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("IO", IO), ("p", ctypes.c_size_t), ("j", ctypes.c_size_t),
+                        ("pm", ctypes.c_size_t), ("pk", ctypes.c_size_t)]
+
+        info = Extended()
+        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise OSError("SetInformationJobObject failed")
+
+    def add(self, process):
+        """Put a process created with CREATE_SUSPENDED into the job, then let it run.
+
+        It must be assigned before it executes anything, otherwise a child it starts
+        first (the venv launcher starts the real interpreter at once) escapes the job."""
+        import ctypes
+        from ctypes import wintypes
+        handle = wintypes.HANDLE(int(process._handle))
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+            if not self.k32.AssignProcessToJobObject(self.handle, handle):
+                raise OSError("AssignProcessToJobObject failed")
+        finally:
+            ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+
+    def kill(self):
+        self.k32.TerminateJobObject(self.handle, 1)
+
+    def close(self):
+        if self.handle:
+            self.k32.CloseHandle(self.handle)
+            self.handle = None
+
+
+def kill_tree(process, job=None):
+    if job is not None:
+        job.kill()
+    elif process.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            import signal
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
     process.wait()
+
+
+def remove_tree(path, attempts=20, delay=0.5):
+    """Remove a folder, retrying while Windows still holds files of just-killed processes."""
+    import time
+    for _ in range(attempts):
+        shutil.rmtree(path, ignore_errors=True)
+        if not Path(path).exists():
+            return True
+        time.sleep(delay)
+    return False
 
 
 def run_build(command, log, progress=None, cancel=None, cwd=None):
@@ -99,30 +174,49 @@ def run_build(command, log, progress=None, cancel=None, cwd=None):
     Returns the exit code. Raises Cancelled after killing the whole process tree
     when the cancel event is set."""
     cancel = cancel or threading.Event()
-    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
-               else {"start_new_session": True})
+    job = None
+    if os.name == "nt":
+        try:
+            job = _Job()
+        except OSError:
+            job = None  # fall back to taskkill /T
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | (0x00000004 if job else 0)}
+    else:
+        options = {"start_new_session": True}
     with Path(log).open("w", encoding="utf-8") as stream:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace", cwd=cwd, **options)
 
         def pump():
-            for line in process.stdout:
-                stream.write(line)
-                stream.flush()
-                if progress:
-                    progress(line.rstrip("\r\n"))
+            try:
+                for line in process.stdout:
+                    stream.write(line)
+                    stream.flush()
+                    if progress:
+                        progress(line.rstrip("\r\n"))
+            except ValueError:
+                pass  # log closed after a cancel
 
+        if job is not None:
+            try:
+                job.add(process)
+            except OSError:
+                job.close()
+                job = None
         reader = threading.Thread(target=pump, daemon=True)
         reader.start()
         try:
             while process.poll() is None:
                 if cancel.wait(0.1):
-                    kill_tree(process)
+                    kill_tree(process, job)
                     reader.join(5)
                     raise Cancelled("Cancelled")
         except BaseException:
-            kill_tree(process)
+            kill_tree(process, job)
             raise
+        finally:
+            if job is not None:
+                job.close()  # KILL_ON_JOB_CLOSE removes any straggler
         reader.join(5)
         return process.returncode
 
@@ -147,8 +241,8 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
                "--work", str(staging / "work"), "--panorama-mode", "creative"]
     try:
         code = run_build(command, log, progress, cancel, cwd=Path(__file__).resolve().parents[2])
-    except Cancelled:
-        shutil.rmtree(staging, ignore_errors=True)
+    except BaseException:
+        remove_tree(staging)
         raise
     if code:
         raise ValueError(f"ROM build failed. See {log}")
@@ -156,6 +250,7 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     if not full_creative_library(library) or library.rom_sha256 != digest:
         raise ValueError(f"Incomplete ROM build. See {log}")
     output.rename(destination)
+    remove_tree(staging)  # a published build no longer needs its multi-GB work folder
     return Library(destination)
 
 

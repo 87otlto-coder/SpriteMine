@@ -96,3 +96,48 @@ def test_run_build_streams_and_cancels(tmp_path):
     threading.Timer(0.5, cancel.set).start()
     with pytest.raises(Cancelled):
         run_build([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path / "c.log", cancel=cancel)
+
+
+def _alive(pid):
+    import os, subprocess
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def test_cancel_kills_descendants_that_keep_spawning(tmp_path):
+    """Cancelling must kill the whole tree, including workers that keep starting new children."""
+    import sys, threading, time
+    from spritemine.workbench_model import Cancelled, run_build
+    pids = tmp_path / "pids.txt"
+    script = (
+        "import subprocess, sys, time\n"
+        f"pids = r'{pids}'\n"
+        "sleeper = [sys.executable, '-c', 'import time; time.sleep(300)']\n"
+        "print('ready', flush=True)\n"
+        "while True:\n"
+        "    p = subprocess.Popen(sleeper)\n"
+        "    open(pids, 'a').write(str(p.pid) + chr(10))\n"
+        "    time.sleep(0.05)\n"
+    )
+    cancel = threading.Event()
+    threading.Timer(1.5, cancel.set).start()
+    with pytest.raises(Cancelled):
+        run_build([sys.executable, "-u", "-c", script], tmp_path / "d.log", cancel=cancel)
+    time.sleep(1.0)
+    spawned = [int(line) for line in pids.read_text().split()]
+    assert len(spawned) > 3
+    assert not [pid for pid in spawned if _alive(pid)]
+
+
+def test_remove_tree_retries(tmp_path):
+    from spritemine.workbench_model import remove_tree
+    target = tmp_path / "staging"
+    (target / "work").mkdir(parents=True)
+    (target / "work" / "f.bin").write_bytes(b"x")
+    assert remove_tree(target) and not target.exists()
