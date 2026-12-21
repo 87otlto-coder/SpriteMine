@@ -28,16 +28,16 @@ from . import animbundle
 from .rom import RomFormatError, load_rom
 from .workbench_model import Cancelled, remove_tree, run_build
 
-DEFAULT_PARTS = ("sprites", "maps", "terrain")      # panoramas are opt-in: a 25 minute extra stage and very large frames
+DEFAULT_PARTS = ("sprites", "maps", "terrain", "audio")      # panoramas are opt-in: a 25 minute extra stage and very large frames
 
 
 def skipped_stages(parts) -> list[str]:
     """Pipeline stages a library for these parts does not need. Levels feed sprites and terrain; world maps need no stage."""
-    return ["links", "graphics", "audio"] + ([] if "panoramas" in parts else ["panoramas"])
+    return ["links", "graphics"] + ([] if "audio" in parts else ["audio"]) + ([] if "panoramas" in parts else ["panoramas"])
 
 
 def cache_suffix(parts) -> str:
-    return "-sprites" + ("-panoramas" if "panoramas" in parts else "") + "-v2"
+    return "-sprites" + ("-panoramas" if "panoramas" in parts else "") + ("-audio" if "audio" in parts else "") + "-v2"
 # Rough share of the progress bar: a first sprite-only build is about 15 minutes, nearly all of it the sprite stage.
 LEVELS_END, SPRITES_END, BUILD_END = 0.03, 0.88, 0.90
 EXPECTED_SPRITE_RUNS = 392
@@ -130,7 +130,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--cancel-file", type=Path, help="Cancel when this file appears")
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--parts", nargs="+", default=list(DEFAULT_PARTS), choices=animbundle.PARTS,
-                   help="what to export (default: sprites maps terrain; panoramas adds a 25 minute build stage and big output)")
+                   help="what to export (default: sprites maps terrain audio; panoramas adds a 25 minute build stage and big output)")
     args = p.parse_args(argv)
     cancel = threading.Event()
     if args.cancel_file:

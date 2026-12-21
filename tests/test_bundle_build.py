@@ -181,6 +181,11 @@ def picture_library(root, rom_sha, panorama_gif=True):
         row("level:terrain:W1", "levels", "terrain-map", "decoded", ["terrain.png", "terrain_objects.png"], "levels"),
         row("level:panorama:W1", "levels", "panorama", "composed", ["pan.gif"], "panoramas"),
         row("link:area:x", "links", "area", "decoded", [], "links")], "detail_files": []}
+    (root / "pics" / "theme.wav").write_bytes(b"RIFF....WAVEfake")
+    sound = row("audio:theme.wav", "audio", "music", "captured", ["theme.wav"], "audio")
+    sound.update(loop="audio:theme.wav", tags=["audio", None, "Theme"], meta={"request": "theme", "seconds": 1.5, "voice": None})
+    cat["entries"].append(sound)
+    (root / "loops.json").write_text(json.dumps({"audio": {"sample_rate": 48000, "assets": {"theme.wav": {"loop": {"enabled": True}}}}}))
     (root / "catalog.json").write_text(json.dumps(cat))
     return root
 
@@ -210,7 +215,7 @@ def test_panorama_dedupes_equal_frames_and_is_opt_in(tmp_path):
 def test_unknown_part_and_changed_picture_are_refused(tmp_path):
     lib = picture_library(tmp_path / "lib", "ab" * 32)
     with pytest.raises(animbundle.BundleError, match="unknown parts"):
-        animbundle.export_all_bundles(lib, tmp_path / "o", parts=("audio",))
+        animbundle.export_all_bundles(lib, tmp_path / "o", parts=("video",))
     (lib / "pics" / "terrain.png").write_bytes(b"x")
     summary = animbundle.export_all_bundles(lib, tmp_path / "o2", parts=("terrain",))
     assert "catalog hash" in summary["failed"][0]["reason"] and summary["bundles"] == 0
@@ -222,3 +227,18 @@ def test_build_requires_requested_parts_in_a_found_library(tmp_path):
     assert main(["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "c"), "--out", str(tmp_path / "o"),
                  "--search", str(tmp_path / "libs"), "--parts", "maps", "terrain", "panoramas"]) == 0
     assert bundle_build.find_library(ROM_SHA, None, [tmp_path / "libs"], tmp_path / "c", ("sprites",)) is None
+
+
+def test_audio_part_writes_soundbundle_with_loop_data(tmp_path):
+    lib = picture_library(tmp_path / "lib", "ab" * 32)
+    summary = animbundle.export_all_bundles(lib, tmp_path / "out", parts=("audio",))
+    folder = tmp_path / "out" / "sound.audio_theme.wav"
+    doc = json.loads((folder / "sound.json").read_text())
+    assert summary["bundles"] == 1 and doc["schema"] == "soundbundle/1" and doc["label"] == "captured"
+    assert doc["audio"]["sha256"] == _sha((folder / "audio.wav").read_bytes()) and doc["tags"] == ["audio", "Theme"]
+    assert doc["loop"]["record"] == {"loop": {"enabled": True}} and doc["loop"]["sample_rate"] == 48000
+    assert doc["source"]["rom_sha256"] == "ab" * 32 and "not decoded" in doc["note"]
+
+
+def test_audio_stage_is_built_only_when_asked():
+    assert "audio" in bundle_build.skipped_stages(("sprites", "maps")) and "audio" not in bundle_build.skipped_stages(("audio",))

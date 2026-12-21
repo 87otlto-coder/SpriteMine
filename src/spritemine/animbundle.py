@@ -86,7 +86,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
     entries, so a cancel never leaves half a bundle: the entry in flight finishes). An entry that cannot be exported does not stop the
     run; it is listed under ``skipped`` (no captured sequence) or ``failed`` (anything else) with its reason. Returns a summary;
     ``cancelled`` is true when the run stopped early. ``parts`` picks what is exported: ``sprites`` (captured sequences),
-    ``maps`` (overworld map renders), ``terrain`` (decoded level terrain pictures) and ``panoramas`` (enemy panorama GIFs, large)."""
+    ``maps`` (overworld map renders), ``terrain`` (decoded level terrain pictures) and ``panoramas`` (enemy panorama GIFs, large) and ``audio`` (WAVs as ``soundbundle/1`` folders)."""
     library, out = Path(library), Path(out)
     unknown = set(parts) - set(PARTS)
     if unknown:
@@ -104,6 +104,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
         try:
             part = _part_of(row)
             folders = (_export_row(library, catalog, cat_path, row, out, builder_commit) if part == "sprites"
+                       else _export_sound_row(library, catalog, cat_path, row, out, builder_commit) if part == "audio"
                        else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
         except BundleError as exc:
             bucket = "skipped" if "no captured animation" in str(exc) else "failed"
@@ -196,7 +197,8 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
     return written
 
 
-PARTS = ("sprites", "maps", "terrain", "panoramas")
+PARTS = ("sprites", "maps", "terrain", "panoramas", "audio")
+SOUND_SCHEMA = "soundbundle/1"
 MS_TIMEBASE = {"hz_num": 1000, "hz_den": 1, "unit": "millisecond"}
 
 
@@ -210,6 +212,8 @@ def _part_of(row: dict) -> str | None:
         return "terrain"
     if row["id"].startswith("level:panorama:") and row["kind"] == "panorama":
         return "panoramas"
+    if row["section"] == "audio" and any(f["path"].endswith(".wav") for f in row["files"]):
+        return "audio"
     return None
 
 
@@ -282,3 +286,37 @@ def _export_picture_row(library: Path, catalog: dict, cat_path: Path, row: dict,
         (folder / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
         written.append(folder)
     return written
+
+
+def _export_sound_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None) -> list[Path]:
+    """One ``soundbundle/1`` folder (``sound.json`` + ``audio.wav``) for an audio catalog entry.
+
+    The WAV is a render of the original sound engine through an emulator (label ``captured``), not decoded music data. Loop
+    settings are copied from the library's ``loops.json`` as data; nothing here applies them to the audio."""
+    ref = next(f for f in row["files"] if f["path"].endswith(".wav"))
+    data = _checked(library, ref["path"], ref["sha256"])
+    loop = None
+    if row.get("loop"):
+        loops_path = library / "loops.json"
+        if loops_path.is_file():
+            document = json.loads(loops_path.read_text(encoding="utf-8"))
+            loop = {"key": row["loop"], "sample_rate": (document.get("audio") or {}).get("sample_rate"),
+                    "record": ((document.get("audio") or {}).get("assets") or {}).get(row["loop"].removeprefix("audio:"))}
+    folder = out / f"sound.{slug(row['id'])}"
+    if folder.exists() and any(folder.iterdir()):
+        raise BundleError(f"output folder is not empty: {folder}")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "audio.wav").write_bytes(data)
+    meta = row.get("meta", {})
+    doc = {"schema": SOUND_SCHEMA, "id": f"smb3:{row['id']}", "name": row["name"], "label": row["label"],
+           "note": ("Audio captured by running the original SMB3 sound engine in an emulator (Game Music Emu). It is not decoded "
+                    "note or sequence data. Loop settings are playback metadata only; the WAV file is unchanged."),
+           "source": {"tool": "spritemine", "tool_commit": builder_commit or row["provenance"].get("builder_commit"),
+                      "exporter": EXPORTER, "game": GAME, "edition": EDITION, "rom_sha256": catalog["rom_sha256"],
+                      "catalog_entry": row["id"], "stage": "audio", "part": "audio", "source_file": ref["path"],
+                      "request": meta.get("request"), "library_catalog_sha256": _sha256(cat_path.read_bytes())},
+           "audio": {"file": "audio.wav", "sha256": _sha256(data), "bytes": len(data), "seconds": meta.get("seconds"),
+                     "kind": row["kind"], "voice": meta.get("voice")},
+           "loop": loop, "tags": [t for t in row.get("tags", []) if t]}
+    (folder / "sound.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return [folder]
