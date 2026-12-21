@@ -16,6 +16,11 @@ def main(argv: list[str] | None = None) -> int:
         return library_main((argv if argv is not None else sys.argv[1:])[1:])
     if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "export"]:
         return _bundle_export((argv if argv is not None else sys.argv[1:])[2:])
+    if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "export-all"]:
+        return _bundle_export_all((argv if argv is not None else sys.argv[1:])[2:])
+    if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "build"]:
+        from .bundle_build import main as build_main
+        return build_main((argv if argv is not None else sys.argv[1:])[2:])
     parser = argparse.ArgumentParser(prog="spritemine", description="Read-only NES ROM explorer")
     sub = parser.add_subparsers(dest="command", required=True)
     inspect = sub.add_parser("inspect", help="Show validated iNES information as JSON")
@@ -57,6 +62,26 @@ def _bundle_export(argv: list[str]) -> int:
         for folder in export_sprite_bundles(args.library, args.entry, args.out):
             print(folder)
         return 0
+    except (BundleError, OSError, ValueError) as exc:
+        print(f"SpriteMine: {exc}", file=sys.stderr)
+        return 2
+
+
+def _bundle_export_all(argv: list[str]) -> int:
+    """spritemine bundle export-all --library DIR --out DIR  (every sprite with captured sequences)"""
+    from pathlib import Path
+    from .animbundle import BundleError, export_all_bundles
+    p = argparse.ArgumentParser(prog="spritemine bundle export-all")
+    p.add_argument("--library", type=Path, required=True, help="A finished Library-<ts> folder (read only)")
+    p.add_argument("--out", type=Path, required=True, help="Folder that receives one bundle folder per sequence")
+    args = p.parse_args(argv)
+    try:
+        summary = export_all_bundles(args.library, args.out,
+                                     progress=lambda d, t, e: print(f"{d + 1}/{t} {e}", file=sys.stderr))
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "export_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in summary.items()}, indent=1))
+        return 1 if summary["failed"] else 0
     except (BundleError, OSError, ValueError) as exc:
         print(f"SpriteMine: {exc}", file=sys.stderr)
         return 2

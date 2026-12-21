@@ -26,3 +26,27 @@ What it does and does not claim:
   `verified` false. Movement across the screen is not reproduced.
 - The longer "reel" in SpriteMine's own APNG (which also includes poses seen once) is not exported; only the sheet-pose sequences are.
 - Bundles from a real ROM contain game art: keep them under `F:\Dev\ROMMAGE\OUTPUT`, never in git.
+
+## Whole library: `bundle export-all` and `bundle build`
+
+```powershell
+Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
+# From a finished library: every sprite that has captured sequences
+.\.venv\Scripts\python.exe -m spritemine bundle export-all `
+  --library 'F:\Dev\ROMMAGE\OUTPUT\SMB3\Library-20261218-010043' --out 'F:\Dev\ROMMAGE\OUTPUT\Bridge\all\bundles'
+
+# From the ROM ZIP: reuse a matching library or build one, then export everything
+.\.venv\Scripts\python.exe -m spritemine bundle build --rom 'F:\Dev\ROMMAGE\FIXTURE\Super Mario Bros. 3.zip' `
+  --cache 'F:\Dev\ROMMAGE\OUTPUT\Bridge\cache' --search 'F:\Dev\ROMMAGE\OUTPUT\SMB3' --out 'F:\Dev\ROMMAGE\OUTPUT\Bridge\smb3'
+```
+
+- `export-all` writes `export_summary.json` next to the bundles: `exported`, `skipped` (no captured sequence) and `failed`
+  (with reasons). Exit 1 if any entry failed. Cancel is checked between entries, so no half bundle is left.
+- `build` prints `PROGRESS<TAB>fraction<TAB>message` lines. It looks for a finished library for the ROM's hash (`--library`,
+  then children of each `--search` folder, then the cache). If there is none it runs `library build` with
+  `--skip links graphics panoramas audio` (levels and sprites only, about 15 minutes) in a private staging folder and
+  publishes into the cache only when it finished. The sprite-stage bar is an estimate: 392 runs is what the verified
+  SMB3 build made. Output goes to `<out>.partial` and is renamed to `<out>` on success; `<out>` must not exist.
+- Cancel: create the `--cancel-file` (the bridge does this from its Cancel command) or press Ctrl+C. The whole build
+  process tree is killed (Windows Job Object), staging is removed, exit code 3. Exit 2 is an error, with a message.
+- Not verified here: the real sprite-only build on the PC. The automated tests use synthetic libraries and a stubbed build.

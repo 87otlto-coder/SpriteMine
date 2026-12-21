@@ -61,20 +61,60 @@ def find_entry(catalog: dict, entry: str) -> dict:
     return hits[0]
 
 
-def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: str | None = None) -> list[Path]:
-    """Write one bundle folder under ``out`` for each captured sequence of the sprite ``entry``; return their paths."""
-    library, out = Path(library), Path(out)
+def _load_catalog(library: Path) -> tuple[Path, dict]:
     cat_path = library / "catalog.json"
     if not cat_path.is_file():
         raise BundleError(f"not a unified library (no catalog.json): {library}")
     catalog = json.loads(cat_path.read_text(encoding="utf-8"))
     if catalog.get("schema") != 2:
         raise BundleError(f"unsupported catalog schema {catalog.get('schema')!r} (this exporter reads schema 2)")
-    row = find_entry(catalog, entry)
+    return cat_path, catalog
+
+
+def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: str | None = None) -> list[Path]:
+    """Write one bundle folder under ``out`` for each captured sequence of the sprite ``entry``; return their paths."""
+    library, out = Path(library), Path(out)
+    cat_path, catalog = _load_catalog(library)
+    return _export_row(library, catalog, cat_path, find_entry(catalog, entry), out, builder_commit)
+
+
+def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None) -> dict:
+    """Export every sprite entry of a library that has captured sequences.
+
+    ``progress(done, total, entry_id)`` is called before each entry; ``cancel`` is an object with ``is_set()`` (checked between
+    entries, so a cancel never leaves half a bundle: the entry in flight finishes). An entry that cannot be exported does not stop the
+    run; it is listed under ``skipped`` (no captured sequence) or ``failed`` (anything else) with its reason. Returns a summary;
+    ``cancelled`` is true when the run stopped early."""
+    library, out = Path(library), Path(out)
+    cat_path, catalog = _load_catalog(library)
+    rows = [e for e in catalog["entries"] if e["section"] == "sprites"]
+    summary = {"library": str(library), "rom_sha256": catalog["rom_sha256"], "entries": len(rows), "bundles": 0,
+               "exported": [], "skipped": [], "failed": [], "cancelled": False}
+    for done, row in enumerate(rows):
+        if cancel is not None and cancel.is_set():
+            summary["cancelled"] = True
+            break
+        if progress:
+            progress(done, len(rows), row["id"])
+        try:
+            folders = _export_row(library, catalog, cat_path, row, out, builder_commit)
+        except BundleError as exc:
+            bucket = "skipped" if "no captured animation" in str(exc) else "failed"
+            summary[bucket].append({"entry": row["id"], "reason": str(exc)})
+            continue
+        summary["exported"].append({"entry": row["id"], "bundles": [f.name for f in folders]})
+        summary["bundles"] += len(folders)
+    return summary
+
+
+def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None) -> list[Path]:
     detail = next((d for d in catalog.get("detail_files", []) if d["path"] == row["meta"].get("detail")), None)
     if detail is None:
         raise BundleError("catalog has no sprites/catalogue.json detail record")
-    records = json.loads(_checked(library, detail["path"], detail["sha256"]))
+    cache = catalog.setdefault("_records", {})           # an export-all run reads each detail file once
+    if detail["path"] not in cache:
+        cache[detail["path"]] = json.loads(_checked(library, detail["path"], detail["sha256"]))
+    records = cache[detail["path"]]
     record = next((r for r in records if r["owner"] == row["kind"] and r["id"] == row["meta"]["object_id"]
                    and r["name"] == row["name"]), None)
     if record is None:
