@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import shutil
 import subprocess
 import sys
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -70,7 +74,154 @@ def full_creative_library(library):
             and all(entry["meta"].get("playback_mode") == "creative" for entry in panoramas))
 
 
-def open_rom(rom_path, cache, existing=None):
+class Cancelled(Exception):
+    """The user cancelled a long operation."""
+
+
+class _Job:
+    """Windows Job Object holding a build and every descendant it ever spawns.
+
+    taskkill /T only kills the processes that exist when it takes its snapshot, so a
+    worker can still start a new Mesen during the kill. Terminating the job is atomic
+    and also covers processes created while it runs."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.k32 = kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        self.handle = kernel32.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError("CreateJobObject failed")
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                        ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", wintypes.DWORD),
+                        ("f", ctypes.c_size_t), ("g", wintypes.DWORD), ("h", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in "abcdef"]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("IO", IO), ("p", ctypes.c_size_t), ("j", ctypes.c_size_t),
+                        ("pm", ctypes.c_size_t), ("pk", ctypes.c_size_t)]
+
+        info = Extended()
+        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise OSError("SetInformationJobObject failed")
+
+    def add(self, process):
+        """Put a process created with CREATE_SUSPENDED into the job, then let it run.
+
+        It must be assigned before it executes anything, otherwise a child it starts
+        first (the venv launcher starts the real interpreter at once) escapes the job."""
+        import ctypes
+        from ctypes import wintypes
+        handle = wintypes.HANDLE(int(process._handle))
+        try:
+            if not self.k32.AssignProcessToJobObject(self.handle, handle):
+                raise OSError("AssignProcessToJobObject failed")
+        finally:
+            ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+
+    def kill(self):
+        self.k32.TerminateJobObject(self.handle, 1)
+
+    def close(self):
+        if self.handle:
+            self.k32.CloseHandle(self.handle)
+            self.handle = None
+
+
+def kill_tree(process, job=None):
+    if job is not None:
+        job.kill()
+    elif process.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            import signal
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    process.wait()
+
+
+def remove_tree(path, attempts=20, delay=0.5):
+    """Remove a folder, retrying while Windows still holds files of just-killed processes."""
+    import time
+    for _ in range(attempts):
+        shutil.rmtree(path, ignore_errors=True)
+        if not Path(path).exists():
+            return True
+        time.sleep(delay)
+    return False
+
+
+def run_build(command, log, progress=None, cancel=None, cwd=None):
+    """Run a build command, streaming each output line to the log and progress callback.
+
+    Returns the exit code. Raises Cancelled after killing the whole process tree
+    when the cancel event is set."""
+    cancel = cancel or threading.Event()
+    job = None
+    if os.name == "nt":
+        try:
+            job = _Job()
+        except OSError:
+            job = None  # fall back to taskkill /T
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | (0x00000004 if job else 0)}
+    else:
+        options = {"start_new_session": True}
+    with Path(log).open("w", encoding="utf-8") as stream:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace", cwd=cwd, **options)
+
+        def pump():
+            try:
+                for line in process.stdout:
+                    stream.write(line)
+                    stream.flush()
+                    if progress:
+                        progress(line.rstrip("\r\n"))
+            except ValueError:
+                pass  # log closed after a cancel
+
+        if job is not None:
+            try:
+                job.add(process)
+            except OSError:
+                job.close()
+                job = None
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        try:
+            while process.poll() is None:
+                if cancel.wait(0.1):
+                    kill_tree(process, job)
+                    reader.join(5)
+                    raise Cancelled("Cancelled")
+        except BaseException:
+            kill_tree(process, job)
+            raise
+        finally:
+            if job is not None:
+                job.close()  # KILL_ON_JOB_CLOSE removes any straggler
+        reader.join(5)
+        return process.returncode
+
+
+def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     """Build privately and publish only a complete, verified library."""
     digest = load_rom(rom_path).metadata.rom_sha256
     if existing and existing.rom_sha256 == digest and full_creative_library(existing):
@@ -88,20 +239,30 @@ def open_rom(rom_path, cache, existing=None):
     command = [sys.executable, "-u", "-m", "spritemine.cli", "library", "build",
                "--rom", str(Path(rom_path).resolve()), "--out", str(output),
                "--work", str(staging / "work"), "--panorama-mode", "creative"]
-    with log.open("w", encoding="utf-8") as stream:
-        result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
-                                cwd=Path(__file__).resolve().parents[2])
-    if result.returncode:
+    try:
+        code = run_build(command, log, progress, cancel, cwd=Path(__file__).resolve().parents[2])
+    except BaseException:
+        remove_tree(staging)
+        raise
+    if code:
         raise ValueError(f"ROM build failed. See {log}")
     library = Library(output)
     if not full_creative_library(library) or library.rom_sha256 != digest:
         raise ValueError(f"Incomplete ROM build. See {log}")
     output.rename(destination)
+    remove_tree(staging)  # a published build no longer needs its multi-GB work folder
     return Library(destination)
 
 
 class Media:
-    def __init__(self, path):
+    """Image or animation with random-access frames.
+
+    PIL can only decode a GIF forwards, so a backwards seek re-decodes from frame 0.
+    Decoded RGBA frames are kept in a byte-budgeted LRU cache, and a miss decodes
+    forwards (caching every frame passed) so scrubbing and loop wrap are fast after
+    the first pass. Returned frames are shared: do not modify them."""
+
+    def __init__(self, path, budget=512 * 1024 * 1024):
         self.image = Image.open(path)
         self.ends = []
         elapsed = 0
@@ -110,15 +271,56 @@ class Media:
             elapsed += max(1, round(self.image.info.get("duration", 100)))
             self.ends.append(elapsed)
         self.duration = elapsed
-        self.image.seek(0)
+        self.size = self.image.size
+        self.budget = budget
+        self.cache = OrderedDict()
+        self.cached_bytes = 0
+        self.position = -1
+        self.decode(0)
+
+    def decode(self, index):
+        if index <= self.position:
+            self.position = -1
+        for step in range(self.position + 1, index + 1):
+            self.image.seek(step)
+            self.position = step
+            if step == index or step not in self.cache:
+                self.store(step, self.image.convert("RGBA"))
+        return self.cache[index]
+
+    def store(self, index, frame):
+        size = frame.width * frame.height * 4
+        if index in self.cache:
+            return
+        while self.cache and self.cached_bytes + size > self.budget:
+            _, old = self.cache.popitem(last=False)
+            self.cached_bytes -= old.width * old.height * 4
+        self.cache[index] = frame
+        self.cached_bytes += size
 
     def frame(self, time_ms):
         from bisect import bisect_right
-        self.image.seek(bisect_right(self.ends, time_ms % self.duration))
-        return self.image.convert("RGBA")
+        index = min(bisect_right(self.ends, time_ms % self.duration), len(self.ends) - 1)
+        if index in self.cache:
+            self.cache.move_to_end(index)
+            return self.cache[index]
+        return self.decode(index)
 
     def close(self):
+        self.cache.clear()
         self.image.close()
+
+
+def copy_file(source, target, overwrite=False):
+    source, target = Path(source), Path(target)
+    if target.exists() and not overwrite:
+        raise FileExistsError(target)
+    partial = target.with_name(f".{target.name}.partial")
+    try:
+        shutil.copyfile(source, partial)
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def new_scene():
@@ -193,13 +395,17 @@ class Scene:
             media.close()
 
 
-def export_scene(library, recipe, destination, format_name):
+def export_scene(library, recipe, destination, format_name, overwrite=False):
+    """Render and verify an export. An existing file is replaced only when overwrite is set,
+    and only after the new export has been completely written and verified."""
     scene = Scene(library, recipe)
-    destination = Path(destination)
-    manifest = destination.with_name(destination.name + ".json")
-    if destination.exists() or manifest.exists():
+    final = Path(destination)
+    final_manifest = final.with_name(final.name + ".json")
+    if not overwrite and (final.exists() or final_manifest.exists()):
         scene.close()
-        raise FileExistsError(destination)
+        raise FileExistsError(final)
+    destination = final.with_name(f".{final.name}.partial")
+    manifest = final_manifest.with_name(f".{final_manifest.name}.partial")
     try:
         if scene.at(0).tobytes() != scene.at(scene.duration).tobytes():
             raise ValueError("Scene does not close")
@@ -233,6 +439,8 @@ def export_scene(library, recipe, destination, format_name):
                     raise ValueError("Export duration or repeat differs")
         write_json(manifest,
                    {"scene": recipe, "format": format_name, "sha256": sha256_file(destination)})
+        os.replace(destination, final)
+        os.replace(manifest, final_manifest)
     except Exception:
         destination.unlink(missing_ok=True)
         manifest.unlink(missing_ok=True)
