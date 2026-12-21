@@ -14,6 +14,8 @@ def main(argv: list[str] | None = None) -> int:
     if (argv if argv is not None else sys.argv[1:])[:1] == ["library"]:
         from .unified.cli import main as library_main
         return library_main((argv if argv is not None else sys.argv[1:])[1:])
+    if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "export"]:
+        return _bundle_export((argv if argv is not None else sys.argv[1:])[2:])
     parser = argparse.ArgumentParser(prog="spritemine", description="Read-only NES ROM explorer")
     sub = parser.add_subparsers(dest="command", required=True)
     inspect = sub.add_parser("inspect", help="Show validated iNES information as JSON")
@@ -40,3 +42,21 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _bundle_export(argv: list[str]) -> int:
+    """spritemine bundle export --library DIR --entry ID_OR_NAME --out DIR  (animbundle/1, see docs/ANIMBUNDLE.md)"""
+    from pathlib import Path
+    from .animbundle import BundleError, export_sprite_bundles
+    p = argparse.ArgumentParser(prog="spritemine bundle export")
+    p.add_argument("--library", type=Path, required=True, help="A finished Library-<ts> folder (read only)")
+    p.add_argument("--entry", required=True, help="Sprite entry id (sprite:object:100:NAME) or unique sprite name")
+    p.add_argument("--out", type=Path, required=True, help="Folder that receives one bundle folder per sequence")
+    args = p.parse_args(argv)
+    try:
+        for folder in export_sprite_bundles(args.library, args.entry, args.out):
+            print(folder)
+        return 0
+    except (BundleError, OSError, ValueError) as exc:
+        print(f"SpriteMine: {exc}", file=sys.stderr)
+        return 2

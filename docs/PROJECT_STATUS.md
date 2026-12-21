@@ -6,6 +6,13 @@
 
 **Updated: 2026-11-22 — owner-approved creative production realignment.** GitHub is authoritative. This file distinguishes merged code, unmerged evidence and actual creative outputs.
 
+## Animated-asset bundle export (2026-12-21, feature branch)
+
+`spritemine bundle export` writes captured sprite sequences from a finished library as `animbundle/1` folders for the
+ScummBucket bridge ([docs/ANIMBUNDLE.md](ANIMBUNDLE.md)). Automated: 4 synthetic tests. Run once on the PC library
+(Cheep-Cheep Hopper): frames match SpriteMine's own APNG pixel for pixel. Not covered: the longer "reel" with once-seen poses,
+verified loops, any non-sprite section.
+
 ## Tkinter Workbench (feature branch)
 
 The owner selected Tkinter and the ScummBucket Explore, Create and Export workflow. The initial native Workbench integrates the verified ROM-only library, editable authored layers, project JSON and scene exports. See [WORKBENCH.md](WORKBENCH.md) for scope, launch and validation.
