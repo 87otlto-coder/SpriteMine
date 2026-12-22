@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
         return _bundle_export((argv if argv is not None else sys.argv[1:])[2:])
     if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "export-all"]:
         return _bundle_export_all((argv if argv is not None else sys.argv[1:])[2:])
+    if (argv if argv is not None else sys.argv[1:])[:1] == ["enemy-loops"]:
+        return _enemy_loops((argv if argv is not None else sys.argv[1:])[1:])
     if (argv if argv is not None else sys.argv[1:])[:1] == ["sequences"]:
         return _sequences((argv if argv is not None else sys.argv[1:])[1:])
     if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "build"]:
@@ -67,6 +69,19 @@ def _bundle_export(argv: list[str]) -> int:
     except (BundleError, OSError, ValueError) as exc:
         print(f"SpriteMine: {exc}", file=sys.stderr)
         return 2
+
+
+def _enemy_loops(argv: list[str]) -> int:
+    """spritemine enemy-loops ROM LEVELS LIBRARY OUT --rgb-profile FILE (--reference-dir DIR | --fetch-reference) [--level NAME]
+    Composed rooms: walkers patrol their platform, plants repeat a closed cycle (docs/ENEMY_LOOPS.md). Needs a source checkout."""
+    from pathlib import Path
+    tools = Path(__file__).resolve().parents[2] / "tools" / "m5_objects"
+    if not (tools / "enemy_loops_run.py").exists():
+        print("spritemine enemy-loops: needs the tools folder of a source checkout (tools/m5_objects/enemy_loops_run.py)", file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(tools))
+    import enemy_loops_run
+    return enemy_loops_run.main(argv)
 
 
 def _sequences(argv: list[str]) -> int:
