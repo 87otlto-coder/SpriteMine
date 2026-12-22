@@ -81,3 +81,34 @@ def test_export_uses_split_cycles(tmp_path):
     b = json.loads(next((tmp_path / "out").glob("*/bundle.json")).read_text())
     assert "split" in b["extra"] and b["extra"]["split"]["orientation"] in ("native", "mirrored")
     assert (tmp_path / "out" / "classification.json").is_file()
+
+
+def motion_for(steps, flips, xvels, first=100):
+    out, f = {}, first
+    for (p, n, *_), fl, xv in zip(steps, flips, xvels):
+        for t in range(n):
+            out[f - q.PF_LAG + t] = (fl, xv, 0)
+        f += n
+    return out
+
+
+def test_facing_and_standing_come_from_the_motion_log():
+    steps = [(0, 30), (0, 4), (1, 4), (0, 4), (1, 4), (0, 4), (1, 4), (2, 4), (3, 4), (2, 4), (3, 4)]
+    vals = [0x3E] + [0x3E, 0x3F] * 3 + [0x3E, 0x3F, 0x3E, 0x3F]
+    flips = [0x40] * 7 + [0x00] * 4
+    xvel = [0] + [10] * 6 + [-10] * 4
+    rec = record(steps=steps, poses=[pose(), pose(), pose(), pose()])
+    r = q.build_sequences(rec, {"player_land_small": log_for(steps, vals)},
+                          motion={"player_land_small": motion_for(steps, flips, xvel)})
+    got = {(s["action"], s["orientation"]) for s in r["sequences"]}
+    assert ("stand", "right") in got and ("walk", "right") in got and ("walk", "left") in got
+    assert all(s["orientation_basis"] == "Player_FlipBits" for s in r["sequences"])
+
+
+def test_older_log_without_motion_columns_gives_none(tmp_path):
+    p = tmp_path / "player.csv"
+    p.write_text("frame,player_frame,suit,kuribo\n1,62,0,0\n")
+    assert q.read_player_motion(p) is None
+    p.write_text("frame,player_frame,suit,kuribo,flipbits,xvel,inair\n1,62,0,0,64,246,0\n")
+    assert q.read_player_motion(p) == {1: (64, -10, 0)}
+    assert q.facing_of(0x40) == "right" and q.facing_of(0) == "left"

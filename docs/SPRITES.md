@@ -217,12 +217,11 @@ and so on. `spritemine sequences` cuts each stretch into segments, using only ev
   common. `action` is set only when exactly one action is shared. Values the equates do not name, such as 0x19 or 0x44,
   stay `action: null` with the raw values listed.
 - **Everything else:** the object state recorded with each step (normal, killed, shelled, kicked ...).
-- **Orientation:** `native` or `mirrored` from the pose's sprite flip flags. The capture never recorded which way the
-  character faced, so `mirrored` is a hardware flip, not proof of "facing left". Walk-left and walk-right therefore appear
-  as two walk sequences that differ only in orientation; naming them needs a capture that logs `Player_FlipBits` or
-  movement direction (open).
-- `kind`: `cycle` (4+ steps, 2+ poses), `hold` (one pose) or `short`. A "stand still" pose is not separated from walking
-  (the standing frame is a walk base frame); a long first hold in a walk cycle is its only hint.
+- **Facing and standing:** runs captured after this change also log `Player_FlipBits` (the reference documents $00 as facing
+  left and $40 as facing right), `Player_XVel` and `Player_InAir` in `player.csv`. With those columns a sequence says
+  `left` or `right` (`orientation_basis: Player_FlipBits`) and a walk base frame with no movement is `stand`, not `walk`.
+  Runs captured earlier have only `native`/`mirrored` (a hardware flip of the sprites, not proof of facing).
+- `kind`: `cycle` (4+ steps, 2+ poses), `hold` (one pose) or `short`.
 - Entries with no stretch of two poses (32 on the 18 Dec library: platforms, Thwomps, oscillating lifts ...) are listed
   under `without_sequence`, not guessed. They need new captures.
 
