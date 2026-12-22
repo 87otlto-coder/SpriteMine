@@ -9,8 +9,11 @@ capture recorded and nothing else:
   ``PF_*`` equates (value, range and suit given there) name one action for every value in the segment; otherwise the
   segment keeps the raw values and the candidate names, and ``action`` is null.
 - Everything else: the object state recorded with each step (normal, killed, shelled...).
-- Both: orientation, ``native`` or ``mirrored``, from the pose's sprite flip flags. The capture does not record which
-  way the character faced on screen, so ``mirrored`` is a hardware flip, not proof of "facing left".
+- Mario, when the run's ``player.csv`` has the ``flipbits``, ``xvel`` and ``inair`` columns: facing from
+  ``Player_FlipBits`` (the reference documents $00 as facing left and $40 as facing right) and whether Mario was moving
+  (``Player_XVel`` not zero). A walk base frame with no movement is ``stand``, not ``walk``.
+- Otherwise orientation is ``native`` or ``mirrored`` from the pose's sprite flip flags, which is a hardware flip, not
+  proof of which way the character faced.
 
 Entries with no captured sequence, and stretches without a Player_Frame log, are reported, not guessed.
 The table of Player_Frame values below restates the numeric equates of the reference disassembly (values only, no source).
@@ -82,6 +85,21 @@ def read_player_log(path: Path) -> dict[int, int]:
         return {int(r["frame"]): int(r["player_frame"]) for r in csv.DictReader(f)}
 
 
+def read_player_motion(path: Path) -> dict[int, tuple[int, int, int]] | None:
+    """{frame: (Player_FlipBits, signed Player_XVel, Player_InAir)}, or None for an older log without those columns."""
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if not rows or "flipbits" not in rows[0]:
+        return None
+    return {int(r["frame"]): (int(r["flipbits"]), int(r["xvel"]) - 256 if int(r["xvel"]) > 127 else int(r["xvel"]),
+                              int(r["inair"])) for r in rows}
+
+
+def facing_of(flip_bits: int) -> str:
+    """The reference: Player_FlipBits is $00 for facing left and $40 for facing right."""
+    return "right" if flip_bits & 0x40 else "left"
+
+
 def _dominant(values: list) -> tuple[int | None, float]:
     vals = [v for v in values if v is not None]
     if not vals:
@@ -128,7 +146,8 @@ def _orient_split(ranges, orients):
     return out
 
 
-def split_animation(record: dict, anim: dict, log: dict[int, int] | None, water: bool, suit: str | None = None) -> tuple[list[dict], str | None]:
+def split_animation(record: dict, anim: dict, log: dict[int, int] | None, water: bool, suit: str | None = None,
+                    motion: dict | None = None) -> tuple[list[dict], str | None]:
     """Segments of one captured stretch as dicts, plus a reason when it could not be split by Player_Frame."""
     steps, poses = anim["steps"], record["poses"]
     orient = [pose_orientation(poses[s["pose"]]) for s in steps]
@@ -149,9 +168,19 @@ def split_animation(record: dict, anim: dict, log: dict[int, int] | None, water:
         else:
             pf.append(None)
             keys.append(s.get("object_state"))
+    facing, moving = [None] * len(steps), [None] * len(steps)
+    if player and log is not None and motion:
+        for k, (start, n) in enumerate(spans):
+            window = [motion.get(t) for t in range(start - PF_LAG, start - PF_LAG + n)]
+            window = [w for w in window if w]
+            if window:
+                facing[k] = facing_of(Counter(w[0] & 0x40 for w in window).most_common(1)[0][0])
+                moving[k] = sum(1 for w in window if w[1] != 0) * 2 >= len(window)
+        orient = [facing[k] or orient[k] for k in range(len(steps))]
     shared = {}
     if player and log is not None:
         sets = [frozenset(value_actions(v, suit or "", water)) or frozenset({f"?0x{v:02X}" if v is not None else "?"}) for v in pf]
+        sets = [frozenset("stand" if (a == "walk" and moving[k] is False) else a for a in st) for k, st in enumerate(sets)]
         triples = segment_actions(sets)
         ranges = _orient_split([(a, b) for a, b, _ in triples], orient)
         shared = {(a, b): r for a, b, r in triples}
@@ -161,7 +190,8 @@ def split_animation(record: dict, anim: dict, log: dict[int, int] | None, water:
     for a, b in ranges:
         seg_steps = steps[a:b]
         vals = sorted({pf[k] for k in range(a, b) if pf[k] is not None})
-        segs.append({"steps": [{"pose": s["pose"], "frames": s["frames"], "object_state": s.get("object_state")} for s in seg_steps], "orientation": orient[a],
+        segs.append({"facing": facing[a], "moving": moving[a],
+                     "steps": [{"pose": s["pose"], "frames": s["frames"], "object_state": s.get("object_state")} for s in seg_steps], "orientation": orient[a],
                      "player_frames": vals, "object_states": sorted({s.get("object_state") for s in seg_steps if s.get("object_state")}),
                      "shared_actions": sorted(next((r for (x, y), r in shared.items() if x <= a < y), ())),
                      "run": anim["run"], "first_frame": spans[a][0], "frames": sum(s["frames"] for s in seg_steps)})
@@ -178,7 +208,8 @@ def label(seg: dict, suit: str | None, water: bool) -> tuple[str | None, dict]:
     return (sorted(common)[0] if len(common) == 1 else None), ev
 
 
-def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None, min_cycle_steps: int = 4) -> dict:
+def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None, min_cycle_steps: int = 4,
+                    motion: dict[str, dict] | None = None) -> dict:
     """Coherent sequences of one catalogue record, plus what could not be split and why."""
     logs = logs or {}
     suit = record["name"] if record["owner"] == "player" else None
@@ -186,7 +217,7 @@ def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None,
     notes = []
     for anim in record.get("animations", []):
         water = "water" in anim["run"]
-        segs, why = split_animation(record, anim, logs.get(anim["run"]), water, suit)
+        segs, why = split_animation(record, anim, logs.get(anim["run"]), water, suit, (motion or {}).get(anim["run"]))
         if why:
             notes.append({"run": anim["run"], "reason": why})
         for seg in segs:
@@ -207,6 +238,7 @@ def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None,
                     "action_basis": "reference-equate" if action else "none",
                     "player_frames": [f"0x{v:02X}" for v in seg["player_frames"]], "object_states": seg["object_states"],
                     "orientation": seg["orientation"], "frame_actions": ev,
+                    "orientation_basis": "Player_FlipBits" if seg.get("facing") else "sprite-flip",
                     "candidate_actions": [a for a in seg["shared_actions"] if not a.startswith("?")],
                     "poses": list(dict.fromkeys(s["pose"] for s in seg["steps"])),
                     "typical_hold_frames": {str(p): int(statistics.median(h)) for p, h in holds.items()},
@@ -221,22 +253,26 @@ def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None,
 
 def build_all(catalogue: list[dict], work: Path | None = None) -> dict:
     """Sequences for every record. ``work`` is the sprite run's work folder (``<run>/player.csv`` logs), optional."""
-    logs = {}
+    logs, motion = {}, {}
     if work:
         for p in Path(work).glob("*/player.csv"):
             logs[p.parent.name] = read_player_log(p)
+            m = read_player_motion(p)
+            if m:
+                motion[p.parent.name] = m
     records, no_seq = [], []
     for r in catalogue:
         if not r.get("animations"):
             no_seq.append({"name": r["name"], "owner": r["owner"], "poses": len(r.get("poses", [])),
                            "reason": "no captured stretch with two or more poses"})
             continue
-        records.append(build_sequences(r, logs))
+        records.append(build_sequences(r, logs, motion=motion))
     kinds = Counter(s["kind"] for rec in records for s in rec["sequences"])
     named = sum(1 for rec in records for s in rec["sequences"] if s["action"])
     return {"schema": SCHEMA, "summary": {"records": len(records), "without_sequence": len(no_seq), "sequences": sum(kinds.values()),
                                           "by_kind": dict(kinds), "player_sequences_named_by_reference": named,
-                                          "player_logs_used": len(logs)},
+                                          "player_logs_used": len(logs),
+                                          "player_logs_with_facing": len(motion)},
             "records": records, "without_sequence": no_seq,
             "method": "Segments by Player_Frame (players) or object state (others), then orientation; see sequences.py"}
 
@@ -259,6 +295,7 @@ def as_stretches(rec: dict) -> list[dict]:
                     "frames": sum(x["frames"] for x in s["steps"]), "slot": None,
                     "_split": {"id": s["id"], "title": title, "kind": s["kind"], "action": s["action"],
                                "action_basis": s["action_basis"], "orientation": s["orientation"],
+                               "orientation_basis": s.get("orientation_basis"),
                                "player_frames": s["player_frames"], "object_states": s["object_states"],
                                "occurrences": s["occurrences"]}})
     return out

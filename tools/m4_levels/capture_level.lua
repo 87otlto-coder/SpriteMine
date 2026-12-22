@@ -319,11 +319,13 @@ if os.getenv("SM_SPRITES") then
     -- Mario's display frame (Player_Frame) and suit every frame: names the pose Player_Draw wrote.
     local PFRAME, PSUIT = number("SM_PLAYER_FRAME"), number("SM_PLAYER_SUIT")
     player_log = assert(io.open(dir .. "/player.csv", "wb"))
-    player_log:write("frame,player_frame,suit,kuribo\n")
+    player_log:write("frame,player_frame,suit,kuribo,flipbits,xvel,inair\n")
+    -- Player_FlipBits ($00 face left, $40 face right in the reference), Player_XVel (signed) and Player_InAir.
+    local PFLIP, PXVEL, PAIR = number("SM_PLAYER_FLIP"), number("SM_PLAYER_XVEL"), number("SM_PLAYER_INAIR")
     local IN_SHOE = number("SM_KURIBO")
     emu.addEventCallback(function()
         if hooked and frame > hooked + 90 then
-            player_log:write(frame, ",", read(PFRAME), ",", read(PSUIT), ",", read(IN_SHOE), "\n")
+            player_log:write(frame, ",", read(PFRAME), ",", read(PSUIT), ",", read(IN_SHOE), ",", read(PFLIP), ",", read(PXVEL), ",", read(PAIR), "\n")
         end
     end, emu.eventType.endFrame)
     local in_loop = false

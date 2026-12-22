@@ -201,6 +201,8 @@ class Worker:
                     "SM_AUTOSCROLL": labels["Level_AScrlConfig"],
                     "SM_OBJECT_STATE": labels["Objects_State"], "SM_OBJECT_FRAME": labels["Objects_Frame"],
                     "SM_PLAYER_FRAME": labels["Player_Frame"], "SM_PLAYER_SUIT": labels["Player_Suit"],
+                    "SM_PLAYER_FLIP": labels["Player_FlipBits"], "SM_PLAYER_XVEL": labels["Player_XVel"],
+                    "SM_PLAYER_INAIR": labels["Player_InAir"],
                     "SM_CANNON": labels["CannonFire_ID"], "SM_EVENT": labels["Level_Event"],
                     "SM_KURIBO": labels["Player_Kuribo"], "SM_VAR4": labels["Objects_Var4"]}
         if job.get("stage"):
@@ -238,7 +240,7 @@ class Worker:
             native_check.capture(self.exe, self.work / "replay.nes", folder, self.settings(job))
             mario_frames = {}
             for line in (folder / "player.csv").read_text().splitlines()[1:]:
-                frame, player_frame, _, kuribo = line.split(",")
+                frame, player_frame, _, kuribo = line.split(",")[:4]    # later columns (flip, xvel, inair) are read by sequences.py
                 mario_frames[int(frame)] = int(player_frame)
                 if kuribo != "0":
                     in_shoe.add(int(frame))
