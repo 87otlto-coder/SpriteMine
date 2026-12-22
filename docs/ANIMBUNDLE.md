@@ -50,11 +50,16 @@ Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
 - Cancel: create the `--cancel-file` (the bridge does this from its Cancel command) or press Ctrl+C. The whole build
   process tree is killed (Windows Job Object), staging is removed, exit code 3. Exit 2 is an error, with a message.
 - `--parts` chooses what is exported (default for `build`: `sprites maps terrain audio`; `export-all` default: `sprites`):
-  `maps` (8 overworld renders, APNG variants where animated), `terrain` (222 decoded level terrain pictures, objects overlay not
-  included) and `panoramas` (201 enemy GIFs; opt-in because it needs the 25 minute panorama stage and every distinct frame
+  `maps` (8 overworld renders, APNG variants where animated), `terrain` (222 decoded level terrain pictures; the `_objects.png` overlays are
+  not exported, see below) and `panoramas` (201 enemy GIFs; opt-in because it needs the 25 minute panorama stage and every distinct frame
   becomes a full-size PNG). Picture bundles use a millisecond timebase (1000/1), anchor top-left, keep the library label
   (`rendered`, `decoded`, `composed`), and are not scrollable rooms. Identical frames share one file. Maps and terrain come
   from stages a sprite build already runs, so they add no build time.
+- Terrain `_objects.png` overlays are debug marker images, not game art: RGB with no alpha, the same size as the terrain
+  picture, and they differ from it only by small red boxes with a hex object label (about 0.14 percent of pixels in W101L;
+  207 of the 222 terrain entries have one). They are intentionally not exported. Enemies and objects as drawn art are in the
+  `panoramas` part. Checked by pixel difference for one level and the counts in the 20261222 library, not by reading the code
+  that draws the boxes.
 - `audio` writes one `soundbundle/1` folder per WAV: `sound.json` (id, name, label `captured`, provenance with the ROM hash,
   the WAV's SHA-256, seconds, tags, and the loop record copied from `loops.json` as data) and `audio.wav`. The WAV is a
   render of the original sound engine through an emulator, not decoded music data. It needs the audio stage (about 35 s,
