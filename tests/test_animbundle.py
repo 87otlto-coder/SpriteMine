@@ -75,3 +75,14 @@ def test_cli(tmp_path, capsys):
     assert main(["bundle", "export", "--library", str(lib), "--entry", "TESTER", "--out", str(tmp_path / "o")]) == 0
     assert (tmp_path / "o" / "sprite_object_1_TESTER.seq0" / "bundle.json").is_file()
     assert main(["bundle", "export", "--library", str(lib), "--entry", "X", "--out", str(tmp_path / "o2")]) == 2
+
+
+def test_stills_export_one_frame_bundles_for_sprites_without_a_sequence(tmp_path):
+    lib = make_library(tmp_path / "lib", with_sequence=False)
+    plain = animbundle.export_all_bundles(lib, tmp_path / "a")
+    assert plain["skipped"] and not plain["exported"]
+    summary = animbundle.export_all_bundles(lib, tmp_path / "b", stills=True)
+    assert not summary["skipped"] and summary["bundles"] == 2
+    b = json.loads(sorted((tmp_path / "b").glob("*/bundle.json"))[0].read_text())
+    assert len(b["frames"]) == 1 and b["extra"]["split"]["kind"] == "still" and "no animation" in b["note"]
+    assert b["playback"]["loop"]["enabled"] is False
