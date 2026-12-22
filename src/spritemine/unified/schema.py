@@ -30,7 +30,7 @@ ID_PREFIXES = {"chr": "graphics", "stage": "graphics", "map": "graphics", "sprit
 REQUIRED_META = {"terrain-map": ("prg_offset", "tileset"), "panorama": ("level",), "area": ("prg_offset", "tileset"),
                  "special-block": ("prg_offset",), "chr-page": ("size_bytes",), "chr-bank": ("size_bytes",)}
 REQUIRED_META_SECTION = {"sprites": ("object_id",), "audio": ("request",)}
-ENTRY_KEYS = {"id", "section", "kind", "name", "label", "files", "tags", "provenance", "meta", "loop"}
+ENTRY_KEYS = {"id", "section", "kind", "name", "label", "files", "tags", "provenance", "meta", "loop", "classification"}
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _ID = re.compile(r"^([a-z]+):\S.*$")
 
@@ -99,6 +99,13 @@ def validate_entry(e: dict, loops: dict | None = None) -> list[str]:
         p.append(f"{eid}: provenance.source_file (name inside the stage folder) is required")
     if e["label"] in ("captured", "composed") and not e["files"] and e["kind"] != "area":
         p.append(f"{eid}: a {e['label']} entry needs at least one file")
+    if "classification" in e:
+        c = e["classification"]
+        if not (isinstance(c, dict) and isinstance(c.get("category"), str) and c["category"]
+                and c.get("basis") in ("kind", "reference-name", "none")):
+            p.append(f"{eid}: classification needs a category and a basis of kind, reference-name or none")
+        elif c["category"] == "unclassified" and not c.get("note"):
+            p.append(f"{eid}: an unclassified entry must say why in classification.note")
     if "loop" in e:
         if loops is not None and not _loop_exists(e["loop"], loops):
             p.append(f"{eid}: loop {e['loop']!r} is not in loops.json")
