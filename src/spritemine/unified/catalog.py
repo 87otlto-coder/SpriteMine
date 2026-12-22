@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
+from .. import classify
 from .schema import LABELS, SCHEMA, SECTIONS, validate_catalog, validate_entry  # noqa: F401  (re-exported)
 LOOPS_SCHEMA = 1
 
@@ -105,6 +106,7 @@ class Builder:
                  "meta": meta or {}}
         if loop:
             entry["loop"] = loop
+        entry["classification"] = classify.classify_entry(entry)
         problems = validate_entry(entry)
         if problems:
             raise LibraryError("; ".join(problems))
@@ -157,23 +159,24 @@ def write_sqlite(path: Path, catalog: dict) -> bool:
     try:
         db.executescript("""
             CREATE TABLE entries(id TEXT PRIMARY KEY, section TEXT, kind TEXT, name TEXT, label TEXT, tags TEXT,
-                                 loop TEXT, provenance TEXT, meta TEXT);
+                                 loop TEXT, provenance TEXT, meta TEXT, category TEXT, subcategory TEXT);
             CREATE TABLE files(entry_id TEXT, path TEXT, sha256 TEXT, bytes INTEGER);
             CREATE INDEX files_entry ON files(entry_id);
             CREATE TABLE info(key TEXT PRIMARY KEY, value TEXT);
         """)
         for e in catalog["entries"]:
-            db.execute("INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                        (e["id"], e["section"], e["kind"], e["name"], e["label"], " ".join(e["tags"]), e.get("loop"),
-                        json.dumps(e["provenance"], sort_keys=True), json.dumps(e["meta"], sort_keys=True)))
+                        json.dumps(e["provenance"], sort_keys=True), json.dumps(e["meta"], sort_keys=True),
+                        e.get("classification", {}).get("category"), e.get("classification", {}).get("subcategory")))
             for f in e["files"]:
                 db.execute("INSERT INTO files VALUES (?,?,?,?)", (e["id"], f["path"], f["sha256"], f["bytes"]))
         db.execute("INSERT INTO info VALUES ('schema', ?)", (str(catalog["schema"]),))
         db.execute("INSERT INTO info VALUES ('rom_sha256', ?)", (catalog["rom_sha256"],))
         fts = True
         try:
-            db.execute("CREATE VIRTUAL TABLE search USING fts5(id, section, kind, name, label, tags, meta)")
-            db.execute("INSERT INTO search SELECT id, section, kind, name, label, tags, meta FROM entries")
+            db.execute("CREATE VIRTUAL TABLE search USING fts5(id, section, kind, name, label, tags, meta, category, subcategory)")
+            db.execute("INSERT INTO search SELECT id, section, kind, name, label, tags, meta, category, subcategory FROM entries")
         except sqlite3.OperationalError:
             fts = False
         db.execute("INSERT INTO info VALUES ('fts5', ?)", ("1" if fts else "0",))
@@ -196,7 +199,7 @@ def search(library: Path, text: str, *, section: str | None = None, label: str |
         else:
             sql = "SELECT e.* FROM entries e WHERE 1=1"
             for w in words:
-                where.append("(e.name || ' ' || e.tags || ' ' || e.id || ' ' || e.kind || ' ' || e.meta) LIKE ?")
+                where.append("(e.name || ' ' || e.tags || ' ' || e.id || ' ' || e.kind || ' ' || e.meta || ' ' || ifnull(e.category,'') || ' ' || ifnull(e.subcategory,'')) LIKE ?")
                 args.append(f"%{w}%")
         if section:
             where.append("e.section = ?"); args.append(section)

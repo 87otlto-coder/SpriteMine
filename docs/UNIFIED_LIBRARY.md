@@ -208,3 +208,22 @@ python -m spritemine.cli library audit $library @seamArgs
 ```
 
 The existing private World 1 ZIP also passed the new importer. Running `library assemble --rom` with the original ROM ZIP and `--map-source` with the World 1 package produced 144 raw CHR entries and six rendered map entries in a new private library. `library verify` checked all 151 files with zero problems, and the ROM ZIP SHA-256 was unchanged. Package imports remain optional and their map entries have explicit import provenance.
+
+## Classification
+
+Every entry carries an optional `classification` (`src/spritemine/classify.py`): `category`, `subcategory`, `basis`
+(`kind` = the producing stage already says it, `reference-name` = mapped from a reference-disassembly label, `none`),
+`confidence` (`stated`, `name-table`, `name-pattern`, `none`) and a `note`. It says what kind of thing an entry is, never
+who it is, and it is not looked up from pixels. An entry nothing supports stays `unclassified` with the reason in `note`.
+Level labels such as `T<n>`, `ST`, `I<n>` and `H<n>` are grouped as `special-course` because their meaning was not determined.
+Search finds entries by category (it is in the SQLite and full-text index).
+
+```powershell
+Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
+.\.venv\Scripts\python.exe -m spritemine library classify 'F:\Dev\ROMMAGE\OUTPUT\SMB3\ROMOnly-Full-Verified-20261218' `
+  --json 'F:\Dev\ROMMAGE\OUTPUT\SMB3\classification.json' --list-unclassified
+```
+
+Expected: a summary by `section/category`; works on older libraries (the table is computed, nothing in the library is
+written). `bundle export-all` also writes `classification.json` next to the bundles for the bridge. Checked on the 18 Dec
+library offline: 1,313 entries, 0 unclassified; this is coverage of the rules, not a claim that each category is verified in game.

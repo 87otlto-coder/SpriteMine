@@ -112,6 +112,11 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
             continue
         summary["exported"].append({"entry": row["id"], "bundles": [f.name for f in folders]})
         summary["bundles"] += len(folders)
+    if out.is_dir():
+        from . import classify
+        table = {e["id"]: e.get("classification") or classify.classify_entry(e) for e in rows}
+        (out / "classification.json").write_text(json.dumps({"schema": classify.SCHEMA, "rom_sha256": catalog["rom_sha256"],
+                                                             "entries": table}, indent=1) + "\n", "utf-8")
     return summary
 
 

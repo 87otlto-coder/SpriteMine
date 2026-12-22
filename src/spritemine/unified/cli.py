@@ -64,6 +64,11 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("library", type=Path)
     q.add_argument("--seam-level", action="append", default=[])
 
+    cl = sub.add_parser("classify", help="Read-only: classification of every entry of a library (older libraries get it computed)")
+    cl.add_argument("library", type=Path)
+    cl.add_argument("--json", type=Path, default=None, help="Write the full id-to-classification table here")
+    cl.add_argument("--list-unclassified", action="store_true")
+
     for parser in (a, b):
         parser.add_argument("--map-source", action="append", default=[], metavar="WORLD=PATH",
                             help="Import existing hash-verified map package (repeatable)")
@@ -72,6 +77,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "audit":
             print(json.dumps(quality.audit(args.library, args.seam_level), indent=1))
+            return 0
+        if args.cmd == "classify":
+            from .. import classify as cls
+            cat = json.loads((args.library / "catalog.json").read_text("utf-8"))
+            table = cls.classify_catalog(cat)
+            if args.json:
+                args.json.write_text(json.dumps(table, indent=1) + "\n", "utf-8")
+            print(json.dumps(table["_summary"], indent=1))
+            if args.list_unclassified:
+                for k, v in table.items():
+                    if k != "_summary" and v["category"] == cls.UNCLASSIFIED:
+                        print(f"{k}\t{v['note']}")
             return 0
         if args.cmd == "assemble":
             r = assemble(args.rom, args.out, graphics=args.graphics, levels=args.levels, panoramas=args.panoramas,
