@@ -205,3 +205,38 @@ parts are **joined**, so there is a jump between them, and their holds are cut t
 under `animation` (`anchor`, `poses_shown`, `stretches`) and gives, per owner, up to three sequences (`animations`:
 pose index, game frames, object state) and, per pose, `sheet_rect`: the
 `[x, y, width, height]` of the pose on the owner's sheet PNG (a mirrored facing has its own rectangle).
+
+## Splitting stretches into cycles (`spritemine sequences`)
+
+A captured stretch (`animations` in `catalogue.json`) is a long run of play: for Mario it mixes walking, jumping, swimming
+and so on. `spritemine sequences` cuts each stretch into segments, using only evidence the capture recorded:
+
+- **Mario:** the game's `Player_Frame` value, logged every frame in the run's `player.csv` (needs `--work`, the run's work
+  folder). The log leads the drawn pose by one frame, which the code corrects for. A segment continues while the values
+  allowed by the reference's `PF_*` equates (value, range, suit, and swim values only in water runs) keep one action in
+  common. `action` is set only when exactly one action is shared. Values the equates do not name, such as 0x19 or 0x44,
+  stay `action: null` with the raw values listed.
+- **Everything else:** the object state recorded with each step (normal, killed, shelled, kicked ...).
+- **Orientation:** `native` or `mirrored` from the pose's sprite flip flags. The capture never recorded which way the
+  character faced, so `mirrored` is a hardware flip, not proof of "facing left". Walk-left and walk-right therefore appear
+  as two walk sequences that differ only in orientation; naming them needs a capture that logs `Player_FlipBits` or
+  movement direction (open).
+- `kind`: `cycle` (4+ steps, 2+ poses), `hold` (one pose) or `short`. A "stand still" pose is not separated from walking
+  (the standing frame is a walk base frame); a long first hold in a walk cycle is its only hint.
+- Entries with no stretch of two poses (32 on the 18 Dec library: platforms, Thwomps, oscillating lifts ...) are listed
+  under `without_sequence`, not guessed. They need new captures.
+
+```powershell
+Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
+.\.venv\Scripts\python.exe -m spritemine sequences `
+  --catalogue 'F:\Dev\ROMMAGE\OUTPUT\SMB3\ROMOnly-Full-Verified-20261218\sprites\catalogue.json' `
+  --work 'F:\Dev\ROMMAGE\OUTPUT\SMB3\Sprites-20261218-001955.work' --out 'F:\Dev\ROMMAGE\OUTPUT\SMB3\sequences.json'
+.\.venv\Scripts\python.exe -m spritemine bundle export-all --library 'F:\Dev\ROMMAGE\OUTPUT\SMB3\ROMOnly-Full-Verified-20261218' `
+  --sequences 'F:\Dev\ROMMAGE\OUTPUT\SMB3\sequences.json' --out 'F:\Dev\ROMMAGE\OUTPUT\Bridge\split'
+```
+
+Expected: a summary (records, sequences by kind, how many player sequences got a reference name). Offline check on the
+18 Dec catalogue with 21 of the player logs: 142 records, 299 sequences (186 cycles), 67 named from the reference; the
+work folder path above is an assumption that it is the run `catalogue.json` came from (frame numbers matched on the one run checked).
+`export-all --sequences` writes one bundle per exportable cycle (`extra.split` carries action, orientation, Player_Frame
+values and object states) and still marks loops as not enabled or verified.
