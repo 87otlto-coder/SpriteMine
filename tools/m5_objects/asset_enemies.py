@@ -34,7 +34,7 @@ import loop_config as lc  # noqa: E402
 import creative_panorama as cp  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from spritemine import cpu6502, creative_loop as cl, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
+from spritemine import cpu6502, creative_loop as cl, gif_frames as gf, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
 from spritemine.unified.quality import changed_fraction  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
@@ -458,7 +458,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "loop_frames": total, "loop_settings": loop_specs,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
                         "panorama; the game has no such respawn. Movement before that is the game's",
-            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], "frames_in_gif": len(indexes), "stacked_gif": stacked.name if stacked else None, "gif_bytes": gif.stat().st_size}
+            "removed_by_the_game": [f"{i['entry']} {names.get(i['id'], i['id'])}" for i in lives if i["removed_by_game"]], **gf.frame_count_fields(len(indexes), gf.written_frame_count(gif)), "stacked_gif": stacked.name if stacked else None, "gif_bytes": gif.stat().st_size}
         if mode == 'creative':
             summary['labels']['spawn_and_movement'] = 'authored independent world-coordinate actor tracks; source object placements and poses from game routines'
             summary['camera_speed'] = 'none during authored playback; source camera used to recover local pose pixels'
