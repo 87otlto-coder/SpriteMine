@@ -79,13 +79,13 @@ def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: 
 
 
 def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None,
-                       parts=("sprites",)) -> dict:
+                       parts=("sprites",), sequences: dict | None = None) -> dict:
     """Export every sprite entry of a library that has captured sequences.
 
     ``progress(done, total, entry_id)`` is called before each entry; ``cancel`` is an object with ``is_set()`` (checked between
     entries, so a cancel never leaves half a bundle: the entry in flight finishes). An entry that cannot be exported does not stop the
     run; it is listed under ``skipped`` (no captured sequence) or ``failed`` (anything else) with its reason. Returns a summary;
-    ``cancelled`` is true when the run stopped early. ``parts`` picks what is exported: ``sprites`` (captured sequences),
+    ``cancelled`` is true when the run stopped early. ``sequences`` (a loaded sequences.json, see sequences.py) replaces each sprite's captured stretches by its split cycles. ``parts`` picks what is exported: ``sprites`` (captured sequences),
     ``maps`` (overworld map renders), ``terrain`` (decoded level terrain pictures) and ``panoramas`` (enemy panorama GIFs, large) and ``audio`` (WAVs as ``soundbundle/1`` folders)."""
     library, out = Path(library), Path(out)
     unknown = set(parts) - set(PARTS)
@@ -103,7 +103,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
             progress(done, len(rows), row["id"])
         try:
             part = _part_of(row)
-            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit) if part == "sprites"
+            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit, sequences) if part == "sprites"
                        else _export_sound_row(library, catalog, cat_path, row, out, builder_commit) if part == "audio"
                        else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
         except BundleError as exc:
@@ -120,7 +120,8 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
     return summary
 
 
-def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None) -> list[Path]:
+def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None,
+                sequences: dict | None = None) -> list[Path]:
     detail = next((d for d in catalog.get("detail_files", []) if d["path"] == row["meta"].get("detail")), None)
     if detail is None:
         raise BundleError("catalog has no sprites/catalogue.json detail record")
@@ -149,7 +150,13 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
         x, y, w, h = rect
         images.append(sheet.crop((x, y, x + w, y + h)))
     anchor_edge = (record.get("animation") or {}).get("anchor", "bottom")
-    sequences = record.get("animations") or []
+    stretches = record.get("animations") or []
+    if sequences is not None:
+        from . import sequences as seqmod
+        rec = next((r for r in sequences["records"] if r["owner"] == record["owner"] and r["name"] == record["name"]
+                    and r.get("object_id") == record.get("id")), None)
+        stretches = seqmod.as_stretches(rec) if rec else []
+    sequences = stretches
     if not sequences:
         raise BundleError(f"{row['id']} has no captured animation sequences (fewer than two poses were seen in play)")
 
@@ -177,7 +184,8 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
         bundle = {
             "schema": SCHEMA,
             "id": f"smb3:{row['id']}:seq{index}",
-            "name": f"{row['name']} (captured sequence {index})",
+            "name": (f"{row['name']} - {seq['_split']['title']}" if "_split" in seq
+                     else f"{row['name']} (captured sequence {index})"),
             "source": {
                 "tool": "spritemine", "tool_commit": builder_commit or row["provenance"].get("builder_commit"),
                 "exporter": EXPORTER, "game": GAME, "edition": EDITION,
@@ -195,7 +203,8 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
             "frames": entries,
             "playback": {"loop": {"enabled": False, "start_frame": 0, "end_frame": len(entries) - 1, "verified": False},
                          "direction": "forward", "phase_ticks": 0, "flip_x": False},
-            "extra": {"anchor_edge": anchor_edge, "game_frames_total": seq.get("frames")},
+            "extra": {"anchor_edge": anchor_edge, "game_frames_total": seq.get("frames"),
+                      **({"split": seq["_split"]} if "_split" in seq else {})},
         }
         (folder / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
         written.append(folder)

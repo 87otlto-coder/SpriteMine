@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
         return _bundle_export((argv if argv is not None else sys.argv[1:])[2:])
     if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "export-all"]:
         return _bundle_export_all((argv if argv is not None else sys.argv[1:])[2:])
+    if (argv if argv is not None else sys.argv[1:])[:1] == ["sequences"]:
+        return _sequences((argv if argv is not None else sys.argv[1:])[1:])
     if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "build"]:
         from .bundle_build import main as build_main
         return build_main((argv if argv is not None else sys.argv[1:])[2:])
@@ -67,6 +69,25 @@ def _bundle_export(argv: list[str]) -> int:
         return 2
 
 
+def _sequences(argv: list[str]) -> int:
+    """spritemine sequences --catalogue FILE [--work DIR] --out FILE  (split captured stretches into cycles, read only)"""
+    from pathlib import Path
+    from . import sequences
+    p = argparse.ArgumentParser(prog="spritemine sequences")
+    p.add_argument("--catalogue", type=Path, required=True, help="sprites/catalogue.json of a sprite library or unified library")
+    p.add_argument("--work", type=Path, default=None, help="The sprite run's work folder (player.csv logs); without it players are not split by action")
+    p.add_argument("--out", type=Path, required=True)
+    args = p.parse_args(argv)
+    try:
+        result = sequences.build_all(json.loads(args.catalogue.read_text("utf-8")), args.work)
+        args.out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+        print(json.dumps(result["summary"], indent=1))
+        return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"SpriteMine: {exc}", file=sys.stderr)
+        return 2
+
+
 def _bundle_export_all(argv: list[str]) -> int:
     """spritemine bundle export-all --library DIR --out DIR  (every sprite with captured sequences)"""
     from pathlib import Path
@@ -75,9 +96,11 @@ def _bundle_export_all(argv: list[str]) -> int:
     p.add_argument("--library", type=Path, required=True, help="A finished Library-<ts> folder (read only)")
     p.add_argument("--out", type=Path, required=True, help="Folder that receives one bundle folder per sequence")
     p.add_argument("--parts", nargs="+", default=["sprites"], help="sprites maps terrain panoramas (default: sprites)")
+    p.add_argument("--sequences", type=Path, default=None, help="sequences.json from `spritemine sequences`: export split cycles")
     args = p.parse_args(argv)
     try:
-        summary = export_all_bundles(args.library, args.out, parts=args.parts,
+        seqs = json.loads(args.sequences.read_text("utf-8")) if args.sequences else None
+        summary = export_all_bundles(args.library, args.out, parts=args.parts, sequences=seqs,
                                      progress=lambda d, t, e: print(f"{d + 1}/{t} {e}", file=sys.stderr))
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "export_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
