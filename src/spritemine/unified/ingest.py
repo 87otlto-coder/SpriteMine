@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from .. import audio_loops
+from .. import audio_loops, gif_frames
 from ..chr import GRAYSCALE, TILE_BYTES, decode_tile
 from ..rom import load_rom
 from .catalog import LABELS, Builder, LibraryError
@@ -164,8 +164,15 @@ def ingest_panoramas(b: Builder, out_dir: Path, report_dir: Path | None) -> dict
             parts = r.get("labels")
             meta.update(tileset=r.get("tileset"), entries=r.get("decoded_entries"),
                         entries_with_an_instance=r.get("entries_with_an_instance"),
-                        loop_frames=r.get("loop_frames"), frames_in_gif=r.get("frames_in_gif"),
+                        loop_frames=r.get("loop_frames"),
                         camera_speed=r.get("camera_speed"), authored=r.get("authored"))
+            # Older reports wrote the number of rendered frames as frames_in_gif; the GIF itself holds fewer when identical
+            # neighbouring frames were merged. Count the copied file, and keep the rendered count as source_frames.
+            source = r.get("source_frames", r.get("frames_in_gif"))
+            written = gif_frames.written_frame_count(gifs[0]) if gifs else None
+            if written is None and "source_frames" in r:
+                written = r.get("frames_in_gif")
+            meta.update(gif_frames.frame_count_fields(source, written))
             if r.get('playback_mode') == 'creative':
                 meta.update(playback_mode='creative', closure=r.get('closure'))
             loops = {"level": level, "loop_frames": r.get("loop_frames"), "entries": r.get("loop_settings", {}),

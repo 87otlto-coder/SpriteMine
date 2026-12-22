@@ -40,6 +40,13 @@ Rules:
   `arrangement`); CHR sheets are `raw`, terrain maps and links are `decoded`, audio and sprites are `captured`, enemy
   panoramas are `composed` (game-driven movement, authored loops; the producer's own part-by-part labels are kept in
   `provenance.parts`).
+- **Panorama frame counts.** The GIF writer (Pillow) folds a frame that is identical to the one before it into that frame and
+  adds the time, so a panorama GIF can hold fewer frames than were rendered while keeping its full loop time. A panorama
+  entry's `meta.source_frames` is the rendered count, `meta.frames_in_gif` is what the copied file really holds (read back
+  with Pillow) and `meta.merged_duplicate_frames` is the difference. Older stage reports wrote the rendered count under
+  `frames_in_gif`; assembling from them reads the real count from the GIF and keeps the report's number as `source_frames`.
+  Library entries built before this change keep the old, higher `frames_in_gif` until they are reassembled. No picture or
+  timing changes.
 - **Provenance** on every entry: ROM SHA-256, builder commit, stage, source file name inside the stage folder, and the
   producer's own provenance block where it has one. Source folder paths are not written into entries.
 - **Hashes are checked on the way in** where the producer wrote them (graphics library, audio manifest) and again by
