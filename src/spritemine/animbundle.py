@@ -79,13 +79,13 @@ def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: 
 
 
 def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None,
-                       parts=("sprites",), sequences: dict | None = None) -> dict:
+                       parts=("sprites",), sequences: dict | None = None, stills: bool = False) -> dict:
     """Export every sprite entry of a library that has captured sequences.
 
     ``progress(done, total, entry_id)`` is called before each entry; ``cancel`` is an object with ``is_set()`` (checked between
     entries, so a cancel never leaves half a bundle: the entry in flight finishes). An entry that cannot be exported does not stop the
     run; it is listed under ``skipped`` (no captured sequence) or ``failed`` (anything else) with its reason. Returns a summary;
-    ``cancelled`` is true when the run stopped early. ``sequences`` (a loaded sequences.json, see sequences.py) replaces each sprite's captured stretches by its split cycles. ``parts`` picks what is exported: ``sprites`` (captured sequences),
+    ``cancelled`` is true when the run stopped early. ``stills`` exports a sprite that has no captured sequence as one one-frame bundle per captured pose (labelled a still, not an animation). ``sequences`` (a loaded sequences.json, see sequences.py) replaces each sprite's captured stretches by its split cycles. ``parts`` picks what is exported: ``sprites`` (captured sequences),
     ``maps`` (overworld map renders), ``terrain`` (decoded level terrain pictures) and ``panoramas`` (enemy panorama GIFs, large) and ``audio`` (WAVs as ``soundbundle/1`` folders)."""
     library, out = Path(library), Path(out)
     unknown = set(parts) - set(PARTS)
@@ -103,7 +103,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
             progress(done, len(rows), row["id"])
         try:
             part = _part_of(row)
-            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit, sequences) if part == "sprites"
+            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit, sequences, stills) if part == "sprites"
                        else _export_sound_row(library, catalog, cat_path, row, out, builder_commit) if part == "audio"
                        else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
         except BundleError as exc:
@@ -121,7 +121,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
 
 
 def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None,
-                sequences: dict | None = None) -> list[Path]:
+                sequences: dict | None = None, stills: bool = False) -> list[Path]:
     detail = next((d for d in catalog.get("detail_files", []) if d["path"] == row["meta"].get("detail")), None)
     if detail is None:
         raise BundleError("catalog has no sprites/catalogue.json detail record")
@@ -157,6 +157,13 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
                     and r.get("object_id") == record.get("id")), None)
         stretches = seqmod.as_stretches(rec) if rec else []
     sequences = stretches
+    if not sequences and stills:
+        sequences = [{"steps": [{"pose": n, "frames": 1, "object_state": None}], "run": pose.get("first_seen", {}).get("run"),
+                      "first_frame": pose.get("first_seen", {}).get("frame"), "frames": 1, "slot": None,
+                      "_split": {"id": f"{record['name']}.pose{n}", "title": f"still, pose {n + 1} of {len(poses)}", "kind": "still",
+                                 "action": None, "action_basis": "none", "orientation": None, "orientation_basis": None,
+                                 "player_frames": [], "object_states": [], "occurrences": pose.get("times_seen")}}
+                     for n, pose in enumerate(poses) if images[n] is not None]
     if not sequences:
         raise BundleError(f"{row['id']} has no captured animation sequences (fewer than two poses were seen in play)")
 
@@ -194,7 +201,10 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
                 "library_catalog_sha256": _sha256(cat_path.read_bytes()),
             },
             "label": "captured",
-            "note": ("Captured stretch of play from one object slot; it may start or end mid-cycle and is not the game's "
+            "note": ("One captured pose, drawn once; the game showed this object with no other pose in a stretch of play, so "
+                     "there is no animation. Cut from the sprite sheet in its usual colours. Anchor is the "
+                     f"{anchor_edge}-centre of the frame." if seq.get("_split", {}).get("kind") == "still" else
+                     "Captured stretch of play from one object slot; it may start or end mid-cycle and is not the game's "
                      "animation table. Poses are cut from the sprite sheet in their usual colours. Anchor is the "
                      f"{anchor_edge}-centre of the frame (SpriteMine's convention); on-screen movement is not reproduced."),
             "canvas": {"width": width, "height": height, "transparency": "alpha",

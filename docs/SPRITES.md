@@ -222,8 +222,11 @@ and so on. `spritemine sequences` cuts each stretch into segments, using only ev
   `left` or `right` (`orientation_basis: Player_FlipBits`) and a walk base frame with no movement is `stand`, not `walk`.
   Runs captured earlier have only `native`/`mirrored` (a hardware flip of the sprites, not proof of facing).
 - `kind`: `cycle` (4+ steps, 2+ poses), `hold` (one pose) or `short`.
-- Entries with no stretch of two poses (32 on the 18 Dec library: platforms, Thwomps, oscillating lifts ...) are listed
-  under `without_sequence`, not guessed. They need new captures.
+- Entries with no stretch of two poses (32 on the 18 Dec library) are listed under `without_sequence`, not guessed. Checked
+  on that library: 27 have exactly one captured pose in thousands of sightings (platforms, lifts, Thwomps, clouds ...), so
+  they have no captured animation to find; 5 have 3 or 4 poses never seen in one stretch (ARROWONE, BOUNCEDOWNUP,
+  FLOATINGBGCLOUD, AIRSHIPANCHOR, TORNADO). `bundle export-all --stills` exports each captured pose of such a sprite as a
+  one-frame bundle labelled a still (`extra.split.kind` = `still`), never as an animation.
 
 ```powershell
 Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
