@@ -515,6 +515,11 @@ covers: its art (Mushroom, Flower, Star, frames 0 to 2 changing every 8 ticks in
 sprite bank that Mario's code sets, which was empty. With the bank set the card cycles Mushroom, Flower, Star as the game does.
 The first 30 frames of a newly spawned card (empty box) are left out of the loop.
 
+**W101L (World 1-1) black right side.** The terrain picture is black from about column 155 (x 2485), with a sawtooth edge, and holds
+only the ground strip, white outlined hills and the end-card outline. This is most likely the game's authentic goal area, not a
+decode fault (about 90 percent sure): it starts at the last placed object (column 0x9B), the enemy panorama agrees, and
+`PROJECT_STATUS.md` already records the black zigzag goal edge as authentic. Not checked by playing the level in the emulator.
+
 **Enemies that stay (Mario replay panorama, `--all-sprites --persist`).** Authored, by `persist.py`. Not-yet-seen enemies
 stand idle at their spawn point (the game's draw routine run once on the captured state of the frame each first appeared,
 camera centred on it; the end card shows one fixed face). An enemy the game deleted off screen, never stomped, kicked or
