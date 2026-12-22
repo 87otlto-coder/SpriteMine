@@ -187,10 +187,12 @@ def patrol_track(left: int, right: int, y: int, cycle_ms: int, scene_ms: int, ph
     if scene_ms % cycle_ms:
         raise ValueError("The cycle must divide the scene length")
     leg = cycle_ms / 2
-    t0 = -phase * cycle_ms
+    # Whole half-milliseconds, so every leg start of the same parity differs by exactly one cycle and rounds the same way.
+    first_half = -round(phase * cycle_ms * 2)
+    t0 = first_half / 2
     legs, i = [], 0
-    while t0 + i * leg < scene_ms:
-        legs.append({"start": t0 + i * leg, "direction": -1 if i % 2 == 0 else 1})
+    while (first_half + i * cycle_ms) / 2 < scene_ms:
+        legs.append({"start": (first_half + i * cycle_ms) / 2, "half": first_half + i * cycle_ms, "direction": -1 if i % 2 == 0 else 1})
         i += 1
 
     def position(t: float) -> float:
@@ -200,13 +202,13 @@ def patrol_track(left: int, right: int, y: int, cycle_ms: int, scene_ms: int, ph
 
     times, positions, out = [], [], []
     for n, item in enumerate(legs):
-        at = max(0, round(item["start"]))
+        at = max(0, (item["half"] + 1) // 2)
         if n == 0 or at == 0:
             if times and times[-1] == 0:
                 times.pop(), positions.pop(), out.pop()
             times.append(0)
             positions.append([round(position(0)), y])
-            out.append({"at_ms": 0, "direction": item["direction"], "offset_ms": round(-item["start"]) if item["start"] < 0 else 0})
+            out.append({"at_ms": 0, "direction": item["direction"], "offset_ms": -((item["half"] + 1) // 2) if item["half"] < 0 else 0})
         else:
             start_x = right if item["direction"] < 0 else left
             times.append(at)

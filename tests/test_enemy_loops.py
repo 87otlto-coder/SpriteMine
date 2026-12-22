@@ -179,3 +179,16 @@ def test_cli_refuses_an_existing_output_folder(tmp_path, capsys):
     from spritemine.cli import main
     assert main(["enemy-loops", "rom.zip", str(tmp_path), str(tmp_path), str(tmp_path), "--rgb-profile", "x.bin", "--reference-dir", str(tmp_path)]) == 2
     assert "refusing to write into the existing folder" in capsys.readouterr().err
+
+
+def test_every_phase_and_odd_cycle_passes_its_seam_test():
+    """Different entry numbers give different phases; odd cycle lengths and fractional turn times must not break a seam."""
+    entries = []
+    for n in range(12):
+        entries.append({"entry": n, "name": "OBJ_GOOMBA" if n % 2 else "OBJ_REDTROOPA",
+                        "frames": goomba_frames(left_x=60 + 7 * n, turn_frames=180 + 13 * n)})
+    spec, files, report = el.compose_level("T", entries, floor(0, 60), 976, Image.new("RGBA", (976, 176)))
+    el.run_seam_tests(spec, report)
+    assert report["summary"]["patrols"] == 12
+    assert report["summary"]["seam_failed"] == 0 and report["summary"]["seam_passed"] == 12
+    assert len({r["phase"] for r in report["entries"]}) >= 8

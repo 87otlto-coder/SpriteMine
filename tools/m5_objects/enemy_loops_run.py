@@ -85,6 +85,9 @@ def compose_one(args) -> dict:
         rgb = Path(rgb_profile).read_bytes()
         width = len(level["tiles"][0]) * 16
         height = len(level["tiles"]) * 16 if level["vertical"] else 0
+        if not level["object_lists"]:
+            row.update(status="no object list")
+            return row
         entries = level["object_lists"][0]["objects"]
         wanted = [n for n, e in enumerate(entries) if el.is_walker(e["name"]) or el.is_plant(e["name"])]
         row["entries"] = len(entries)
@@ -129,8 +132,7 @@ def compose_one(args) -> dict:
         (out / "reports").mkdir(parents=True, exist_ok=True)
         (out / "reports" / f"{name}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
         row.update(status="composed" if spec["entities"] else "nothing composable", **report["summary"])
-        row["skipped_reasons"] = dict(_count(r["reason"] for r in report["entries"] if r.get("verdict") in ("skipped", "standing") and r["object"] and
-                                             (el.is_walker(r["object"]) or el.is_plant(r["object"]))))
+        row["skipped_reasons"] = dict(_count(r["reason"] for r in report["entries"] if r.get("verdict") in ("skipped", "standing")))
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, IndexError, cpu6502.CpuError) as exc:
         row.update(status="error", error=f"{type(exc).__name__}: {exc}")
     return row
@@ -188,6 +190,7 @@ def main(argv=None) -> int:
             reasons[k] = reasons.get(k, 0) + v
     summary = {"levels": len(rows), "composed": sum(r["status"] == "composed" for r in rows),
                "no_walkers_or_plants": sum(r["status"] == "no walkers or plants" for r in rows),
+               "no_object_list": sum(r["status"] == "no object list" for r in rows),
                "nothing_composable": sum(r["status"] == "nothing composable" for r in rows),
                "errors": [r for r in rows if r["status"] == "error"], "totals": total, "skipped_or_standing_reasons": reasons, "rows": rows}
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
