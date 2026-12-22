@@ -341,3 +341,13 @@ No private game assets or generated media are committed.
 The two unexplained object-list entries are explained (one rebuild bug, fixed; one entry the game never spawns) and the
 panoramas' terrain layer is checked against the emulator: 191 of 202 levels pass, 11 pass on the part seen, none fail.
 Details, limits and commands are in [LEVELS.md](LEVELS.md).
+
+## Composed enemy loops (2026-12-22, feature branch)
+
+Walkers (Goomba, Koopa, Troopa, Dry Bones, Buzzy, Spiny) patrol the whole platform they stand on and plants repeat a closed cycle, each
+as its own scene entity with its own phase, over the decoded terrain. Authored (`composed`), never captured; hoppers, fliers, water
+enemies, big enemies and bosses are left out and listed with the reason. A run over all 222 decoded levels of Library-Fixed-20261222-213649:
+65 levels composed (141 patrols, 163 plants, 61 walkers left standing), 143 levels have no walker or plant, 11 have no object list, 3 had
+nothing composable, 0 errors; all 304 loop seam tests pass. 52 walker or plant entries are never drawn in the recording (the enemy panorama's
+fixed camera height, see the capture gap noted for the boss rooms) and 34 walkers have no clean walk cycle. Rules, limits and commands are
+in [ENEMY_LOOPS.md](ENEMY_LOOPS.md). Not checked on Windows beyond the Workbench load of three levels (see the PR).
