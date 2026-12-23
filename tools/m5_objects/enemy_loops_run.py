@@ -42,28 +42,45 @@ def _terrain(level, prg, offsets):
 
 
 def _render_cache(worker, palette, rgb):
+    """render(f) -> (RGBA image, offset) of everything drawn that frame, relative to the object; ``split(f)`` ->
+    ((front image, offset), (behind image, offset)) with the sprites that carry the behind-background bit (0x20) apart."""
     import world11_playback as pb
     cache: dict = {}
 
-    def render(f):
-        key = (bytes(f["oam"]), bytes(f["banks"]), f["camera_x"] - f["x"], f["camera_y"] - f["y"])
-        if key in cache:
-            return cache[key]
+    def pixels(f):
         rec = SimpleNamespace(oam=f["oam"], banks=f["banks"], palette=palette)
         won = pb.won_pixels(rec, worker.rom.chr, lambda r, i: True, False)
-        pts = {(x + f["camera_x"] - f["x"], y + f["camera_y"] - f["y"]): v for (x, y), v in won.items()}
+        return {(x + f["camera_x"] - f["x"], y + f["camera_y"] - f["y"]): v for (x, y), v in won.items()}
+
+    def draw(pts):
         if not pts:
-            cache[key] = (None, (0, 0))
-            return cache[key]
+            return (None, (0, 0))
         x0, y0 = min(x for x, _ in pts), min(y for _, y in pts)
         im = Image.new("RGBA", (max(x for x, _ in pts) - x0 + 1, max(y for _, y in pts) - y0 + 1))
         px = im.load()
         for (x, y), (value, attr) in pts.items():
             c = palette[16 + 4 * (attr & 3) + value] & 0x3F
             px[x - x0, y - y0] = (*rgb[c * 3:c * 3 + 3], 255)
-        cache[key] = (im, (x0, y0))
+        return (im, (x0, y0))
+
+    def key_of(f):
+        return (bytes(f["oam"]), bytes(f["banks"]), f["camera_x"] - f["x"], f["camera_y"] - f["y"])
+
+    def render(f):
+        key = key_of(f)
+        if key not in cache:
+            cache[key] = draw(pixels(f))
         return cache[key]
 
+    def split(f):
+        key = ("split",) + key_of(f)
+        if key not in cache:
+            pts = pixels(f)
+            cache[key] = (draw({k: v for k, v in pts.items() if not v[1] & 0x20}),
+                          draw({k: v for k, v in pts.items() if v[1] & 0x20}))
+        return cache[key]
+
+    render.split = split
     return render
 
 
@@ -110,7 +127,10 @@ def compose_one(args) -> dict:
             frames = []
             for f in (inst["frames"] if inst else []):
                 image, offset = render(f)
-                frames.append({"x": f["x"], "y": f["y"], "image": image, "offset": offset})
+                row_ = {"x": f["x"], "y": f["y"], "image": image, "offset": offset}
+                if el.is_plant(e["name"]):
+                    (row_["front"], row_["front_offset"]), (row_["behind"], row_["behind_offset"]) = render.split(f)
+                frames.append(row_)
             items.append({"entry": n, "name": e["name"], "frames": frames})
         terrain = _terrain(level, worker.rom.prg, worker.assembly.label_offsets)
         catalog_row = _terrain_row(Path(library), name, level["tileset"])
@@ -118,7 +138,8 @@ def compose_one(args) -> dict:
         ref = animbundle._picture_files(catalog_row, "terrain")[0]
         terrain_png = animbundle._checked(Path(library), ref["path"], ref["sha256"])
         background = Image.open(io.BytesIO(terrain_png)).convert("RGBA")
-        spec, data, report = el.compose_level(name, items, terrain, width, background)
+        backdrop = tuple(rgb[(palette[0] & 0x3F) * 3:(palette[0] & 0x3F) * 3 + 3])
+        spec, data, report = el.compose_level(name, items, terrain, width, background, backdrop=backdrop)
         el.run_seam_tests(spec, report)
         out = Path(out)
         source = {"tool": "spritemine", "tool_commit": catalog_row["provenance"].get("builder_commit"), "exporter": "spritemine.enemy_loops/1",

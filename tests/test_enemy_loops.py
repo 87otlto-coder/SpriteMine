@@ -192,3 +192,33 @@ def test_every_phase_and_odd_cycle_passes_its_seam_test():
     assert report["summary"]["patrols"] == 12
     assert report["summary"]["seam_failed"] == 0 and report["summary"]["seam_passed"] == 12
     assert len({r["phase"] for r in report["entries"]}) >= 8
+
+
+def rising_plant(frames=80):
+    """A plant whose object y falls one pixel in two (it rises) while the world-fixed pipe cover stays put: the cover art is
+    recorded at an offset that grows to cancel the movement."""
+    out = []
+    for t in range(frames):
+        dy = t // 2 if t < 40 else (79 - t) // 2
+        out.append({"x": 50, "y": 100 - dy, "image": A if (t // 5) % 2 else B, "offset": (0, 0),
+                    "front": A if (t // 5) % 2 else B, "front_offset": (0, 0),
+                    "behind": art((0, 0, 200, 255), (8, 8)), "behind_offset": (4, dy)})
+    return out
+
+
+def test_plant_offsets_are_world_offsets_and_the_cover_is_occluded_by_the_terrain():
+    background = Image.new("RGBA", (656, 176), (10, 10, 10, 255))
+    background.paste((90, 90, 90, 255), (40, 100, 70, 130))                      # a pipe
+    entries = [{"entry": 0, "name": "OBJ_GREENPIRANHA", "frames": rising_plant()}]
+    spec, files, report = el.compose_level("TESTL", entries, None, 656, background, backdrop=(10, 10, 10))
+    assert report["entries"][0]["verdict"] == "loop"
+    seq = spec["sequences"]["foreground-00-greenpiranha-behind"]
+    ys = {tuple(f["offset"]) for f in seq["frames"]}
+    assert len(ys) == 1                                                           # the world-fixed cover does not move
+    front = {tuple(f["offset"]) for f in spec["sequences"]["foreground-00-greenpiranha"]["frames"]}
+    assert len({o[1] for o in front}) > 1                                         # the head moves with the object
+    mask = Image.open(__import__("io").BytesIO(files[spec["occlusion_masks"]["terrain-cover"]["path"]])).getchannel("A")
+    assert mask.getpixel((45, 105)) == 255 and mask.getpixel((5, 5)) == 0
+    behind = next(e for e in spec["entities"] if e["id"].endswith("-behind"))
+    assert behind["states"][0]["occlusion_mask"] == "terrain-cover"
+    assert behind["states"][0]["draw_order"] > next(e for e in spec["entities"] if not e["id"].endswith("-behind"))["states"][0]["draw_order"]

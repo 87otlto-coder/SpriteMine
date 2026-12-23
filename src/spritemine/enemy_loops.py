@@ -27,7 +27,7 @@ import json
 from io import BytesIO
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 FPS = 60.0988                       # NES frames per second (NTSC)
 WALK_BOUNDS = (2, 0, 12, 16)        # body box from the object anchor: x offset, y offset, width, height
@@ -260,12 +260,41 @@ def provenance(kind: str, entry: int, name: str, **extra) -> dict:
     return {"kind": "composed", "label": "composed/authored loop, not captured", "part": kind, "entry": entry, "object": name, **extra}
 
 
-def compose_level(level: str, entries: list[dict], terrain, width: int, background: Image.Image, *, scene_ms: int | None = None):
+def _abs_offset(offset, frame, first):
+    return (offset[0] + frame["x"] - first["x"], offset[1] + frame["y"] - first["y"])
+
+
+def _plant_art(frame, first):
+    """(front image, behind image, behind offset in world terms) of a plant frame; frames without a split are all front."""
+    if "front" not in frame:
+        return (frame["image"], None, (0, 0))
+    return (frame["front"], frame["behind"], _abs_offset(frame["behind_offset"], frame, first))
+
+
+def bid_exists(spec, eid):
+    return (eid + "-behind") in spec["sequences"]
+
+
+def cover_mask(background: Image.Image, backdrop: tuple) -> Image.Image:
+    """Opaque where the terrain pixel is not the backdrop colour (what a behind-background sprite hides under)."""
+    rgb = background.convert("RGB")
+    same = ImageChops.difference(rgb, Image.new("RGB", rgb.size, tuple(backdrop))).convert("L").point(lambda v: 0 if v == 0 else 255)
+    out = Image.new("RGBA", rgb.size, (0, 0, 0, 0))
+    out.putalpha(same)
+    return out
+
+
+def compose_level(level: str, entries: list[dict], terrain, width: int, background: Image.Image, *, scene_ms: int | None = None,
+                  backdrop: tuple | None = None):
     """Compose one level.
 
     ``entries``: ``[{"entry": n, "name": str, "frames": [{"x", "y", "image", "offset"}]}]`` — the recorded life of each
     level entry (``image`` is the RGBA art of that frame relative to the object anchor, ``None`` when nothing was drawn).
     ``terrain`` has ``intersects(x, y, w, h)``; ``None`` when the tileset has no floor table (walkers are then skipped).
+    A plant frame may also carry ``front``/``front_offset`` and ``behind``/``behind_offset``: the art split by the sprite
+    attribute "behind the background" (0x20). The behind part becomes its own entity with an occlusion mask: the game hides
+    those pixels wherever the background pixel is not the backdrop colour ``backdrop`` (the pipe in front of a plant).
+    Plant offsets are world offsets from the first frame of the loop: the object moves (a plant rises) but the pipe cover does not.
     Returns ``(scene dict, data files, report dict)``."""
     plans, report = [], []
     periods: dict[str, int] = {}
@@ -289,7 +318,9 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
                 row.update(verdict="skipped", reason="no window of the recording starts and ends on the same picture and position")
                 continue
             s, t = window
-            cyc = merge_equal([(keys[u], renders[u][0], renders[u][1]) for u in range(s, t)])
+            fs = frames[s]
+            cyc = merge_equal([((keys[u], frames[u]["x"] - fs["x"], frames[u]["y"] - fs["y"]),
+                                _plant_art(frames[u], fs), _abs_offset(renders[u][1], frames[u], fs)) for u in range(s, t)])
             natural = sum(ms(n) for _, _, n in cyc)
             row.update(kind="plant", window=[s, t], window_frames=t - s, natural_cycle_ms=natural, distinct_pictures=len(cyc))
             plans.append(("plant", item, row, cyc, natural))
@@ -322,12 +353,27 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
             _, _, _, cyc, natural = plan
             target = divisors_near(scene_ms, natural)
             durations = stretch([ms(n) for _, _, n in cyc], target)
-            spec["sequences"][eid] = {"frames": [{**members.png(im), "offset": list(off), "duration_ms": d}
-                                                 for (im, off, _), d in zip(cyc, durations)],
-                                      "provenance": provenance("closed window", item["entry"], item["name"], window=row["window"])}
+            spec["sequences"][eid] = {"frames": [{**members.png(art[0]), "offset": list(off), "duration_ms": d}
+                                                 for (art, off, _), d in zip(cyc, durations)],
+                                      "provenance": provenance("closed window", item["entry"], item["name"], window=row["window"],
+                                                               offsets="world offsets from the first frame of the loop")}
+            behind = [(art[1], art[2], d) for (art, _, _), d in zip(cyc, durations)]
+            if backdrop is not None and any(b is not None for b, _, _ in behind):
+                if "terrain-cover" not in spec["occlusion_masks"]:
+                    spec["occlusion_masks"]["terrain-cover"] = members.png(cover_mask(background, backdrop))
+                bid = eid + "-behind"
+                spec["sequences"][bid] = {"frames": [{**members.png(b), "offset": list(bo), "duration_ms": d} for b, bo, d in behind],
+                                          "provenance": provenance("closed window, behind-background sprites", item["entry"], item["name"],
+                                                                   window=row["window"])}
             first = item["frames"][row["window"][0]]
             spec["entities"].append({"id": eid, "states": [{"at_ms": 0, "sequence": eid, "position": [first["x"], first["y"]],
                                                              "phase_ms": round(phase * target), "loop": True, "visible": True, "draw_order": order}]})
+            if backdrop is not None and bid_exists(spec, eid):
+                spec["entities"].append({"id": eid + "-behind", "states": [{"at_ms": 0, "sequence": eid + "-behind", "position": [first["x"], first["y"]],
+                                                                            "phase_ms": round(phase * target), "loop": True, "visible": True,
+                                                                            "draw_order": order + 1, "occlusion_mask": "terrain-cover"}]})
+                order += 1
+                row["behind_layer"] = "occluded by terrain pixels that are not the backdrop colour"
             row.update(verdict="loop", cycle_ms=target, cycles_in_scene=scene_ms // target, stretch_percent=round((target / natural - 1) * 100, 2),
                        phase=round(phase, 3))
         else:
