@@ -261,7 +261,7 @@ def drawn_frames(inst: dict | None) -> int:
 
 def screen_top_risk(inst: dict, margin: int = 48) -> bool:
     """True when the object, in some recorded frame, is within ``margin`` px of the top of the view it was recorded in."""
-    return any(f["y"] - f["camera_y"] < margin for f in inst["frames"])
+    return any("y" in f and "camera_y" in f and f["y"] - f["camera_y"] < margin for f in inst["frames"])
 
 
 def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:

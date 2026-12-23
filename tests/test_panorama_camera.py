@@ -74,3 +74,15 @@ def test_a_recording_with_no_sprite_drawn_is_retried_and_replaced_only_by_one_th
 
 def drawn(inst):
     return ae.drawn_frames(inst)
+
+
+def test_an_object_close_to_the_top_of_the_view_is_recorded_again_with_a_centred_camera(monkeypatch):
+    def frame(y, cam):
+        return {"oam": SEEN, "y": y, "camera_y": cam}
+
+    def fake_life(make_game, e, width, labels, trim=False, stomp_at=None, height=0, alone=False, camera_y=None):
+        return {"frames": [frame(260, 239)]} if camera_y is None else {"frames": [frame(260, camera_y)]}
+
+    monkeypatch.setattr(ae, "life", fake_life)
+    inst = ae.life_any_camera(None, entry(16), 3000, {}, True)
+    assert inst["moved_from_camera_239"] and inst["camera_override"] == 16 * 16 + 16 - 120 and not ae.screen_top_risk(inst)
