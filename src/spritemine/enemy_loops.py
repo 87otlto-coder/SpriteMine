@@ -521,8 +521,9 @@ def seam_test(signature: Callable[[int], tuple], scene_ms: int, cycle_ms: int, s
         return a[0] == b[0] and tuple(a[1]) == tuple(b[1]) and max(abs(a[2][0] - b[2][0]), abs(a[2][1] - b[2][1])) <= 1
 
     span = scene_ms - cycle_ms
-    if span <= 0:                  # one turn in the scene: the state at the end of it is the state at the start
-        closes = same(signature(0), signature(scene_ms))
+    if span <= 0:                  # one turn in the scene: there is no earlier turn to compare with, so the wrap itself is checked
+        a, b = signature(scene_ms - 1), signature(0)      # the object must not jump (the picture may turn: that is the walk's own turn)
+        closes = max(abs(a[2][0] - b[2][0]), abs(a[2][1] - b[2][1])) <= 2
         return {"samples": 0, "fails": 0, "wrap_is_an_ordinary_step": closes, "passed": closes, "single_cycle": True}
     step = max(1, span // samples)
     tested = fails = 0

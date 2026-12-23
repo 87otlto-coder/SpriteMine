@@ -249,4 +249,6 @@ def test_seam_test_of_a_scene_that_holds_one_turn():
         return ("a", (0, 0), (round(100 * (phase * 2 if phase < 0.5 else 2 - phase * 2)), 0))
 
     assert el.seam_test(sig, 1000, 1000)["passed"]
-    assert not el.seam_test(lambda t: ("a", (0, 0), (min(t, 1000), 0)), 1000, 1000)["passed"]
+    assert not el.seam_test(lambda t: ("a", (0, 0), (min(t, 1000), 0)), 1000, 1000)["passed"]       # jumps from 999 to 0
+    turn = lambda t: ("l" if t < 500 else "r", (0, 0), (round(100 * (t / 500 if t < 500 else 2 - t / 500)), 0))
+    assert el.seam_test(turn, 1000, 1000)["passed"]                                              # a turn is not a jump
