@@ -745,3 +745,19 @@ Two things made the restart of a panorama visibly wrong.
 
 Other enemies with no measured cycle are still cut at the loop length and can jump at the restart. Some plants are never
 seen in their panorama (the camera is never where the game brings them out); that is unchanged.
+
+## Panorama capture camera (2026-12-23)
+
+The enemy panoramas record each decoded object by running the game with only that object alive, with a camera that cannot let the
+game remove it for being off screen. For a horizontally scrolling level that camera used to sit at height 239 (the bottom of the
+scroll range) for every object. An object placed higher than the camera's view (a Koopaling in a boss room, fire jets, bolt lifts,
+walkers on upper ledges) stayed alive for the whole recording but was never drawn: the game's sprite RAM held no sprite.
+
+`asset_enemies.life_any_camera` keeps the recording exactly as before (camera 239, then the "alone" retry) and only if that recorded
+no frame with a sprite drawn, records again with the camera height that centres the object, then with height 0, and uses the first
+recording in which the game draws it (`camera_override` says which). An object no camera shows keeps the usual recording. Probe on
+37 levels and 483 entries: 397 entries drawn at 239 recorded identically; of 202 entries with no drawn sprite 102 are now drawn
+(the six Koopaling rooms, W5 and W7 airship jets, bolt lifts and props, and walkers and plants in 13 levels); 100 are still not drawn
+(cannon and bullet-bill generators, water currents, auto-scroll and bonus controllers, end-of-level cards, and the para-Goombas of
+7-7 whose position is outside the tried cameras). Fire jets fire in bursts and a Koopaling in a locked room is shown as the game
+draws it with the camera fixed; the picture is the game's own sprite RAM, not a reconstruction of a fight.

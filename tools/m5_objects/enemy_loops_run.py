@@ -106,8 +106,7 @@ def compose_one(args) -> dict:
             if n not in wanted:
                 items.append({"entry": n, "name": e["name"], "frames": []})
                 continue
-            inst = (ae.life(make_game, e, width, labels, True, height=height)
-                    or ae.life(make_game, e, width, labels, True, height=height, alone=True))
+            inst = ae.life_any_camera(make_game, e, width, labels, True, height=height)
             frames = []
             for f in (inst["frames"] if inst else []):
                 image, offset = render(f)
