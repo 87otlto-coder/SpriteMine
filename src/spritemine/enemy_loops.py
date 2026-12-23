@@ -352,11 +352,13 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
     terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
     worst, terrain_closes = None, True
     if scene_ms is None:
-        scene_ms, worst = choose_scene_policy(cycles, terrain_ms or 100)
+        # at least two turns of the longest loop, so that the seam test has a cycle to compare with (up to the 60 s limit)
+        low = min(60_000, max(4_000, round(2 * max(cycles)))) if cycles else 4_000
+        scene_ms, worst = choose_scene_policy(cycles, terrain_ms or 100, low=low)
         if terrain_ms and worst >= 1:
             # no scene up to 60 s is a multiple of the terrain cycle and fits the loops (the 3461 ms plant levels): fit the loops
             # and let the terrain restart with a seam
-            scene_ms, worst = choose_scene_policy(cycles, 100)
+            scene_ms, worst = choose_scene_policy(cycles, 100, low=low)
             terrain_closes = False
         if worst >= 1:                      # still no divisor fits: the old 120-300 s search always finds one
             scene_ms, worst = choose_scene_ms(cycles)
