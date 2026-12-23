@@ -462,6 +462,11 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
                 name = entries[inst["entry"]]["name"] or ""           # a few object ids have no name
+                if "BOBOMBEXPLODE" in name and inst["removed_by_game"] and len(fr) < span:
+                    # An explosion is one short life that the game removes. Repeating it back to back (it was cut to 68 frames
+                    # and looped) made it explode all the time; it now explodes once per loop and is gone in between (authored).
+                    return {"mode": "cut", "length": len(fr), "pad_to": span, "pad_blank": True,
+                            "source": f"decoded: the game's {len(fr)}-frame explosion; authored: once per {span}-frame loop, gone in between"}
                 if "PIRANHA" in name or "VENUSFIRETRAP" in name:
                     plant = lc.hidden_cycle(showing(inst), span)
                     if plant:
