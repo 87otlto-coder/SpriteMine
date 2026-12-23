@@ -50,6 +50,7 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
+SUN_COLUMN = 5 * 256 + 180     # where the Angry Sun is started (see life); left unchanged in levels too narrow for it
 AUTHORED_MARIO = True     # False: Mario parked at the camera's left edge, as before PR 95
 SWEEP_SPAN = 320          # frames of Mario's authored path, out and back; divides the 640-frame loop twice
 
@@ -112,6 +113,13 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
             return
         if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= reach[0] and abs(y - ey) <= reach[1]:
             state["slot"] = slot
+            if ident == L.get("OBJ_ENEMYSUN"):
+                # Authored start: the Angry Sun hangs in the corner of the screen and only starts to circle and swoop once
+                # the level has scrolled to its fifth screen (Sun_WaitFarEnough: Objects_XHi = 5 and X >= 176). The panorama
+                # starts it there; what it then does (circling, swooping down toward Mario, climbing back) is the game's.
+                m.write(L["Objects_XHi"] + slot, SUN_COLUMN >> 8)
+                m.write(L["Objects_X"] + slot, SUN_COLUMN & 0xFF)
+                state["jump_cx"] = max(0, min(width - 256, SUN_COLUMN - 100))
         if slot == state["slot"]:
             state["snap"] = (st, ident, x, y,
                              bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
@@ -128,6 +136,9 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
         state["snap"] = None
         game.frame(row, hooks=(before, after))
         snap = state["snap"]
+        if state.get("jump_cx") is not None:
+            cx, state["jump_cx"] = state["jump_cx"], None
+            continue
         if state["slot"] is None:
             if tick % SPEED == 0:
                 cx = min(cx + 1, width - 256)
