@@ -20,8 +20,8 @@ animated cells would add scene code for no saving.
 
 ## Result on Library-Fixed2 (222 levels, no emulator needed)
 
-139 levels animate (132 with 4 pages, 3 with 3, 4 plant levels with 26), 83 have no animated tiles (toad houses, kings' rooms
-KNG1 to KNG7, all airships and tanks, CoinShipL, several BigQBlock rooms), 0 errors, the library still equals one of the pages in all
+139 levels animate (132 with 4 pages, 3 with 3, 4 plant levels with 26), 83 have no animated tiles (for example the toad houses,
+the kings' rooms KNG1 to KNG7, W1Airship and W7Airship, CoinShipL, BigQBlock1L, 2L and 8L; the full list is in summary.json of a run), 0 errors, the library still equals one of the pages in all
 222. Animated cells per level: 1 to 791. All bundles: 13.8 MB, largest frame 55 KB.
 
 ## Verification
