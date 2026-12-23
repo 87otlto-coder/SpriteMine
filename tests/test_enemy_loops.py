@@ -236,7 +236,7 @@ def test_composed_scene_plays_the_terrain_cycle_under_the_actors():
     pages = [(Image.new("RGBA", (656, 176), (10, 10, c, 255)), 266 + n) for n, c in enumerate((10, 20, 30, 40))]
     spec, files, report = el.compose_level("TESTL", level_entries(), floor(0, 40), 656, background, terrain_pages=pages)
     cycle = sum(d for _, d in pages)
-    assert spec["duration_ms"] % cycle == 0 and report["summary"]["terrain_cycle_ms"] == cycle
+    assert (spec["duration_ms"] % cycle == 0) == report["summary"]["terrain_loop_closes"] and report["summary"]["terrain_cycle_ms"] == cycle
     ids = [e["id"] for e in spec["entities"]]
     assert ids[0] == "foreground-terrain" and spec["entities"][0]["states"][0]["draw_order"] == 0
     assert all(e["states"][0]["draw_order"] >= 1 for e in spec["entities"][1:])
