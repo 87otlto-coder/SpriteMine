@@ -352,8 +352,7 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
     terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
     worst, terrain_closes = None, True
     if scene_ms is None:
-        # at least two turns of the longest loop, so that the seam test has a cycle to compare with (up to the 60 s limit)
-        low = min(60_000, max(4_000, round(2 * max(cycles)))) if cycles else 4_000
+        low = 4_000
         scene_ms, worst = choose_scene_policy(cycles, terrain_ms or 100, low=low)
         if terrain_ms and worst >= 1:
             # no scene up to 60 s is a multiple of the terrain cycle and fits the loops (the 3461 ms plant levels): fit the loops
@@ -522,6 +521,9 @@ def seam_test(signature: Callable[[int], tuple], scene_ms: int, cycle_ms: int, s
         return a[0] == b[0] and tuple(a[1]) == tuple(b[1]) and max(abs(a[2][0] - b[2][0]), abs(a[2][1] - b[2][1])) <= 1
 
     span = scene_ms - cycle_ms
+    if span <= 0:                  # one turn in the scene: the state at the end of it is the state at the start
+        closes = same(signature(0), signature(scene_ms))
+        return {"samples": 0, "fails": 0, "wrap_is_an_ordinary_step": closes, "passed": closes, "single_cycle": True}
     step = max(1, span // samples)
     tested = fails = 0
     for t in range(0, span, step):

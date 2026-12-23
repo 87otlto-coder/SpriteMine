@@ -241,3 +241,12 @@ def test_composed_scene_plays_the_terrain_cycle_under_the_actors():
     assert ids[0] == "foreground-terrain" and spec["entities"][0]["states"][0]["draw_order"] == 0
     assert all(e["states"][0]["draw_order"] >= 1 for e in spec["entities"][1:])
     assert sum(f["duration_ms"] for f in spec["sequences"]["terrain"]["frames"]) == cycle
+
+
+def test_seam_test_of_a_scene_that_holds_one_turn():
+    def sig(t):                                       # a walker going out and back in 1000 ms, one turn in the scene
+        phase = (t % 1000) / 1000
+        return ("a", (0, 0), (round(100 * (phase * 2 if phase < 0.5 else 2 - phase * 2)), 0))
+
+    assert el.seam_test(sig, 1000, 1000)["passed"]
+    assert not el.seam_test(lambda t: ("a", (0, 0), (min(t, 1000), 0)), 1000, 1000)["passed"]
