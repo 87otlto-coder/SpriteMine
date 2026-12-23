@@ -168,6 +168,71 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
             "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
 
 
+def is_cfire(entry: dict) -> bool:
+    return (entry.get("name") or "").startswith("OBJ_CFIRE_")
+
+
+CFIRE_FRAMES = LOOP * 2 + 20     # a cannon's recording: two loops, so the closing window search has something to choose from
+
+
+def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0) -> dict | None:
+    """The life of a cannon-fire generator (``OBJ_CFIRE_*``, kept in the CannonFire arrays, not in an object slot). The harness
+    never ran CannonFire_UpdateAndDraw, so none of them ever fired. Here the game's own routine runs each frame with the camera
+    held where the generator is in range (it fires only within the screen, 32 px or more from its edge), every other generator
+    and every object it did not create is removed, and the sprites of the bullets it creates (and whatever it draws) are
+    recorded. Returns ``None`` when nothing was ever drawn. Bullets and wrenches fired are the game's; the Mario path is authored."""
+    game = make_game()
+    m, L = game.m, labels
+    ex, ey = entry["x"] * 16, entry["y"] * 16
+    mine: set = set()
+    stepping = {"on": False}
+
+    def before(slot: int):
+        if slot not in mine and stepping["on"]:
+            m.write(L["Objects_State"] + slot, 0)
+
+    cx = max(0, ex - 300)
+    goal = max(0, min(width - 256, ex - 100))
+    # the generator fires only while it is not above the top of the screen (CannonFire_Y >= Level_VertScroll), so the camera
+    # is held at the generator's height, not at the bottom of the scroll range
+    cy = max(0, min(239 if height <= 240 else height - 240, ey + 16 - 120))
+    frames: list = []
+    for tick in range(CFIRE_FRAMES + 900):
+        row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if AUTHORED_MARIO else cx + 8,
+                              mario_flip=sweep_mario_flip(tick), mario_y=cy + 200 if height > 240 else 384)
+        for s in range(8):                                  # only this generator
+            cid = m.read(L["CannonFire_ID"] + s)
+            gx = m.read(L["CannonFire_XHi"] + s) << 8 | m.read(L["CannonFire_X"] + s)
+            if cid and abs(gx - ex) > 8:
+                m.write(L["CannonFire_ID"] + s, 0)
+        stepping["on"] = True
+        game.frame(row, hooks=(before, None))
+        stepping["on"] = False
+        known = {s for s in range(8) if m.read(L["Objects_State"] + s)}
+        game.pages(7, game.c000)
+        m.x = 7
+        m.call(L["CannonFire_UpdateAndDraw"])
+        game.pages(5, game.c000)
+        for s in range(8):
+            if m.read(L["Objects_State"] + s) and s not in known:
+                mine.add(s)
+        mine = {s for s in mine if m.read(L["Objects_State"] + s)}
+        if cx < goal and tick % SPEED == 0:
+            cx = min(cx + 1, goal)
+            continue
+        if cx < goal:
+            continue
+        frames.append({"camera_x": cx, "camera_y": cy, "x": ex, "y": ey,
+                       "oam": bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
+                       "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0})
+        if len(frames) >= CFIRE_FRAMES:
+            break
+    if not any(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in frames):
+        return None
+    return {"id": entry["id"], "slot": 0, "start": (ex, ey), "frames": frames, "removed_by_game": False, "entry_index": None,
+            "authored_stomps_at_life_frame": [], "loop_closed_by_walking_back": False, "cfire": True}
+
+
 def camera_candidates(entry: dict, vertical: bool) -> list[int]:
     """Fixed camera heights to try, in order, for an object of a horizontally scrolling level that was never drawn with the usual
     camera (bottom of the 240-line scroll range, 239): the height that centres the object, then the top. Nothing for a vertical
@@ -274,6 +339,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         lives = []
         for n, entry in enumerate(entries):
             inst = life_any_camera(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
+            if (not inst or drawn_frames(inst) == 0) and is_cfire(entry) and level_name != w11.LEVEL:
+                inst = cfire_life(make_game, entry, width, labels, height) or inst
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
@@ -371,6 +438,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     plant = lc.hidden_cycle(showing(inst), span)
                     if plant:
                         return plant
+                start, jump = lc.best_cut(fr, span)
+                if start:
+                    return {"mode": "cut", "start": start, "length": span,
+                            "source": f"decoded; the {span}-frame window of the recording whose end meets its start best (starts at frame {start}, {jump} px/pose cost; the first {span} frames would not close)"}
                 return {"mode": "cut", "length": span, "source": "decoded; cut to the loop length, no cycle of its own found"}
 
             for inst in lives:
