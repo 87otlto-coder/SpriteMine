@@ -761,3 +761,14 @@ recording in which the game draws it (`camera_override` says which). An object n
 (cannon and bullet-bill generators, water currents, auto-scroll and bonus controllers, end-of-level cards, and the para-Goombas of
 7-7 whose position is outside the tried cameras). Fire jets fire in bursts and a Koopaling in a locked room is shown as the game
 draws it with the camera fixed; the picture is the game's own sprite RAM, not a reconstruction of a fight.
+
+## Koopaling boss rooms: authored Mario path (2026-12-23)
+
+The game's Koopaling walks toward Mario. The panorama recording parks Mario at the camera's left edge, so in the seven airship
+boss rooms (W1 to W7 Airship_BossL, 256 px wide) the boss walked to the left wall and stayed there: in W2 it was within 35 px of the
+wall for 1059 of 1500 frames. For this one boss `asset_enemies.sweep_mario_x` moves the parked Mario from 24 px to 194 px right of the
+camera's left edge and back, one pixel a frame (340-frame period); every other object keeps the parked Mario. Measured on W2 with the same
+1500 frames: 116 frames within 35 px of the wall (64 with a 2 px sweep), x range unchanged (14 to 208). The sweep is authored, not a recording of play.
+The 640-frame panorama window is not a multiple of the 340-frame period, so the loop closes with a visible jump of the boss.
+Rebuilt: W1 to W7 Airship_BossL into `Library-Fixed4-20261223-114139.work` (distinct frames per loop up from 126/129/160/140/119/160/127 to
+132/142/160/145/125/160/128).
