@@ -259,6 +259,11 @@ def drawn_frames(inst: dict | None) -> int:
     return sum(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in inst["frames"]) if inst else 0
 
 
+def screen_top_risk(inst: dict, margin: int = 48) -> bool:
+    """True when the object, in some recorded frame, is within ``margin`` px of the top of the view it was recorded in."""
+    return any(f["y"] - f["camera_y"] < margin for f in inst["frames"])
+
+
 def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
     """life() as the panoramas have always run it (camera 239, then alone), and only if that recorded no frame with a sprite
     drawn, the other camera heights of camera_candidates. An entry that was drawn the old way is therefore recorded exactly as
@@ -268,6 +273,18 @@ def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool
         inst = life(make_game, entry, width, labels, True, height=height, alone=True)
         if inst:
             inst["alone"] = True
+    if inst and trim and drawn_frames(inst) and height <= 240 and screen_top_risk(inst):
+        # recorded with the camera at the bottom of the scroll range (239): an object whose y is within 48 px of the top of that
+        # view (a Roto-Disc swinging up from its pivot) loses the part drawn above it. Record it again with the camera centred.
+        cam = camera_candidates(entry, False)[0] if camera_candidates(entry, False) else None
+        if cam is not None:
+            for alone in (bool(inst.get("alone")), not inst.get("alone")):
+                other = life(make_game, entry, width, labels, True, height=height, alone=alone, camera_y=cam)
+                if other and drawn_frames(other) >= 0.9 * drawn_frames(inst) and not screen_top_risk(other):
+                    other["alone"] = alone
+                    other["camera_override"] = cam
+                    other["moved_from_camera_239"] = True
+                    return other
     if drawn_frames(inst) == 0 and trim:
         for cam in camera_candidates(entry, height > 240):
             for alone in (False, True):
