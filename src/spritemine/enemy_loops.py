@@ -178,11 +178,12 @@ def choose_scene_ms(cycles: list[float], low: int = 120_000, high: int = 300_000
     return best
 
 
-def choose_scene_policy(cycles: list[float], terrain_ms: int, long: int = 60_000, limit: float = 0.08) -> tuple[int, float]:
-    """Scene length, a multiple of the terrain cycle: the shortest scene (up to ``long`` ms) in which every loop stays within
-    ``limit`` of its natural speed, else the one with the smallest worst stretch. Returns ``(scene_ms, worst relative stretch)``."""
+def choose_scene_policy(cycles: list[float], step: int, low: int = 4_000, long: int = 60_000, limit: float = 0.08) -> tuple[int, float]:
+    """Scene length, a multiple of ``step`` (the terrain cycle) between ``low`` and ``long`` ms: the shortest in which every loop
+    stays within ``limit`` of its natural speed, else the one with the smallest worst stretch. Returns ``(scene_ms, worst relative
+    stretch)``; a worst stretch of 9 means some loop has no whole divisor of the scene near its natural cycle."""
     best = None
-    for scene in range(terrain_ms, long + 1, terrain_ms):
+    for scene in range(max(step, -(-low // step) * step), long + 1, step):
         worst = 0.0
         for c in cycles:
             d = divisors_near(scene, c)
@@ -191,7 +192,7 @@ def choose_scene_policy(cycles: list[float], terrain_ms: int, long: int = 60_000
             return scene, worst
         if best is None or worst < best[1] - 1e-12:
             best = (scene, worst)
-    return best
+    return best or (max(step, low), 0.0)
 
 
 def patrol_track(left: int, right: int, y: int, cycle_ms: int, scene_ms: int, phase: float) -> dict:
@@ -349,12 +350,17 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
             plans.append(plan)
     cycles = [p[4] for p in plans if p[4] > 0]
     terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
-    worst = None
+    worst, terrain_closes = None, True
     if scene_ms is None:
-        if terrain_ms:
-            scene_ms, worst = choose_scene_policy(cycles, terrain_ms)
-        else:
+        scene_ms, worst = choose_scene_policy(cycles, terrain_ms or 100)
+        if terrain_ms and worst >= 1:
+            # no scene up to 60 s is a multiple of the terrain cycle and fits the loops (the 3461 ms plant levels): fit the loops
+            # and let the terrain restart with a seam
+            scene_ms, worst = choose_scene_policy(cycles, 100)
+            terrain_closes = False
+        if worst >= 1:                      # still no divisor fits: the old 120-300 s search always finds one
             scene_ms, worst = choose_scene_ms(cycles)
+            terrain_closes = terrain_closes and not terrain_ms
     members = Members()
     spec = {"version": SCENE_VERSION, "size": list(background.size), "camera": [0, 0],
             "source": {"kind": "composed-enemy-loops", "level": level, "label": "composed/authored enemy loops over decoded terrain; not captured"},
@@ -428,7 +434,7 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         order += 1
     for row in report:
         row.pop("_y", None), row.pop("_x0", None), row.pop("_standing", None)
-    summary = {"level": level, "scene_ms": scene_ms, "terrain_cycle_ms": terrain_ms, "worst_stretch": None if worst is None else round(worst, 4),
+    summary = {"level": level, "scene_ms": scene_ms, "terrain_cycle_ms": terrain_ms, "terrain_loop_closes": terrain_closes, "worst_stretch": None if worst is None else round(worst, 4),
                "patrols": sum(r.get("verdict") == "patrol" for r in report), "plants": sum(r.get("verdict") == "loop" for r in report),
                "standing": sum(r.get("verdict") == "standing" for r in report), "skipped": sum(r.get("verdict") == "skipped" for r in report)}
     return spec, members.files, {"summary": summary, "entries": report}

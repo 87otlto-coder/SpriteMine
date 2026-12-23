@@ -114,7 +114,7 @@ def test_compose_level_scene_report_and_seams(tmp_path):
     assert rows[2]["verdict"] == "loop" and rows[2]["kind"] == "plant"
     assert rows[3]["verdict"] == "standing" and "solid ground" in rows[3]["reason"]
     assert rows[4]["verdict"] == "skipped" and "same picture" in rows[4]["reason"]
-    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "worst_stretch": report["summary"]["worst_stretch"]}
+    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "terrain_loop_closes": True, "worst_stretch": report["summary"]["worst_stretch"]}
     # the scene is plain JSON, every sequence says composed, entities are named for the Workbench's Foreground track
     json.dumps(spec)
     assert all(e["id"].startswith("foreground-") for e in spec["entities"])
@@ -143,7 +143,7 @@ def test_seam_test_passes_a_periodic_state_and_fails_a_jump():
 def test_entity_signature_matches_the_scene_rules_and_every_loop_passes_its_seam_test(tmp_path):
     terrain = floor(0, 40)
     background = Image.new("RGBA", (656, 176), (10, 10, 10, 255))
-    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background)
+    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background, scene_ms=120_000)
     el.run_seam_tests(spec, report)
     assert report["summary"]["seam_passed"] == 2 and report["summary"]["seam_failed"] == 0
     sig = el.entity_signature(spec, "foreground-00-goomba")
@@ -157,7 +157,7 @@ def test_write_composed_bundle_layout(tmp_path):
     import io
     terrain = floor(0, 40)
     background = Image.new("RGBA", (656, 176), (10, 10, 10, 255))
-    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background)
+    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background, scene_ms=120_000)
     png = io.BytesIO(); background.save(png, format="PNG")
     source = {"tool": "spritemine", "catalog_entry": "level:composed:TESTL_1_ts1", "part": "composed", "game": "g", "edition": "e", "rom_sha256": "0" * 64}
     el.write_composed_bundle(tmp_path / "b.pic0", "TESTL", spec, files, png.getvalue(), source)
@@ -187,7 +187,7 @@ def test_every_phase_and_odd_cycle_passes_its_seam_test():
     for n in range(12):
         entries.append({"entry": n, "name": "OBJ_GOOMBA" if n % 2 else "OBJ_REDTROOPA",
                         "frames": goomba_frames(left_x=60 + 7 * n, turn_frames=180 + 13 * n)})
-    spec, files, report = el.compose_level("T", entries, floor(0, 60), 976, Image.new("RGBA", (976, 176)))
+    spec, files, report = el.compose_level("T", entries, floor(0, 60), 976, Image.new("RGBA", (976, 176)), scene_ms=120_000)
     el.run_seam_tests(spec, report)
     assert report["summary"]["patrols"] == 12
     assert report["summary"]["seam_failed"] == 0 and report["summary"]["seam_passed"] == 12
@@ -225,7 +225,7 @@ def test_plant_offsets_are_world_offsets_and_the_cover_is_occluded_by_the_terrai
 
 
 def test_scene_policy_is_a_multiple_of_the_terrain_cycle_and_short_when_it_fits():
-    scene, worst = el.choose_scene_policy([1066, 2132], 533)
+    scene, worst = el.choose_scene_policy([1066, 2132], 533, low=1)
     assert scene % 533 == 0 and scene <= 30_000 and worst <= 0.08
     scene, worst = el.choose_scene_policy([9_999, 1_234, 777], 533)               # no short scene fits; the long window is used
     assert scene % 533 == 0 and scene <= 60_000
