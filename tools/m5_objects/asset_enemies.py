@@ -599,7 +599,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "entries_beyond_level_width": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if entries[n]["x"] * 16 >= width],
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
-                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"), "spawned_alone": i.get("alone", False),
+                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"), "spawned_alone": i.get("alone", False), "camera_override": i.get("camera_override"), "moved_from_camera_239": bool(i.get("moved_from_camera_239")), "cannon_generator": bool(i.get("cfire")),
                            "frames_with_behind_background_sprites": sum(any(f["oam"][4 * k + 2] & 0x20 for k in range(64) if f["oam"][4 * k] < 0xEF) for f in i["frames"])} for i in lives],
             "loop_frames": total, "loop_settings": loop_specs,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "
