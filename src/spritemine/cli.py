@@ -20,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
         return _bundle_export_all((argv if argv is not None else sys.argv[1:])[2:])
     if (argv if argv is not None else sys.argv[1:])[:1] == ["enemy-loops"]:
         return _enemy_loops((argv if argv is not None else sys.argv[1:])[1:])
+    if (argv if argv is not None else sys.argv[1:])[:1] == ["terrain-anim"]:
+        return _terrain_anim((argv if argv is not None else sys.argv[1:])[1:])
     if (argv if argv is not None else sys.argv[1:])[:1] == ["sequences"]:
         return _sequences((argv if argv is not None else sys.argv[1:])[1:])
     if (argv if argv is not None else sys.argv[1:])[:2] == ["bundle", "build"]:
@@ -82,6 +84,19 @@ def _enemy_loops(argv: list[str]) -> int:
     sys.path.insert(0, str(tools))
     import enemy_loops_run
     return enemy_loops_run.main(argv)
+
+
+def _terrain_anim(argv: list[str]) -> int:
+    """spritemine terrain-anim ROM LEVELS LIBRARY OUT --rgb-profile FILE (--reference-dir DIR | --fetch-reference) [--level NAME]
+    Animated terrain bundles: each level's picture once per background animation page (docs/TERRAIN_ANIMATION.md)."""
+    from pathlib import Path
+    tools = Path(__file__).resolve().parents[2] / "tools" / "m5_objects"
+    if not (tools / "terrain_anim_run.py").exists():
+        print("spritemine terrain-anim: needs the tools folder of a source checkout (tools/m5_objects/terrain_anim_run.py)", file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(tools))
+    import terrain_anim_run
+    return terrain_anim_run.main(argv)
 
 
 def _sequences(argv: list[str]) -> int:

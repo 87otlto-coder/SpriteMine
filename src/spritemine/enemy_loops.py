@@ -500,7 +500,8 @@ def run_seam_tests(spec: dict, report: dict) -> None:
     report["summary"].update(seam_passed=passed, seam_failed=failed)
 
 
-def write_composed_bundle(folder, level: str, spec: dict, files: dict, terrain_png: bytes, source: dict, label: str = "composed") -> None:
+def write_composed_bundle(folder, level: str, spec: dict, files: dict, terrain_png: bytes, source: dict, label: str = "composed",
+                          note: str | None = None) -> None:
     """Write a bridge bundle folder for a composed room: an animbundle/1 ``bundle.json`` whose single frame is the decoded
     terrain picture, plus ``scene/scene.json`` and ``scene/data/*`` (the scene with the enemies as entities).
     The bridge builds the room from the scene and shows the picture only as the bundle's frame."""
@@ -518,8 +519,8 @@ def write_composed_bundle(folder, level: str, spec: dict, files: dict, terrain_p
     bundle = {
         "schema": "animbundle/1", "id": f"smb3:{source['catalog_entry']}:pic0", "name": level,
         "source": source, "label": label,
-        "note": ("Composed room: the decoded level terrain with walkers patrolling their platforms and plants repeating a closed cycle, "
-                 "each its own scene entity. Authored loops; not captured behaviour. Hoppers, fliers and water enemies are not shown."),
+        "note": note or ("Composed room: the decoded level terrain with walkers patrolling their platforms and plants repeating a closed cycle, "
+                         "each its own scene entity. Authored loops; not captured behaviour. Hoppers, fliers and water enemies are not shown."),
         "canvas": {"width": image.width, "height": image.height, "transparency": "alpha",
                    "palette": "baked colours of the library picture (never re-paletted)"},
         "timebase": {"hz_num": 1000, "hz_den": 1, "unit": "millisecond"},
