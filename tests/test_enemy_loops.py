@@ -227,7 +227,7 @@ def test_plant_offsets_are_world_offsets_and_the_cover_is_occluded_by_the_terrai
 def test_scene_policy_is_a_multiple_of_the_terrain_cycle_and_short_when_it_fits():
     scene, worst = el.choose_scene_policy([1066, 2132], 533)
     assert scene % 533 == 0 and scene <= 30_000 and worst <= 0.08
-    scene, worst = el.choose_scene_policy([9_999], 533)               # no short scene fits; the long window is used
+    scene, worst = el.choose_scene_policy([9_999, 1_234, 777], 533)               # no short scene fits; the long window is used
     assert scene % 533 == 0 and scene <= 60_000
 
 

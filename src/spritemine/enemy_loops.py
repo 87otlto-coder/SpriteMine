@@ -178,14 +178,19 @@ def choose_scene_ms(cycles: list[float], low: int = 120_000, high: int = 300_000
     return best
 
 
-def choose_scene_policy(cycles: list[float], terrain_ms: int, short: int = 30_000, long: int = 60_000, limit: float = 0.08) -> tuple[int, float]:
-    """Scene length, a multiple of the terrain cycle: the best of at most ``short`` ms if every loop then stays within ``limit``
-    of its natural speed, else the best up to ``long`` ms. Returns ``(scene_ms, worst relative stretch)``."""
-    low = max(terrain_ms, 1)
-    for hi in (short, long):
-        best = choose_scene_ms(cycles, low, hi, step=terrain_ms)
-        if best[1] <= limit or hi == long:
-            return best
+def choose_scene_policy(cycles: list[float], terrain_ms: int, long: int = 60_000, limit: float = 0.08) -> tuple[int, float]:
+    """Scene length, a multiple of the terrain cycle: the shortest scene (up to ``long`` ms) in which every loop stays within
+    ``limit`` of its natural speed, else the one with the smallest worst stretch. Returns ``(scene_ms, worst relative stretch)``."""
+    best = None
+    for scene in range(terrain_ms, long + 1, terrain_ms):
+        worst = 0.0
+        for c in cycles:
+            d = divisors_near(scene, c)
+            worst = max(worst, abs(d / c - 1) if scene % d == 0 else 9.0)
+        if worst <= limit:
+            return scene, worst
+        if best is None or worst < best[1] - 1e-12:
+            best = (scene, worst)
     return best
 
 
