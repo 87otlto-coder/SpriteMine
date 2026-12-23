@@ -192,7 +192,7 @@ def choose_scene_policy(cycles: list[float], step: int, low: int = 4_000, long: 
             return scene, worst
         if best is None or worst < best[1] - 1e-12:
             best = (scene, worst)
-    return best or (max(step, low), 0.0)
+    return best or (max(step, low), 9.0)
 
 
 def patrol_track(left: int, right: int, y: int, cycle_ms: int, scene_ms: int, phase: float) -> dict:
