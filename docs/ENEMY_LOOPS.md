@@ -73,3 +73,14 @@ scene or to a whole multiple of it up to 60 s, and strides adapt their leg lengt
 with Mario authored 96 px above the floor (the panoramas keep him on the floor, which put Boos inside the floor row); the row says so.
 Not included: objects without a recording (airship and four-way cannons), bosses, and the spawned shots of cannons other than bullet
 bills and Rocky Wrenches.
+
+### Full run over the 222 decoded levels (Fixed8 library, recordings `Library-Fixed9-dumps-all-*`, composed folder `composed8-20261224-130412`)
+
+134 rooms composed (133 with a loop to show, 11 levels have no object list, the rest have only excluded or unrecorded objects). 1235 loops, all
+passing the seam test. Per family, composed rooms hold: fixed fliers 241 of 253, chasers 154 of 160, hoppers 97 of 135, platforms 82 of 116 (33 stay
+still because the game's platform waits for Mario), jumpers 92 of 93, swimmers 50 of 55, throwers 32 of 32, cannons 76 of 171 (81 have no recording,
+below). Walker and plant entities are byte-identical to the previous run (a scene that is longer is a whole multiple, so the old scene is its first
+part). Known gaps: airship and four-way cannons, big enemies, and the shots of cannons other than bullet bills and Rocky Wrenches are not recorded by
+the panorama walk (96 objects "no recording"); 131 of 853 new loops differ from the recorded speed by more than 8 percent because no scene up to
+60 s fits every loop of that room; 137 loops overlap solid tiles in half of their frames or more (Rocky Wrenches popping out of their hatch,
+Rotodiscs, Boos, which the game also lets pass through terrain).
