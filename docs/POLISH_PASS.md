@@ -56,3 +56,9 @@ Authored (labelled in each loop's `source`):
 Not done / cannot close:
 - Rocky Wrench (W8AirshipL) and Boom Boom hops (W6F2_AltL) have no exact period in the recording; they keep the best cut. Objects that react to Mario or to the game's random numbers (Boo, Lakitu, Para-Koopa hops) likewise.
 - Four-way cannon rotation and its cannonballs, the King cinematic of KNG1L to KNG7L: not started (see the pass report for the size estimate).
+
+## Pass 4: four-way cannon
+
+Decoded from CFire_4Way and ChngTile_32x32: every 61 frames the generator swaps its 2x2 tiles between the 90 and 45 degree set (tile event at timer $1D) and 32 frames later fires two SOBJ_CANNONBALL special objects (direction CannonFire_Var and the opposite one); the harness now runs SpecialObjs_UpdateAndDraw and BrickBusts_DrawAndUpdate for it and the panorama swaps the cannon block's tiles per frame. Two rooms: W1AirshipL, W5AirshipL.
+
+Not done: no MesenCE comparison of the cannonball trajectories; the composed (Workbench scene) rooms do not model it.
