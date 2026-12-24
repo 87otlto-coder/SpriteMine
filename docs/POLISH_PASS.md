@@ -75,6 +75,10 @@ Decoded from CFire_4Way and ChngTile_32x32: every 61 frames the generator swaps 
 
 Not done: no MesenCE comparison of the cannonball trajectories; the composed (Workbench scene) rooms do not model it.
 
+## Staged Thwomps (authored)
+
+W3F1L: each of its three Thwomps drops when a named Dry Bones comes within 48 px of it, then waits and rises as the game does. This is staged, not captured. The motion is the game's own Thwomp routine (wait, fall, ground, 64-frame wait, rise); the only authored part is where Mario is placed for that object's recording: at the Thwomp for 4 frames when the Dry Bones is near, and half a 256 px wrap away otherwise (the game compares only the low byte of the X distance). The data is `tools/m5_objects/staging.json` (object, watch, near, hold, settle per level), the loop's `source` says "authored" and lists the drop frames, and drops later than 260 frames before the loop end are left out so every loop closes at rest. The Dry Bones is not affected (the game has no such interaction). Entries: Thwomp 3 by Dry Bones 5, Thwomp 6 by 9, Thwomp 10 by 12. The composed Workbench room has no Thwomps (walkers and plants only).
+
 ## Throne room dialogue (KNG1L to KNG7L)
 
 Decoded: Cinematic_ToadAndKing queues the dialogue box (8 rows) and then one letter every 4 frames through Graphics_Buffer, as nametable writes at $2886 and $28A7. The harness now plays the NMI's part (decodes the buffer after each frame, `src/spritemine/nametable_writes.py`) and the panorama draws those tiles from the game's own font bank ($5E, tiles $80 and up) with BG palette 3 (border 2C, fill 3C, text black). Frames are recorded from tick 1, 960 of them (five turns of the 192-frame pose cycle): the box appears at tick 32, typing ends at tick 531, then the finished message stays until the loop restarts and the box vanishes.
