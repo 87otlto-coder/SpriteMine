@@ -84,6 +84,33 @@ def _render_cache(worker, palette, rgb):
     return render
 
 
+def _terrain_pages(rom, level, worker, scratch, files, rgb_profile, ae):
+    """[(picture, duration_ms)] of the level's background animation pages (as terrain_anim_run draws them), or None when no
+    picture differs."""
+    import native_check
+    from spritemine import terrain_anim
+    checker = native_check.Checker(Path(rom), scratch, files, Path(sys.executable), Path(rgb_profile))
+    offsets = worker.assembly.label_offsets
+    shown = dict(level, grid=level["tiles"])
+    pages0 = checker.renderer.pages(shown, level["tileset"])
+    anim, ticks = ae.animation_pages(level["tileset"], pages0[2], [worker.rom.prg[offsets["PT2_Anim"] + i] for i in range(4)],
+                                     ae.plant_pages(worker.rom.prg, offsets["PlantInfest_PatTablePerACnt"]))
+    cache: dict = {}
+    pictures = []
+    for bank1 in anim:
+        if bank1 not in cache:
+            cache[bank1] = checker.renderer.image(shown, level["tileset"], (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1)).convert("RGBA")
+        pictures.append(cache[bank1])
+    if len({im.tobytes() for im in pictures}) < 2:
+        return None
+    out, spent = [], 0
+    for n, im in enumerate(pictures):
+        end = el.ms((n + 1) * ticks)
+        out.append((im, end - spent))
+        spent = end
+    return out
+
+
 def compose_one(args) -> dict:
     """Compose one level in this process (own emulator worker). Returns its summary row."""
     rom, level_path, library, out, rgb_profile, reference_dir, fetch = args
@@ -133,13 +160,14 @@ def compose_one(args) -> dict:
                 frames.append(row_)
             items.append({"entry": n, "name": e["name"], "frames": frames})
         terrain = _terrain(level, worker.rom.prg, worker.assembly.label_offsets)
+        pages = _terrain_pages(rom, level, worker, scratch, files, rgb_profile, ae)
         catalog_row = _terrain_row(Path(library), name, level["tileset"])
         cat_path, catalog = animbundle._load_catalog(Path(library))
         ref = animbundle._picture_files(catalog_row, "terrain")[0]
         terrain_png = animbundle._checked(Path(library), ref["path"], ref["sha256"])
         background = Image.open(io.BytesIO(terrain_png)).convert("RGBA")
         backdrop = tuple(rgb[(palette[0] & 0x3F) * 3:(palette[0] & 0x3F) * 3 + 3])
-        spec, data, report = el.compose_level(name, items, terrain, width, background, backdrop=backdrop)
+        spec, data, report = el.compose_level(name, items, terrain, width, background, backdrop=backdrop, terrain_pages=pages)
         el.run_seam_tests(spec, report)
         out = Path(out)
         source = {"tool": "spritemine", "tool_commit": catalog_row["provenance"].get("builder_commit"), "exporter": "spritemine.enemy_loops/1",

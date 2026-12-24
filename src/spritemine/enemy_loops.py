@@ -178,6 +178,22 @@ def choose_scene_ms(cycles: list[float], low: int = 120_000, high: int = 300_000
     return best
 
 
+def choose_scene_policy(cycles: list[float], terrain_ms: int, long: int = 60_000, limit: float = 0.08) -> tuple[int, float]:
+    """Scene length, a multiple of the terrain cycle: the shortest scene (up to ``long`` ms) in which every loop stays within
+    ``limit`` of its natural speed, else the one with the smallest worst stretch. Returns ``(scene_ms, worst relative stretch)``."""
+    best = None
+    for scene in range(terrain_ms, long + 1, terrain_ms):
+        worst = 0.0
+        for c in cycles:
+            d = divisors_near(scene, c)
+            worst = max(worst, abs(d / c - 1) if scene % d == 0 else 9.0)
+        if worst <= limit:
+            return scene, worst
+        if best is None or worst < best[1] - 1e-12:
+            best = (scene, worst)
+    return best
+
+
 def patrol_track(left: int, right: int, y: int, cycle_ms: int, scene_ms: int, phase: float) -> dict:
     """Back and forth between ``left`` and ``right``: ``cycle_ms`` for both ways, starting ``phase`` (0..1) into the cycle.
 
@@ -285,7 +301,7 @@ def cover_mask(background: Image.Image, backdrop: tuple) -> Image.Image:
 
 
 def compose_level(level: str, entries: list[dict], terrain, width: int, background: Image.Image, *, scene_ms: int | None = None,
-                  backdrop: tuple | None = None):
+                  backdrop: tuple | None = None, terrain_pages: list | None = None):
     """Compose one level.
 
     ``entries``: ``[{"entry": n, "name": str, "frames": [{"x", "y", "image", "offset"}]}]`` — the recorded life of each
@@ -295,6 +311,9 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
     attribute "behind the background" (0x20). The behind part becomes its own entity with an occlusion mask: the game hides
     those pixels wherever the background pixel is not the backdrop colour ``backdrop`` (the pipe in front of a plant).
     Plant offsets are world offsets from the first frame of the loop: the object moves (a plant rises) but the pipe cover does not.
+    ``terrain_pages``: ``[(RGBA picture, duration_ms)]``, the level once per background animation page (``terrain_anim``). The
+    scene then also plays the terrain's own cycle under the actors and its length is a multiple of that cycle, 30 s or less
+    where every loop fits within 8 % of its natural speed, else up to 60 s (``choose_scene_policy``).
     Returns ``(scene dict, data files, report dict)``."""
     plans, report = [], []
     periods: dict[str, int] = {}
@@ -329,14 +348,26 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         if plan:
             plans.append(plan)
     cycles = [p[4] for p in plans if p[4] > 0]
+    terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
+    worst = None
     if scene_ms is None:
-        scene_ms, _ = choose_scene_ms(cycles)
+        if terrain_ms:
+            scene_ms, worst = choose_scene_policy(cycles, terrain_ms)
+        else:
+            scene_ms, worst = choose_scene_ms(cycles)
     members = Members()
     spec = {"version": SCENE_VERSION, "size": list(background.size), "camera": [0, 0],
             "source": {"kind": "composed-enemy-loops", "level": level, "label": "composed/authored enemy loops over decoded terrain; not captured"},
             "palettes": {}, "sequences": {}, "entities": [], "occlusion_masks": {}, "motion": {}, "duration_ms": scene_ms,
             "background": members.png(background.convert("RGBA"))}
     order = 0
+    if terrain_pages:
+        spec["sequences"]["terrain"] = {"frames": [{**members.png(im), "offset": [0, 0], "duration_ms": d} for im, d in terrain_pages],
+                                        "provenance": {"kind": "rendered", "label": "decoded level tiles drawn with the game's background animation pages; not captured",
+                                                       "part": "terrain-animated", "level": level, "cycle_ms": terrain_ms}}
+        spec["entities"].append({"id": "foreground-terrain", "states": [{"at_ms": 0, "sequence": "terrain", "position": [0, 0], "phase_ms": 0,
+                                                                          "loop": True, "visible": True, "draw_order": 0}]})
+        order = 1
     for plan in plans:
         kind, item, row = plan[0], plan[1], plan[2]
         eid = f"foreground-{item['entry']:02d}-{(item['name'] or 'object').replace('OBJ_', '').lower()}"
@@ -397,7 +428,7 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         order += 1
     for row in report:
         row.pop("_y", None), row.pop("_x0", None), row.pop("_standing", None)
-    summary = {"level": level, "scene_ms": scene_ms,
+    summary = {"level": level, "scene_ms": scene_ms, "terrain_cycle_ms": terrain_ms, "worst_stretch": None if worst is None else round(worst, 4),
                "patrols": sum(r.get("verdict") == "patrol" for r in report), "plants": sum(r.get("verdict") == "loop" for r in report),
                "standing": sum(r.get("verdict") == "standing" for r in report), "skipped": sum(r.get("verdict") == "skipped" for r in report)}
     return spec, members.files, {"summary": summary, "entries": report}

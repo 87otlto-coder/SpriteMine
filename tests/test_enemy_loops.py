@@ -114,7 +114,7 @@ def test_compose_level_scene_report_and_seams(tmp_path):
     assert rows[2]["verdict"] == "loop" and rows[2]["kind"] == "plant"
     assert rows[3]["verdict"] == "standing" and "solid ground" in rows[3]["reason"]
     assert rows[4]["verdict"] == "skipped" and "same picture" in rows[4]["reason"]
-    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2}
+    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "worst_stretch": report["summary"]["worst_stretch"]}
     # the scene is plain JSON, every sequence says composed, entities are named for the Workbench's Foreground track
     json.dumps(spec)
     assert all(e["id"].startswith("foreground-") for e in spec["entities"])
@@ -222,3 +222,22 @@ def test_plant_offsets_are_world_offsets_and_the_cover_is_occluded_by_the_terrai
     behind = next(e for e in spec["entities"] if e["id"].endswith("-behind"))
     assert behind["states"][0]["occlusion_mask"] == "terrain-cover"
     assert behind["states"][0]["draw_order"] > next(e for e in spec["entities"] if not e["id"].endswith("-behind"))["states"][0]["draw_order"]
+
+
+def test_scene_policy_is_a_multiple_of_the_terrain_cycle_and_short_when_it_fits():
+    scene, worst = el.choose_scene_policy([1066, 2132], 533)
+    assert scene % 533 == 0 and scene <= 30_000 and worst <= 0.08
+    scene, worst = el.choose_scene_policy([9_999, 1_234, 777], 533)               # no short scene fits; the long window is used
+    assert scene % 533 == 0 and scene <= 60_000
+
+
+def test_composed_scene_plays_the_terrain_cycle_under_the_actors():
+    background = Image.new("RGBA", (656, 176), (10, 10, 10, 255))
+    pages = [(Image.new("RGBA", (656, 176), (10, 10, c, 255)), 266 + n) for n, c in enumerate((10, 20, 30, 40))]
+    spec, files, report = el.compose_level("TESTL", level_entries(), floor(0, 40), 656, background, terrain_pages=pages)
+    cycle = sum(d for _, d in pages)
+    assert spec["duration_ms"] % cycle == 0 and report["summary"]["terrain_cycle_ms"] == cycle
+    ids = [e["id"] for e in spec["entities"]]
+    assert ids[0] == "foreground-terrain" and spec["entities"][0]["states"][0]["draw_order"] == 0
+    assert all(e["states"][0]["draw_order"] >= 1 for e in spec["entities"][1:])
+    assert sum(f["duration_ms"] for f in spec["sequences"]["terrain"]["frames"]) == cycle
