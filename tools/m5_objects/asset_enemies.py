@@ -68,7 +68,9 @@ def sweep_mario_flip(tick: int) -> int:
 
 
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
-         height: int = 0, alone: bool = False, camera_y: int | None = None) -> dict | None:
+         height: int = 0, alone: bool = False, camera_y: int | None = None, mario_at=None) -> dict | None:
+    # mario_at: staged recording (staging.json). A function of the life frame (frames recorded so far) that says whether Mario stands
+    # at the object (True) or far away (False, half a 256-px wrap from it: the game compares only the low byte of the X distance).
     # alone: also remove every other object while waiting for this one. The game has five enemy slots and spawns an entry
     # only on the frame its column is looked at, so earlier enemies still alive can keep a later one from ever appearing.
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
@@ -133,6 +135,8 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     natural = False
     for tick in range(4000):
         row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if AUTHORED_MARIO else cx + 8, mario_flip=sweep_mario_flip(tick), mario_y=cy + 200 if vertical else 384)
+        if mario_at is not None:
+            row.mario_x = ex + 8 if state["slot"] is not None and mario_at(len(frames)) else ex + (128 if ex < 128 else -128)
         state["snap"] = None
         game.frame(row, hooks=(before, after))
         snap = state["snap"]
@@ -164,6 +168,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
             return bool(xs) and 40 <= min(xs) and max(xs) <= 208
         lead = next((i for i, f in enumerate(frames) if inside(f)), 0)
         frames = frames[lead:]
+        state["lead"] = lead
     turned = None
     if trim and entry["id"] == DRY_BONES and stomped:
         # A Dry Bones that has stood up again walks back (it faces the parked Mario); the loop ends where it is back at its
@@ -176,7 +181,8 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     if not frames:
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
-            "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
+            "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None,
+            "lead": state.get("lead", 0)}
 
 
 def is_cfire(entry: dict) -> bool:
@@ -257,6 +263,7 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
             "four_way": four_way}
 
 
+STAGING = json.loads((HERE / "staging.json").read_text("utf-8")) if (HERE / "staging.json").exists() else {}
 KING_FRAMES = 1152                      # 6 cycles of the 192-frame pose cycle the game's own king code repeats
 
 
@@ -573,6 +580,26 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 inst["spec"] = spec
                 inst["frames"] = lc.apply(inst["frames"], spec)
                 loop_specs[str(inst["entry"])] = {"object": entries[inst["entry"]]["name"], **spec}
+            for st in STAGING.get(level_name, []):
+                by_entry = {i["entry"]: i for i in lives}
+                thw, watch = by_entry.get(st["object"]), by_entry.get(st["watch"])
+                if not thw or not watch:
+                    print(f"note: staging {st} skipped, entry not recorded")
+                    continue
+                tx, wf = entries[st["object"]]["x"] * 16, watch["frames"]
+                starts = lc.trigger_starts([f["x"] for f in wf], tx, st["near"], span, st.get("settle", 260))
+                args = (make_game, entries[st["object"]], width, labels, True, None, height, thw.get("alone", False))
+                lead = (life(*args, mario_at=lambda i: False) or {}).get("lead", 0)
+                again = life(*args, mario_at=lambda i: any(a + lead <= i < a + lead + st.get("hold", 4) for a in starts))
+                if not again or len(again["frames"]) < span:
+                    print(f"note: staging of entry {st['object']} failed, recording too short")
+                    continue
+                spec = {"mode": "cut", "start": 0, "length": span,
+                        "source": f"decoded: the game's Thwomp routine; authored: Mario is placed at the Thwomp for {st.get('hold', 4)} frames "
+                                  f"whenever entry {st['watch']} is within {st['near']} px of it, so it drops when that Dry Bones passes (drops start at loop frames {starts})"}
+                thw["spec"] = lc.merge(spec, None)
+                thw["frames"] = lc.apply(again["frames"], spec)
+                loop_specs[str(thw["entry"])] = {"object": entries[thw["entry"]]["name"], **spec}
             lengths = lc.cycle_lengths([(i["spec"]["mode"], len(i["frames"])) for i in lives if "spec" in i], span)
             total, seams = lc.loop_length(lengths, int((loops and lc.load(loops).get("loop_frames")) or 0))
             if seams:
