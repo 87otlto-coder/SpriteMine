@@ -101,3 +101,10 @@ Rotodiscs, Boos, which the game also lets pass through terrain).
   is kept as recorded.
 - **Objects the decode cannot place.** `enemy_loops.undecoded_spot`: an entry beyond the last decoded column (W707L: 4 screens decoded, object list to column
   104) or a plant on an empty tile is left out of recordings, never moved. Open question: whether the W707L layout decode is truncated.
+
+### W707L: object list pairing (found after PR 109)
+
+The ROM's map tables point 19 map nodes at the layout W707L ("7-7 outside", a 4-screen stub of 45 layout bytes): World 7 with its own list (`W707O`, one end card)
+and 18 World 8 nodes with the list `W8HBO`, which holds a 7-screen level's objects. The decode is not truncated; `object_lists[0]` was simply the World 8 list.
+`enemy_loops.object_list_for` now picks the list whose objects fall inside the decoded map. Scan of all 222 levels: 15 have more than one list, one (W707L) has
+objects other than an end card beyond the map. The real 7-7 content is the alternate layout `W707_MainL` with `W707_MainO`.
