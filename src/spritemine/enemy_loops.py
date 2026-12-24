@@ -364,8 +364,6 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
     # fliers and the rest are fitted to it, or to a whole multiple of it. A stride patrol adapts its length to the scene, below.
     cycles = [p[4] for p in plans if p[4] > 0 and p[0] in ("walker", "plant")]
     fixed_new = [p[4] for p in plans if p[4] > 0 and p[0] == "cycle"]
-    if not cycles:
-        cycles = fixed_new
     terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
     worst, terrain_closes = None, True
     if scene_ms is None:
@@ -380,14 +378,27 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
             scene_ms, worst = choose_scene_ms(cycles)
             terrain_closes = terrain_closes and not terrain_ms
     base_ms = scene_ms
-    if fixed_new and cycles is not fixed_new:
+    strides = [p for p in plans if p[0] == "stride"]
+    if fixed_new or strides:
+        # every loop of a walker or plant keeps the cycle it has at the base scene length, so the scene may be any multiple of
+        # the least common multiple of those cycles (and of the terrain cycle); the other loops are fitted to the shortest one
+        # in which all of them stay within 8 percent
+        import math
+        unit = 1
+        for p_ in plans:
+            if p_[0] in ("walker", "plant") and p_[4] > 0:
+                unit = math.lcm(unit, divisors_near(base_ms, p_[4]))
+        if terrain_ms and terrain_closes:
+            unit = math.lcm(unit, int(terrain_ms))
+        if unit > base_ms or base_ms % unit:
+            unit = base_ms
         best = None
-        for k in range(1, max(1, 60_000 // base_ms) + 1):
-            trial = base_ms * k
-            w = max(abs(nat / divisors_near(trial, nat, 0.99) - 1) for nat in fixed_new)
+        for k in range(1, max(1, 60_000 // unit) + 1):
+            trial = unit * k
+            w = max([abs(nat / divisors_near(trial, nat, 0.99) - 1) for nat in fixed_new] + [_stride_fit(p, trial)[0] for p in strides] + [0.0])
             if best is None or w < best[0] - 1e-9:
                 best = (w, trial)
-            if w <= 0.08:
+            if w <= 0.08 and trial >= 4_000:
                 break
         scene_ms = best[1]
     for n_, p_ in enumerate(plans):
@@ -482,10 +493,10 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
 MIN_LEG_PX = 48
 
 
-def _fit_stride(plan_, scene_ms: int):
-    """Choose how many strides each leg has so the out-and-back cycle divides the scene with the least speed change
-    (at least ``MIN_LEG_PX`` px each way where the region allows). Returns the plan tuple with the new count."""
-    kind, item, row, plan, _ = plan_
+def _stride_fit(plan_, scene_ms: int):
+    """``(stretch, n, natural_ms)``: how many strides each leg has so the out-and-back cycle divides the scene with the least
+    speed change (at least ``MIN_LEG_PX`` px each way where the region allows)."""
+    plan = plan_[3]
     nmax = plan["strides"]
     nmin = min(nmax, max(1, -(-MIN_LEG_PX // int(plan["dx"]))))
     best = None
@@ -494,9 +505,15 @@ def _fit_stride(plan_, scene_ms: int):
         stretch_ = abs(natural / divisors_near(scene_ms, natural, 0.99) - 1)
         if best is None or stretch_ < best[0] - 1e-9:
             best = (stretch_, n, natural)
-    _, n, natural = best
+    return best
+
+
+def _fit_stride(plan_, scene_ms: int):
+    """The plan tuple with the number of strides per leg that fits the scene best."""
+    kind, item, row, plan, _ = plan_
+    _, n, natural = _stride_fit(plan_, scene_ms)
     row["strides_per_leg"] = n
-    row["strides_possible"] = nmax
+    row["strides_possible"] = plan["strides"]
     return (kind, item, row, dict(plan, strides=n), natural)
 
 
