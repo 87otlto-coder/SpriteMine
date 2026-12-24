@@ -74,3 +74,11 @@ Not shown: the dialogue box and its typed text (written to the nametable through
 Decoded from CFire_4Way and ChngTile_32x32: every 61 frames the generator swaps its 2x2 tiles between the 90 and 45 degree set (tile event at timer $1D) and 32 frames later fires two SOBJ_CANNONBALL special objects (direction CannonFire_Var and the opposite one); the harness now runs SpecialObjs_UpdateAndDraw and BrickBusts_DrawAndUpdate for it and the panorama swaps the cannon block's tiles per frame. Two rooms: W1AirshipL, W5AirshipL.
 
 Not done: no MesenCE comparison of the cannonball trajectories; the composed (Workbench scene) rooms do not model it.
+
+## Throne room dialogue (KNG1L to KNG7L)
+
+Decoded: Cinematic_ToadAndKing queues the dialogue box (8 rows) and then one letter every 4 frames through Graphics_Buffer, as nametable writes at $2886 and $28A7. The harness now plays the NMI's part (decodes the buffer after each frame, `src/spritemine/nametable_writes.py`) and the panorama draws those tiles from the game's own font bank ($5E, tiles $80 and up) with BG palette 3 (border 2C, fill 3C, text black). Frames are recorded from tick 1, 960 of them (five turns of the 192-frame pose cycle): the box appears at tick 32, typing ends at tick 531, then the finished message stays until the loop restarts and the box vanishes.
+
+Checked against MesenCE (real object list, KNG1L and KNG6L): the box area (176 x 64 px) matches with 0 differing pixels in 20 KNG1L frames and 16 KNG6L frames. The text is identical for all seven worlds (same decoded tiles, checked by running the routine with World_Num 0 to 6); the game chooses between two messages by Map_Objects_IDs (the "HELP" bubble on the map), not by world. The first message ("the King has been transformed") is shown; the second one, used after the airship, is not.
+
+Authored: the hold on the finished message (the game waits for the A button) and the loop restart. Not shown: Mario (the cinematic does not draw him; the real room shows him standing at the left). No game text or assets are in the repository or its tests (the tests use synthetic bytes).
