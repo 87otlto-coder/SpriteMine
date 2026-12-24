@@ -113,6 +113,9 @@ class Rebuild:
                 self.poke("Scroll_LastDir", 1 if along > self.last_camera else 0)
         self.last_camera = along
         self.poke("Counter_1", (self.peek("Counter_1") + 1) & 0xFF)
+        # prg008 counts Level_NoStopCnt once a frame while the game runs; the propellers, fire jets, and about fifty other
+        # animations read it. The harness never ran that code, so every one of them stayed on one picture.
+        self.poke("Level_NoStopCnt", (self.peek("Level_NoStopCnt") + 1) & 0xFF)
         seven = self.peek("Counter_7to0") - 1
         self.poke("Counter_7to0", 7 if seven < 0 else seven)
         for i in range(256):                      # sprite RAM: everything off screen

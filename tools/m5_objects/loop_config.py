@@ -9,6 +9,7 @@ A spec is a plain dict (JSON friendly), one per object-list entry of a level:
     start     first recorded frame of the loop (frames since the object was first drawn well inside the view)
     length    number of recorded frames in the loop (0 = to the end of the recording)
     pad_to    hold the last frame until the loop is this long (0 = no hold)
+    pad_blank hold nothing instead of the last frame: the object is gone until the loop restarts (authored)
     reverse   play the loop backwards (authored)
     phase     start this many frames into the loop, to put objects out of step (authored)
     flip_x    mirror the movement and the picture about the spawn point, so it moves the other way (authored)
@@ -24,7 +25,7 @@ from pathlib import Path
 
 MODES = ("cut", "cycle", "own_life")
 DEFAULTS = {"mode": "cut", "start": 0, "length": 0, "pad_to": 0, "reverse": False, "phase": 0, "flip_x": False,
-            "stomp_at": None}
+            "stomp_at": None, "pad_blank": False}
 SCHEMA = 1
 
 
@@ -72,7 +73,11 @@ def apply(frames: list, spec: dict, pivot_x: int | None = None) -> list:
     if not loop:
         raise ValueError("loop is empty: start is past the end of the recording")
     while len(loop) < spec["pad_to"]:
-        loop = loop + [loop[-1]]
+        if spec["pad_blank"]:
+            gone = dict(loop[-1], oam=bytes([0xF8, 0, 0, 0] * 64))
+            loop = loop + [gone]
+        else:
+            loop = loop + [loop[-1]]
     if spec["reverse"]:
         loop = loop[::-1]
     if spec["phase"]:

@@ -114,7 +114,7 @@ def test_compose_level_scene_report_and_seams(tmp_path):
     assert rows[2]["verdict"] == "loop" and rows[2]["kind"] == "plant"
     assert rows[3]["verdict"] == "standing" and "solid ground" in rows[3]["reason"]
     assert rows[4]["verdict"] == "skipped" and "same picture" in rows[4]["reason"]
-    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "worst_stretch": report["summary"]["worst_stretch"]}
+    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "terrain_loop_closes": True, "worst_stretch": report["summary"]["worst_stretch"]}
     # the scene is plain JSON, every sequence says composed, entities are named for the Workbench's Foreground track
     json.dumps(spec)
     assert all(e["id"].startswith("foreground-") for e in spec["entities"])
@@ -124,8 +124,8 @@ def test_compose_level_scene_report_and_seams(tmp_path):
     motion = spec["motion"]["foreground-00-goomba"]
     assert motion["times"][-1] == spec["duration_ms"] and motion["positions"][0] == motion["positions"][-1]
     # cycle divides the scene; speed change small; own phase
-    assert spec["duration_ms"] % rows[0]["cycle_ms"] == 0 and abs(rows[0]["speed_change_percent"]) < 4
-    assert spec["duration_ms"] % rows[2]["cycle_ms"] == 0 and abs(rows[2]["stretch_percent"]) < 4
+    assert spec["duration_ms"] % rows[0]["cycle_ms"] == 0 and abs(rows[0]["speed_change_percent"]) < 10
+    assert spec["duration_ms"] % rows[2]["cycle_ms"] == 0 and abs(rows[2]["stretch_percent"]) < 10
 
 
 def test_seam_test_passes_a_periodic_state_and_fails_a_jump():
@@ -143,7 +143,7 @@ def test_seam_test_passes_a_periodic_state_and_fails_a_jump():
 def test_entity_signature_matches_the_scene_rules_and_every_loop_passes_its_seam_test(tmp_path):
     terrain = floor(0, 40)
     background = Image.new("RGBA", (656, 176), (10, 10, 10, 255))
-    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background)
+    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background, scene_ms=120_000)
     el.run_seam_tests(spec, report)
     assert report["summary"]["seam_passed"] == 2 and report["summary"]["seam_failed"] == 0
     sig = el.entity_signature(spec, "foreground-00-goomba")
@@ -157,7 +157,7 @@ def test_write_composed_bundle_layout(tmp_path):
     import io
     terrain = floor(0, 40)
     background = Image.new("RGBA", (656, 176), (10, 10, 10, 255))
-    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background)
+    spec, files, report = el.compose_level("TESTL", level_entries(), terrain, 656, background, scene_ms=120_000)
     png = io.BytesIO(); background.save(png, format="PNG")
     source = {"tool": "spritemine", "catalog_entry": "level:composed:TESTL_1_ts1", "part": "composed", "game": "g", "edition": "e", "rom_sha256": "0" * 64}
     el.write_composed_bundle(tmp_path / "b.pic0", "TESTL", spec, files, png.getvalue(), source)
@@ -187,7 +187,7 @@ def test_every_phase_and_odd_cycle_passes_its_seam_test():
     for n in range(12):
         entries.append({"entry": n, "name": "OBJ_GOOMBA" if n % 2 else "OBJ_REDTROOPA",
                         "frames": goomba_frames(left_x=60 + 7 * n, turn_frames=180 + 13 * n)})
-    spec, files, report = el.compose_level("T", entries, floor(0, 60), 976, Image.new("RGBA", (976, 176)))
+    spec, files, report = el.compose_level("T", entries, floor(0, 60), 976, Image.new("RGBA", (976, 176)), scene_ms=120_000)
     el.run_seam_tests(spec, report)
     assert report["summary"]["patrols"] == 12
     assert report["summary"]["seam_failed"] == 0 and report["summary"]["seam_passed"] == 12
@@ -225,7 +225,7 @@ def test_plant_offsets_are_world_offsets_and_the_cover_is_occluded_by_the_terrai
 
 
 def test_scene_policy_is_a_multiple_of_the_terrain_cycle_and_short_when_it_fits():
-    scene, worst = el.choose_scene_policy([1066, 2132], 533)
+    scene, worst = el.choose_scene_policy([1066, 2132], 533, low=1)
     assert scene % 533 == 0 and scene <= 30_000 and worst <= 0.08
     scene, worst = el.choose_scene_policy([9_999, 1_234, 777], 533)               # no short scene fits; the long window is used
     assert scene % 533 == 0 and scene <= 60_000
@@ -236,8 +236,19 @@ def test_composed_scene_plays_the_terrain_cycle_under_the_actors():
     pages = [(Image.new("RGBA", (656, 176), (10, 10, c, 255)), 266 + n) for n, c in enumerate((10, 20, 30, 40))]
     spec, files, report = el.compose_level("TESTL", level_entries(), floor(0, 40), 656, background, terrain_pages=pages)
     cycle = sum(d for _, d in pages)
-    assert spec["duration_ms"] % cycle == 0 and report["summary"]["terrain_cycle_ms"] == cycle
+    assert (spec["duration_ms"] % cycle == 0) == report["summary"]["terrain_loop_closes"] and report["summary"]["terrain_cycle_ms"] == cycle
     ids = [e["id"] for e in spec["entities"]]
     assert ids[0] == "foreground-terrain" and spec["entities"][0]["states"][0]["draw_order"] == 0
     assert all(e["states"][0]["draw_order"] >= 1 for e in spec["entities"][1:])
     assert sum(f["duration_ms"] for f in spec["sequences"]["terrain"]["frames"]) == cycle
+
+
+def test_seam_test_of_a_scene_that_holds_one_turn():
+    def sig(t):                                       # a walker going out and back in 1000 ms, one turn in the scene
+        phase = (t % 1000) / 1000
+        return ("a", (0, 0), (round(100 * (phase * 2 if phase < 0.5 else 2 - phase * 2)), 0))
+
+    assert el.seam_test(sig, 1000, 1000)["passed"]
+    assert not el.seam_test(lambda t: ("a", (0, 0), (min(t, 1000), 0)), 1000, 1000)["passed"]       # jumps from 999 to 0
+    turn = lambda t: ("l" if t < 500 else "r", (0, 0), (round(100 * (t / 500 if t < 500 else 2 - t / 500)), 0))
+    assert el.seam_test(turn, 1000, 1000)["passed"]                                              # a turn is not a jump

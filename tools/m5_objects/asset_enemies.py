@@ -50,6 +50,7 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
+SUN_COLUMN = 5 * 256 + 180     # where the Angry Sun is started (see life); left unchanged in levels too narrow for it
 AUTHORED_MARIO = True     # False: Mario parked at the camera's left edge, as before PR 95
 SWEEP_SPAN = 320          # frames of Mario's authored path, out and back; divides the 640-frame loop twice
 
@@ -112,6 +113,13 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
             return
         if state["slot"] is None and st == 2 and ident == entry["id"] and abs(x - ex) <= reach[0] and abs(y - ey) <= reach[1]:
             state["slot"] = slot
+            if ident == L.get("OBJ_ENEMYSUN"):
+                # Authored start: the Angry Sun hangs in the corner of the screen and only starts to circle and swoop once
+                # the level has scrolled to its fifth screen (Sun_WaitFarEnough: Objects_XHi = 5 and X >= 176). The panorama
+                # starts it there; what it then does (circling, swooping down toward Mario, climbing back) is the game's.
+                m.write(L["Objects_XHi"] + slot, SUN_COLUMN >> 8)
+                m.write(L["Objects_X"] + slot, SUN_COLUMN & 0xFF)
+                state["jump_cx"] = max(0, min(width - 256, SUN_COLUMN - 100))
         if slot == state["slot"]:
             state["snap"] = (st, ident, x, y,
                              bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
@@ -128,6 +136,9 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
         state["snap"] = None
         game.frame(row, hooks=(before, after))
         snap = state["snap"]
+        if state.get("jump_cx") is not None:
+            cx, state["jump_cx"] = state["jump_cx"], None
+            continue
         if state["slot"] is None:
             if tick % SPEED == 0:
                 cx = min(cx + 1, width - 256)
@@ -248,6 +259,11 @@ def drawn_frames(inst: dict | None) -> int:
     return sum(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in inst["frames"]) if inst else 0
 
 
+def screen_top_risk(inst: dict, margin: int = 48) -> bool:
+    """True when the object, in some recorded frame, is within ``margin`` px of the top of the view it was recorded in."""
+    return any("y" in f and "camera_y" in f and f["y"] - f["camera_y"] < margin for f in inst["frames"])
+
+
 def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
     """life() as the panoramas have always run it (camera 239, then alone), and only if that recorded no frame with a sprite
     drawn, the other camera heights of camera_candidates. An entry that was drawn the old way is therefore recorded exactly as
@@ -257,6 +273,18 @@ def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool
         inst = life(make_game, entry, width, labels, True, height=height, alone=True)
         if inst:
             inst["alone"] = True
+    if inst and trim and drawn_frames(inst) and height <= 240 and screen_top_risk(inst):
+        # recorded with the camera at the bottom of the scroll range (239): an object whose y is within 48 px of the top of that
+        # view (a Roto-Disc swinging up from its pivot) loses the part drawn above it. Record it again with the camera centred.
+        cam = camera_candidates(entry, False)[0] if camera_candidates(entry, False) else None
+        if cam is not None:
+            for alone in (bool(inst.get("alone")), not inst.get("alone")):
+                other = life(make_game, entry, width, labels, True, height=height, alone=alone, camera_y=cam)
+                if other and drawn_frames(other) >= 0.9 * drawn_frames(inst) and not screen_top_risk(other):
+                    other["alone"] = alone
+                    other["camera_override"] = cam
+                    other["moved_from_camera_239"] = True
+                    return other
     if drawn_frames(inst) == 0 and trim:
         for cam in camera_candidates(entry, height > 240):
             for alone in (False, True):
@@ -434,6 +462,11 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                         return {"mode": "cycle", "start": best[1], "length": BOOM_CYCLE,
                                 "source": f"decoded; start and end poses match to {best[0]} px"}
                 name = entries[inst["entry"]]["name"] or ""           # a few object ids have no name
+                if "BOBOMBEXPLODE" in name and inst["removed_by_game"] and len(fr) < span:
+                    # An explosion is one short life that the game removes. Repeating it back to back (it was cut to 68 frames
+                    # and looped) made it explode all the time; it now explodes once per loop and is gone in between (authored).
+                    return {"mode": "cut", "length": len(fr), "pad_to": span, "pad_blank": True,
+                            "source": f"decoded: the game's {len(fr)}-frame explosion; authored: once per {span}-frame loop, gone in between"}
                 if "PIRANHA" in name or "VENUSFIRETRAP" in name:
                     plant = lc.hidden_cycle(showing(inst), span)
                     if plant:
@@ -571,7 +604,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             "entries_beyond_level_width": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if entries[n]["x"] * 16 >= width],
             "entries_without_an_instance": [f"{n} {entries[n]['name']}" for n in range(len(entries)) if n not in found],
             "instances": [{"entry": i["entry"], "object": names.get(i["id"], str(i["id"])), "slot": i["slot"],
-                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"), "spawned_alone": i.get("alone", False),
+                           "spawn_xy": list(i["start"]), "life_frames": len(i["frames"]), "loop": i.get("loop_how"), "spawned_alone": i.get("alone", False), "camera_override": i.get("camera_override"), "moved_from_camera_239": bool(i.get("moved_from_camera_239")), "cannon_generator": bool(i.get("cfire")),
                            "frames_with_behind_background_sprites": sum(any(f["oam"][4 * k + 2] & 0x20 for k in range(64) if f["oam"][4 * k] < 0xEF) for f in i["frames"])} for i in lives],
             "loop_frames": total, "loop_settings": loop_specs,
             "authored": "the respawn puff (SObj_Poof from the asset library) and the loop itself are authored to fit a "

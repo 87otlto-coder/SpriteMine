@@ -78,3 +78,10 @@ def test_objects_that_ran_out_early_do_not_stretch_the_loop():
     assert lc.loop_length(lc.cycle_lengths(loops, 640)) == (640, [])
     assert lc.cycle_lengths([("cut", 334)], 640) == [640]
     assert lc.cycle_lengths([], 640) == []
+
+
+def test_pad_blank_leaves_nothing_drawn_until_the_loop_restarts():
+    loop = lc.apply(frames(5), {"mode": "cut", "length": 5, "pad_to": 8, "pad_blank": True})
+    assert len(loop) == 8
+    assert all(f["oam"][0] < 0xEF for f in loop[:5])
+    assert all(f["oam"][4 * k] >= 0xEF for f in loop[5:] for k in range(64))
