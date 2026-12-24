@@ -76,7 +76,7 @@ bills and Rocky Wrenches.
 
 ### Full run over the 222 decoded levels (Fixed8 library, recordings `Library-Fixed9-dumps-all-*`, composed folder `composed8-20261224-130412`)
 
-134 rooms composed (133 with a loop to show, 11 levels have no object list, the rest have only excluded or unrecorded objects). 1235 loops, all
+134 rooms composed (11 levels have no object list; the rest have only excluded or unrecorded objects). 1235 loops, all
 passing the seam test. Per family, composed rooms hold: fixed fliers 241 of 253, chasers 154 of 160, hoppers 97 of 135, platforms 82 of 116 (33 stay
 still because the game's platform waits for Mario), jumpers 92 of 93, swimmers 50 of 55, throwers 32 of 32, cannons 76 of 171 (81 have no recording,
 below). Walker and plant entities are byte-identical to the previous run (a scene that is longer is a whole multiple, so the old scene is its first
