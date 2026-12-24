@@ -96,9 +96,11 @@ class Rebuild:
         self.poke("Level_VertScroll", cy & 0xFF)
         if self.vertical:
             self.poke("Level_VertScrollH", cy >> 8)     # the copy the object code measures screen Y from
-        # Player_DoGameplay sets the common sprite pattern bank every frame (4, or 60 in Giant World). Mario's code is
-        # not run here, and the plants' pipe-cover tile lives in that bank, so set it as the game would.
-        self.m.write(self.labels["PatTable_BankSel"] + 3, 60 if self.tileset == 10 else 4)
+        # prg008 sets the common sprite pattern bank every frame: 4, or 60 when Level_TilesetIdx is 10 (Giant World). The
+        # index is Level_Tileset - 1 (prg008 "Level_TilesetIdx_ByTileset"), so Giant World is tileset 11 here; tileset 10 is
+        # the airship, whose real bank is 4 (MesenCE: PatTable_BankSel+3 = 4 in W8BSL). Mario's code is not run here, and
+        # the plants' pipe-cover tile lives in that bank, so set it as the game would.
+        self.m.write(self.labels["PatTable_BankSel"] + 3, 60 if self.tileset == 11 else 4)
         flip = getattr(row, "mario_flip", None)
         if flip is not None:
             self.poke("Player_FlipBits", flip)
