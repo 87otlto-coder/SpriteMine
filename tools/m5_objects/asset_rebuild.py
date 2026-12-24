@@ -66,6 +66,9 @@ class Rebuild:
             m.read(L["Pal_Data"] + i) for i in range(32))
         self.poke("Counter_1", counter_start)
         self.poke("Level_ChangeReset", 0)
+        # prg008 (the level setup) turns slopes on for tilesets 3 (hills) and 14 (underground); this harness does not run
+        # that code, and with the flag at 0 objects walk through and fall through slope tiles.
+        self.poke("Level_SlopeEn", 1 if level["tileset"] in (3, 14) else 0)
         if self.vertical:          # the game spawns objects by the vertical scroll (Level_ObjectsSpawnByScrollV)
             self.poke("Level_7Vertical", 1)
         self.last_camera = None
@@ -96,6 +99,9 @@ class Rebuild:
         # Player_DoGameplay sets the common sprite pattern bank every frame (4, or 60 in Giant World). Mario's code is
         # not run here, and the plants' pipe-cover tile lives in that bank, so set it as the game would.
         self.m.write(self.labels["PatTable_BankSel"] + 3, 60 if self.tileset == 10 else 4)
+        flip = getattr(row, "mario_flip", None)
+        if flip is not None:
+            self.poke("Player_FlipBits", flip)
         for name, value in (("Player_X", row.mario_x & 0xFF), ("Player_XHi", row.mario_x >> 8),
                             ("Player_Y", row.mario_y & 0xFF), ("Player_YHi", row.mario_y >> 8)):
             self.poke(name, value)

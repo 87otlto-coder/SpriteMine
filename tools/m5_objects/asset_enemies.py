@@ -50,13 +50,20 @@ POOF_FRAMES = 31         # the SObj_Poof animation length in the library
 PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
-SWEEP_SPAN = 340          # pixels Mario's authored path covers, out and back (a Koopaling is one boss with a walk toward Mario)
+AUTHORED_MARIO = True     # False: Mario parked at the camera's left edge, as before PR 95
+SWEEP_SPAN = 320          # frames of Mario's authored path, out and back; divides the 640-frame loop twice
 
 
 def sweep_mario_x(tick: int, camera_x: int) -> int:
-    """Authored Mario path for the boss rooms: from 24 px to 194 px right of the camera's left edge and back, one pixel a
-    frame. The game's Koopaling walks toward Mario, so a Mario parked at the left edge holds it against the left wall."""
+    """Authored Mario path for the panoramas: from 24 px to 184 px right of the camera's left edge and back, one pixel a frame.
+    Enemies that seek or flee Mario (Koopalings, Boos, Hot Foots, the Angry Sun, Thwomps, Lakitus) read his position; a Mario
+    parked at the left edge made them all go left. The path is authored, not a recording of play."""
     return camera_x + 24 + abs((tick % SWEEP_SPAN) - SWEEP_SPAN // 2)
+
+
+def sweep_mario_flip(tick: int) -> int:
+    """Player_FlipBits for the same path: $40 (facing right) on the way out, $00 (facing left) on the way back."""
+    return 0x40 if (tick % SWEEP_SPAN) < SWEEP_SPAN // 2 else 0x00
 
 
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
@@ -81,7 +88,6 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     bosses = {v for k, v in labels.items() if k.startswith("OBJ_BOOMBOOM")}
     # The decoded y of a Boom-Boom is not where the game puts it (measured in 4-F2: decoded 624, spawned at 368), so a
     # boss is matched by its column only.
-    sweep = entry["id"] == L.get("OBJ_BOSS_KOOPALING")      # authored Mario path for this boss only; every other object keeps the parked Mario
     reach = (96, 96) if entry["id"] in discs else (16, 4000) if entry["id"] in bosses else (16, 32)
 
     def before(slot: int):
@@ -118,7 +124,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     frames: list = []
     natural = False
     for tick in range(4000):
-        row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if sweep else cx + 8, mario_y=cy + 200 if vertical else 384)
+        row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if AUTHORED_MARIO else cx + 8, mario_flip=sweep_mario_flip(tick), mario_y=cy + 200 if vertical else 384)
         state["snap"] = None
         game.frame(row, hooks=(before, after))
         snap = state["snap"]
