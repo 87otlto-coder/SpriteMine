@@ -257,6 +257,36 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
             "four_way": four_way}
 
 
+KING_FRAMES = 1152                      # 6 cycles of the 192-frame pose cycle the game's own king code repeats
+
+
+def king_life(make_game, entry: dict, labels: dict, world: int, height: int = 0) -> dict | None:
+    """The throne-room scene (OBJ_TOADANDKING). The object list holds one entry that only starts the scene; the king, Toad and
+    the courtiers are drawn by ``Cinematic_ToadAndKing`` (PRG024), which the harness has never called. Run it the way the game
+    does after the room is loaded (``Cine_ToadKing`` set, World_Num of the room's world, camera at 0) and record its sprites.
+    Decoded: positions, poses and timing are the game's routine, on ``spritemine.cpu6502``. Not shown: the dialogue text (it is
+    written to the nametable by the routine and waits for the A button, which nothing here presses), and anything Mario does."""
+    game = make_game()
+    m, L = game.m, labels
+    m.write(L["World_Num"], world)
+    m.write(L["Cine_ToadKing"], 1)
+    frames: list = []
+    cy = max(0, height - 192)       # the throne room fills the bottom 192 lines of the 432-line room, the status bar the rest (MesenCE: same rows)
+    for tick in range(40 + KING_FRAMES):
+        game.frame(SimpleNamespace(camera_x=0, camera_y=cy, mario_x=8, mario_y=200))
+        game.pages(24, game.c000)
+        m.x = 0
+        m.call(L["Cinematic_ToadAndKing"])
+        if tick >= 40:           # frames 0-39 only prepare the dialogue buffer (graphics buffer writes, no sprite change)
+            frames.append({"camera_x": 0, "camera_y": cy, "x": entry["x"] * 16, "y": entry["y"] * 16,
+                           "oam": bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
+                           "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0})
+    if not any(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in frames):
+        return None
+    return {"id": entry["id"], "slot": 0, "start": (entry["x"] * 16, entry["y"] * 16), "frames": frames, "removed_by_game": False,
+            "entry_index": None, "authored_stomps_at_life_frame": [], "loop_closed_by_walking_back": False, "king": True}
+
+
 def camera_candidates(entry: dict, vertical: bool) -> list[int]:
     """Fixed camera heights to try, in order, for an object of a horizontally scrolling level that was never drawn with the usual
     camera (bottom of the 240-line scroll range, 239): the height that centres the object, then the top. Nothing for a vertical
@@ -379,6 +409,12 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
 
         lives = []
         for n, entry in enumerate(entries):
+            if entry["name"] == "OBJ_TOADANDKING":
+                inst = king_life(make_game, entry, labels, int(level_name[3]) - 1 if level_name.startswith("KNG") else 0, len(level["tiles"]) * 16)
+                if inst:
+                    inst["entry"] = n
+                    lives.append(inst)
+                continue
             inst = life_any_camera(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
             if (not inst or drawn_frames(inst) == 0) and is_cfire(entry) and level_name != w11.LEVEL:
                 inst = cfire_life(make_game, entry, width, labels, height) or inst
