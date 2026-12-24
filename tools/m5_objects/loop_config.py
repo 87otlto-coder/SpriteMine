@@ -9,6 +9,8 @@ A spec is a plain dict (JSON friendly), one per object-list entry of a level:
     start     first recorded frame of the loop (frames since the object was first drawn well inside the view)
     length    number of recorded frames in the loop (0 = to the end of the recording)
     pad_to    hold the last frame until the loop is this long (0 = no hold)
+    hold_at   index in the loop of the frame that is held for ``hold`` extra frames (authored: lengthens a wait so that the
+              cycle divides the loop); hold 0 = none
     pad_blank hold nothing instead of the last frame: the object is gone until the loop restarts (authored)
     reverse   play the loop backwards (authored)
     phase     start this many frames into the loop, to put objects out of step (authored)
@@ -25,7 +27,7 @@ from pathlib import Path
 
 MODES = ("cut", "cycle", "own_life")
 DEFAULTS = {"mode": "cut", "start": 0, "length": 0, "pad_to": 0, "reverse": False, "phase": 0, "flip_x": False,
-            "stomp_at": None, "pad_blank": False}
+            "stomp_at": None, "pad_blank": False, "hold_at": 0, "hold": 0}
 SCHEMA = 1
 
 
@@ -40,7 +42,7 @@ def merge(auto: dict, override: dict | None) -> dict:
         spec[key] = value
     if spec["mode"] not in MODES:
         raise ValueError(f"unknown loop mode {spec['mode']!r}")
-    for key in ("start", "length", "pad_to", "phase"):
+    for key in ("start", "length", "pad_to", "phase", "hold_at", "hold"):
         if not isinstance(spec[key], int) or spec[key] < 0:
             raise ValueError(f"loop setting {key} must be a whole number >= 0")
     return spec
@@ -72,6 +74,9 @@ def apply(frames: list, spec: dict, pivot_x: int | None = None) -> list:
     loop = frames[start:start + spec["length"]] if spec["length"] else frames[start:]
     if not loop:
         raise ValueError("loop is empty: start is past the end of the recording")
+    if spec["hold"]:
+        at = min(spec["hold_at"], len(loop) - 1)
+        loop = loop[:at + 1] + [loop[at]] * spec["hold"] + loop[at + 1:]
     while len(loop) < spec["pad_to"]:
         if spec["pad_blank"]:
             gone = dict(loop[-1], oam=bytes([0xF8, 0, 0, 0] * 64))
@@ -159,3 +164,66 @@ def load(path: Path) -> dict:
 def dump(path: Path, level: str, total: int, entries: dict) -> None:
     Path(path).write_text(json.dumps({"schema": SCHEMA, "level": level, "loop_frames": total, "entries": entries},
                                      indent=1) + "\n", "utf-8")
+
+
+def _key(frame: dict) -> int:
+    return hash((frame["x"], frame["y"], _pose(frame)))
+
+
+def find_period(frames: list, t0: int = 200, pmin: int = 100, max_rate: float = 0.055) -> tuple[int, float] | None:
+    """The smallest period (``pmin`` or more frames) after which a recording repeats itself, ignoring the first ``t0``
+    frames (start-up) and allowing up to ``max_rate`` of the compared frames to differ (a flame flickers a frame or two now
+    and then). None when nothing repeats or the object never changes."""
+    keys = [_key(f) for f in frames]
+    if len(set(keys[t0:])) < 2:
+        return None
+    for p in range(pmin, len(frames) - t0 - 100):
+        n = len(frames) - t0 - p
+        bad = sum(1 for t in range(t0, len(frames) - p) if keys[t] != keys[t + p])
+        if bad <= max_rate * n:                       # the first period that fits; take the best one right after it
+            best = (bad / n, p)
+            for q in range(p + 1, min(p + 12, len(frames) - t0 - 100)):
+                m = len(frames) - t0 - q
+                r = sum(1 for t in range(t0, len(frames) - q) if keys[t] != keys[t + q]) / m
+                if r < best[0]:
+                    best = (r, q)
+            return best[1], best[0]
+    return None
+
+
+def longest_hold(frames: list, start: int, length: int) -> int:
+    """Index (within the window) of the last frame of the longest run of identical poses: the wait that can be lengthened."""
+    best, run, at = 0, 1, 0
+    keys = [_key(f) for f in frames[start:start + length]]
+    for i in range(1, len(keys) + 1):
+        if i < len(keys) and keys[i] == keys[i - 1]:
+            run += 1
+            continue
+        if run > best:
+            best, at = run, i - 1
+        run = 1
+    return at
+
+
+def stretch_for(period: int, loop: int, limit: float = 0.08) -> int | None:
+    """Extra frames that make a cycle of ``period`` frames divide ``loop``: the largest whole number of turns that fits,
+    its length lengthened by at most ``limit``. None when no such length divides the loop."""
+    for k in range(loop // period, 0, -1):
+        if loop % k == 0:
+            extra = loop // k - period
+            return extra if extra <= max(2, limit * period) else None
+    return None
+
+
+def choose_loop(periods: list, lengths: list, candidates=(640, 960, 1280)) -> tuple[int, int]:
+    """Loop length that every long cycle (``periods``) can be stretched to divide, among ``candidates`` (all multiples of
+    the 320-frame authored Mario path). ``lengths`` are the recording lengths: a candidate needs 200 frames of start-up plus
+    the loop plus one more. Returns (loop, cycles that still do not close); the first candidate wins ties."""
+    best = None
+    for loop in candidates:
+        if any(n < 200 + loop + 1 for n in lengths):
+            continue
+        fails = sum(stretch_for(p, loop) is None for p in periods)
+        if best is None or fails < best[1]:
+            best = (loop, fails)
+    return best or (candidates[0], len(periods))

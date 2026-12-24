@@ -41,3 +41,18 @@ Nothing here is committed with game data; tests use synthetic frames.
 - **King cutscenes (KNG1..7).** `OBJ_TOADANDKING` only sets a flag; the scene is `Cinematic_ToadAndKing` (13 sprites, seven poses, text in the
   graphics buffer). It runs on the 6502 core in an experiment but is not part of the export.
 - **W6Airship_BossL colours, W7I1L/W7I2L plant places:** not resolved; see the report.
+
+## Pass 3 additions
+
+Proven (by recording, emulator capture or ROM bytes):
+- Fire jets repeat every 472 frames (recorded self-similarity, 4 percent of frames differ by a flicker); props every 8 frames; Rocky Wrench cannons in W7AirshipL every 960 frames.
+- W6Airship_BossL: a MesenCE capture of 570 frames compared 432 tile cells with 0 differences. The dark teal blocks, orange wall bars and wood floor are the real room. (An earlier comparison covered 0 cells and proved nothing.)
+- W7I1L and W7I2L object lists: the raw ROM bytes (id, x, y per object) match the decoded entries exactly, so the plant placements are the game's own data.
+
+Authored (labelled in each loop's `source`):
+- A loop of 960 frames (instead of 640) when a long cycle does not divide 640: the longest wait of each such object is held a few frames longer (472 held to 480, 1.7 percent) so that two turns fit the loop. Candidate loops are 640, 960 and 1280 (all multiples of the 320-frame Mario path).
+- Composed rooms: a patrol whose natural cycle is over 50 s is sped up to 50 s before the scene length is chosen; this removed the three rooms of 160-200 s.
+
+Not done / cannot close:
+- Rocky Wrench (W8AirshipL) and Boom Boom hops (W6F2_AltL) have no exact period in the recording; they keep the best cut. Objects that react to Mario or to the game's random numbers (Boo, Lakitu, Para-Koopa hops) likewise.
+- Four-way cannon rotation and its cannonballs, the King cinematic of KNG1L to KNG7L: not started (see the pass report for the size estimate).

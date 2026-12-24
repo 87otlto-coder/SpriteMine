@@ -471,12 +471,40 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     plant = lc.hidden_cycle(showing(inst), span)
                     if plant:
                         return plant
+                if inst["entry"] in periodic:
+                    p_ = periodic[inst["entry"]]
+                    extra = lc.stretch_for(p_, span)
+                    if extra is not None:
+                        t0 = 200
+                        start = t0 + lc.best_cut(fr[t0:], p_)[0]
+                        return {"mode": "cycle", "start": start, "length": p_, "hold_at": lc.longest_hold(fr, start, p_),
+                                "hold": extra, "phase": (-start) % (p_ + extra),
+                                "source": f"decoded: the object repeats every {p_} frames (measured); "
+                                          f"authored: its longest wait is held {extra} frame(s) longer so the cycle divides the {span}-frame loop"}
                 start, jump = lc.best_cut(fr, span)
                 if start:
                     return {"mode": "cut", "start": start, "length": span,
                             "source": f"decoded; the {span}-frame window of the recording whose end meets its start best (starts at frame {start}, {jump} px/pose cost; the first {span} frames would not close)"}
                 return {"mode": "cut", "length": span, "source": "decoded; cut to the loop length, no cycle of its own found"}
 
+            # Long cycles (a fire jet repeats every 472 frames) that the cut at the loop length does not close: look for a loop
+            # length that each can be stretched to divide (authored: its longest wait is lengthened by a few frames)
+            periodic = {}
+            for inst in lives:
+                if inst["id"] == worker.assembly.constants["OBJ_ENDLEVELCARD"] or inst["id"] in (DRY_BONES, *ids["discs"], ids["podoboo"], ids["boss"]):
+                    continue
+                nm_ = entries[inst["entry"]]["name"] or ""
+                if "PIRANHA" in nm_ or "VENUSFIRETRAP" in nm_ or "BOBOMBEXPLODE" in nm_:
+                    continue
+                found = lc.find_period(inst["frames"])
+                if found and span % found[0]:
+                    periodic[inst["entry"]] = found[0]
+            if periodic:
+                new_loop, _ = lc.choose_loop(list(periodic.values()), [len(i["frames"]) for i in lives if i["entry"] in periodic])
+                if new_loop != LOOP:
+                    span = new_loop - new_loop % (len(anim) * ticks)
+                if span != LOOP - LOOP % (len(anim) * ticks):
+                    print(f"note: loop of {span} frames so that long cycles close ({sorted(set(periodic.values()))})")
             for inst in lives:
                 if inst["id"] == worker.assembly.constants["OBJ_ENDLEVELCARD"]:
                     continue

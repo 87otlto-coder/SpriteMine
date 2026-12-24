@@ -85,3 +85,29 @@ def test_pad_blank_leaves_nothing_drawn_until_the_loop_restarts():
     assert len(loop) == 8
     assert all(f["oam"][0] < 0xEF for f in loop[:5])
     assert all(f["oam"][4 * k] >= 0xEF for f in loop[5:] for k in range(64))
+
+
+def _frames(poses):
+    return [{"x": 0, "y": 0, "camera_x": 0, "camera_y": 0, "oam": bytes([8, p, 0, 8] + [0xF8, 0, 0, 0] * 63)} for p in poses]
+
+
+def test_find_period_and_stretch_to_divide_the_loop():
+    import loop_config as lc
+    cycle = [1] * 150 + [2] * 20 + [3] * 20 + [2] * 20 + [1] * 62          # 272 frames, waits 150 at the start
+    frames = _frames(cycle * 8)
+    assert lc.find_period(frames)[0] == 272
+    assert lc.stretch_for(272, 640) == 48 or lc.stretch_for(272, 640) is None       # 640/2 = 320 is 17 % longer: too much
+    assert lc.stretch_for(472, 960) == 8                    # two turns of 480
+    assert lc.stretch_for(472, 640) is None                 # 640/1 is 36 % longer, 640/2 shorter than the cycle
+    assert lc.choose_loop([472], [1600, 1600]) == (960, 0)
+    assert lc.choose_loop([472, 960], [1600, 1300]) == (960, 0)
+    assert lc.choose_loop([990], [1700]) == (640, 1)        # cannot close in 640, 960 or 1280: the first candidate stays
+
+
+def test_hold_lengthens_the_wait_without_touching_the_poses():
+    import loop_config as lc
+    frames = _frames([1] * 10 + [2] * 3 + [3] * 3)
+    at = lc.longest_hold(frames, 0, 16)
+    assert at == 9
+    out = lc.apply(frames, {"mode": "cycle", "start": 0, "length": 16, "hold_at": at, "hold": 4})
+    assert len(out) == 20 and [f["oam"][1] for f in out[:15]] == [1] * 14 + [2]
