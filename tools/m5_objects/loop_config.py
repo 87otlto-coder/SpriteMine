@@ -84,6 +84,32 @@ def apply(frames: list, spec: dict, pivot_x: int | None = None) -> list:
     return loop
 
 
+def _pose(frame: dict) -> tuple:
+    oam, cx, cy = frame["oam"], frame.get("camera_x", 0), frame.get("camera_y", 0)
+    return tuple((oam[4 * k + 1], oam[4 * k + 2], oam[4 * k + 3] + cx - frame["x"], oam[4 * k] + cy - frame["y"])
+                 for k in range(64) if oam[4 * k] < 0xEF)
+
+
+def best_cut(frames: list, length: int, pose_weight: int = 6) -> tuple[int, int]:
+    """Start of the ``length`` frame window of a recording whose end meets its start best: the loop plays frames
+    ``s .. s+length-1`` and then restarts at ``s``, so the frame that would have come next (``s+length``) should equal frame
+    ``s``. Cost: pixels the object is out of place (x, y) plus ``pose_weight`` for each sprite whose tile, attribute or place relative
+    to the object differs.
+    Returns ``(start, cost)``; ties keep the earliest start, a recording of ``length`` frames or fewer cannot move."""
+    if len(frames) <= length:
+        return 0, -1
+    poses = [_pose(f) for f in frames]
+
+    def cost(s: int) -> int:
+        a, b = frames[s], frames[s + length]
+        pa, pb = poses[s], poses[s + length]
+        mismatch = abs(len(pa) - len(pb)) + sum(u != v for u, v in zip(pa, pb))
+        return abs(a["x"] - b["x"]) + abs(a["y"] - b["y"]) + pose_weight * mismatch
+
+    best = min(range(len(frames) - length), key=lambda s: (cost(s), s))
+    return best, cost(best)
+
+
 def cycle_lengths(loops: list, span: int) -> list[int]:
     """The lengths that decide how long the whole loop is, from (mode, length) per object.
 
