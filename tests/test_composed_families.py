@@ -160,3 +160,18 @@ def test_entries_the_decode_cannot_place_are_named():
     assert el.undecoded_spot({"name": "OBJ_GREENPIRANHA", "x": 4, "y": 3}, tiles).startswith("plant on an empty tile")
     assert el.undecoded_spot({"name": "OBJ_GREENPIRANHA", "x": 4, "y": 5}, tiles) is None
     assert el.undecoded_spot({"name": "OBJ_GOOMBA", "x": 4, "y": 3}, tiles) is None
+
+
+def test_clean_window_finds_the_stretch_outside_terrain():
+    class Terrain:   # solid where x < 100
+        pass
+    import spritemine.composed_families as m
+    calls = []
+    real = m.overlap_rate
+    m.overlap_rate = lambda terrain, fr: 1.0 if fr[0]["x"] < 100 else 0.0
+    try:
+        frames = [{"x": 50 if t < 30 else 200, "y": 10} for t in range(400)]
+        assert m.clean_window(Terrain(), frames) == (30, 400)
+        assert m.clean_window(Terrain(), frames[:100]) is None
+    finally:
+        m.overlap_rate = real

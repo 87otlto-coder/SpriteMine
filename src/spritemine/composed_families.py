@@ -512,11 +512,12 @@ def plan_object(item: dict, frames: list, keys: list, family: str, world: dict, 
     # a path that never repeats: forward then backward, inside the area it covered
     if terrain is not None and baseline >= 0.2 and family in ("chaser", "fixed flier"):
         win = clean_window(terrain, frames)           # a flier that goes through the wall in its recording (the game lets a Boo)
-        if win is None:
-            return None, {**info, "reason": "stays in solid terrain in its recording: left out"}
-        frames, keys = frames[win[0]:win[1]], keys[win[0]:win[1]]
-        info.update(trimmed_to_frames=[win[0], win[1]], baseline_overlap=round(baseline, 3))
-        baseline = overlap_rate(terrain, frames)
+        if win is not None and win != (0, len(frames)):
+            frames, keys = frames[win[0]:win[1]], keys[win[0]:win[1]]
+            info.update(trimmed_to_frames=[win[0], win[1]], baseline_overlap=round(baseline, 3))
+            baseline = overlap_rate(terrain, frames)
+        else:
+            info["terrain_note"] = "overlaps solid tiles in its recording and has no clear stretch of 120 frames: kept as recorded"
     xs = [f["x"] for f in frames if f["x"] < 0xFF00]
     cut = turnaround_cut(frames, keys) if xs and has_hops(frames) else None
     if cut:
