@@ -33,6 +33,11 @@ from spritemine import animbundle, cpu6502, enemy_loops as el, inventory  # noqa
 from spritemine.terrain_motion import Terrain  # noqa: E402
 
 
+# Liquid tile ids by tileset, from the disassembly's TILEn_WATER / TILE2_LAVA constants; "all": the whole room is water (underwater tileset)
+LIQUID_TILES = {1: {0xD8, 0xD9, 0xDB, 0xDC, 0xDD, 0xDE}, 4: {0xD8, 0xD9, 0xDB, 0xDC, 0xDD, 0xDE},
+                3: {0xC2, 0xC3}, 2: {0x94, 0x95}, 6: "all"}
+
+
 def _terrain(level, prg, offsets):
     """The decoded grid as a floor model (None for tilesets without a validated threshold table)."""
     import creative_panorama as cp
@@ -113,7 +118,7 @@ def _terrain_pages(rom, level, worker, scratch, files, rgb_profile, ae):
 
 def compose_one(args) -> dict:
     """Compose one level in this process (own emulator worker). Returns its summary row."""
-    rom, level_path, library, out, rgb_profile, reference_dir, fetch = args
+    rom, level_path, library, out, rgb_profile, reference_dir, fetch, frames_dir = args
     import asset_enemies as ae
     import asset_rebuild as ar
     import sprite_run
@@ -134,9 +139,19 @@ def compose_one(args) -> dict:
             return row
         entries = level["object_lists"][0]["objects"]
         wanted = [n for n, e in enumerate(entries) if el.is_walker(e["name"]) or el.is_plant(e["name"])]
+        dumped: dict = {}
+        if frames_dir:
+            dump = Path(frames_dir) / f"{name}.pkl.gz"
+            if dump.exists():
+                import gzip
+                import pickle
+                with gzip.open(dump, "rb") as fh:
+                    dumped = {e["entry"]: e for e in pickle.load(fh)["entries"]}
+        from spritemine import composed_families as cf
+        others = [n for n, e in enumerate(entries) if n in dumped and n not in wanted and cf.classify(e["name"])[1] is None]
         row["entries"] = len(entries)
-        if not wanted:
-            row.update(status="no walkers or plants")
+        if not wanted and not others:
+            row.update(status="no walkers or plants" if not frames_dir else "nothing to compose")
             return row
 
         def make_game():
@@ -147,18 +162,25 @@ def compose_one(args) -> dict:
         items = []
         for n in range(len(entries)):
             e = entries[n]
-            if n not in wanted:
+            if n not in wanted and n not in others:
                 items.append({"entry": n, "name": e["name"], "frames": []})
                 continue
-            inst = ae.life_any_camera(make_game, e, width, labels, True, height=height)
+            if n in others:
+                inst = {"frames": dumped[n]["frames"], "spawn": dumped[n]["start"][0],
+                        "authored": (f"authored: Mario's height for this recording is {dumped[n]['mario_y']} (96 px above the floor), "
+                                     "so the Boo hovers in the room instead of sitting in the floor") if dumped[n].get("mario_y") else None}
+            else:
+                inst = ae.life_any_camera(make_game, e, width, labels, True, height=height)
             frames = []
+            split_art = el.is_plant(e["name"]) or (n in others and any(
+                f_["oam"][4 * k + 2] & 0x20 for f_ in inst["frames"] for k in range(64) if f_["oam"][4 * k] < 0xEF))
             for f in (inst["frames"] if inst else []):
                 image, offset = render(f)
                 row_ = {"x": f["x"], "y": f["y"], "image": image, "offset": offset}
-                if el.is_plant(e["name"]):
+                if split_art:
                     (row_["front"], row_["front_offset"]), (row_["behind"], row_["behind_offset"]) = render.split(f)
                 frames.append(row_)
-            items.append({"entry": n, "name": e["name"], "frames": frames})
+            items.append({"entry": n, "name": e["name"], "frames": frames, **({"spawn": inst["spawn"], "authored": inst["authored"]} if inst and "spawn" in inst else {})})
         terrain = _terrain(level, worker.rom.prg, worker.assembly.label_offsets)
         pages = _terrain_pages(rom, level, worker, scratch, files, rgb_profile, ae)
         catalog_row = _terrain_row(Path(library), name, level["tileset"])
@@ -167,7 +189,12 @@ def compose_one(args) -> dict:
         terrain_png = animbundle._checked(Path(library), ref["path"], ref["sha256"])
         background = Image.open(io.BytesIO(terrain_png)).convert("RGBA")
         backdrop = tuple(rgb[(palette[0] & 0x3F) * 3:(palette[0] & 0x3F) * 3 + 3])
-        spec, data, report = el.compose_level(name, items, terrain, width, background, backdrop=backdrop, terrain_pages=pages)
+        world = None
+        if frames_dir:
+            grid = level["tiles"]
+            world = {"terrain": terrain, "width": width, "columns": len(grid[0]), "rows": len(grid),
+                     "liquid": cf.liquid_cells(grid, level["tileset"], LIQUID_TILES)}
+        spec, data, report = el.compose_level(name, items, terrain, width, background, backdrop=backdrop, terrain_pages=pages, world=world)
         el.run_seam_tests(spec, report)
         out = Path(out)
         source = {"tool": "spritemine", "tool_commit": catalog_row["provenance"].get("builder_commit"), "exporter": "spritemine.enemy_loops/1",
@@ -181,7 +208,7 @@ def compose_one(args) -> dict:
         (out / "reports" / f"{name}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
         row.update(status="composed" if spec["entities"] else "nothing composable", **report["summary"])
         row["skipped_reasons"] = dict(_count(r["reason"] for r in report["entries"] if r.get("verdict") in ("skipped", "standing")))
-    except (OSError, ValueError, RuntimeError, KeyError, StopIteration, IndexError, cpu6502.CpuError) as exc:
+    except (OSError, ValueError, RuntimeError, KeyError, StopIteration, IndexError, ZeroDivisionError, cpu6502.CpuError) as exc:
         row.update(status="error", error=f"{type(exc).__name__}: {exc}")
     return row
 
@@ -211,6 +238,8 @@ def main(argv=None) -> int:
     p.add_argument("--rgb-profile", type=Path, required=True)
     p.add_argument("--level", action="append", help="Only this level name (repeatable)")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--frames", type=Path, help="Folder of <level>.pkl.gz loop dumps (asset_enemies.py --dump-frames): also composes "
+                                                   "the hoppers, fliers, swimmers and platforms")
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--reference-dir", type=Path)
     src.add_argument("--fetch-reference", action="store_true")
@@ -225,13 +254,13 @@ def main(argv=None) -> int:
         print("enemy_loops_run: no level matches", file=sys.stderr)
         return 2
     a.out.mkdir(parents=True)
-    jobs = [(a.rom, q, a.library, a.out, a.rgb_profile, a.reference_dir, a.fetch_reference) for q in paths]
+    jobs = [(a.rom, q, a.library, a.out, a.rgb_profile, a.reference_dir, a.fetch_reference, a.frames) for q in paths]
     rows = []
     with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, a.jobs)) as pool:
         for n, row in enumerate(pool.map(compose_one, jobs), 1):
             rows.append(row)
             print(f"[{n}/{len(jobs)}] {row['level']}: {row['status']}" + (f" {row.get('error')}" if row.get("error") else ""), flush=True)
-    total = {k: sum(r.get(k, 0) for r in rows) for k in ("patrols", "plants", "standing", "skipped", "seam_passed", "seam_failed")}
+    total = {k: sum(r.get(k, 0) for r in rows) for k in ("patrols", "plants", "cycles", "strides", "standing", "skipped", "seam_passed", "seam_failed")}
     reasons: dict = {}
     for r in rows:
         for k, v in r.get("skipped_reasons", {}).items():
