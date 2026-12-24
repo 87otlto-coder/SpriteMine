@@ -69,6 +69,13 @@ def sweep_mario_flip(tick: int) -> int:
     return 0x40 if (tick % SWEEP_SPAN) < SWEEP_SPAN // 2 else 0x00
 
 
+def _steady(entry: dict) -> bool:
+    """Walkers and plants keep the camera they were recorded with, so their recordings do not change."""
+    from spritemine import enemy_loops as el
+    name = entry.get("name")
+    return bool(name) and (el.is_walker(name) or el.is_plant(name))
+
+
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
          height: int = 0, alone: bool = False, camera_y: int | None = None, mario_at=None) -> dict | None:
     # mario_at: staged recording (staging.json). A function of the life frame (frames recorded so far) that says whether Mario stands
@@ -192,6 +199,7 @@ def is_cfire(entry: dict) -> bool:
 
 
 CHNGTILE_4WAY = 0x15            # CHNGTILE_4WAYCANNON
+CFIRE_FOLLOW = True                 # the camera follows the shot of a cannon to the edge of the level (--no-follow-shots: hold it at the generator)
 CFIRE_FRAMES = LOOP * 2 + 20     # a cannon's recording: two loops, so the closing window search has something to choose from
 
 
@@ -219,6 +227,7 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
     # is held at the generator's height, not at the bottom of the scroll range
     cy = max(0, min(239 if height <= 240 else height - 240, ey + 16 - 120))
     frames: list = []
+    arrived = False
     for tick in range(CFIRE_FRAMES + 900):
         row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if AUTHORED_MARIO else cx + 8,
                               mario_flip=sweep_mario_flip(tick), mario_y=cy + 200 if height > 240 else 384)
@@ -247,15 +256,26 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
             if m.read(L["Objects_State"] + s) and s not in known:
                 mine.add(s)
         mine = {s for s in mine if m.read(L["Objects_State"] + s)}
-        if cx < goal and tick % SPEED == 0:
+        if not arrived and cx < goal and tick % SPEED == 0:
             cx = min(cx + 1, goal)
             continue
-        if cx < goal:
+        if not arrived and cx < goal:
             continue
+        arrived = True
+        shot = next((s for s in sorted(mine) if m.read(L["Objects_State"] + s)), None) if CFIRE_FOLLOW and not four_way else None
         frames.append({"camera_x": cx, "camera_y": cy, "x": ex, "y": ey,
                        "oam": bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
                        "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0,
                        "cannon_phase": cannon_phase})
+        # A shot the generator made flies on until the game removes it. The camera that holds the generator in range lets the game
+        # remove it 256 px from the generator (off screen); follow it instead (up to 3 px a frame, authored) so it goes on to the edge
+        # of the level, and come back to the generator once the shot is gone.
+        if shot is not None:
+            sx = m.read(L["Objects_XHi"] + shot) << 8 | m.read(L["Objects_X"] + shot)
+            want = max(0, min(width - 256, sx - 128))
+        else:
+            want = goal
+        cx += max(-3, min(3, want - cx))
         if len(frames) >= CFIRE_FRAMES:
             break
     if not any(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in frames):
@@ -337,6 +357,38 @@ def screen_top_risk(inst: dict, margin: int = 48) -> bool:
 
 
 def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
+    inst = _life_any_camera(make_game, entry, width, labels, trim, height)
+    return _lift_camera(make_game, entry, width, labels, trim, height, inst)
+
+
+def bottom_risk(inst: dict | None, limit: int = 0xB0) -> int:
+    """The lowest hardware sprite top (Y byte) of a recording that is drawn, or 0: below ``limit`` (176) a 16-line sprite reaches the
+    status bar at line 192, and the game hides the lower sprites of an object there."""
+    ys = [f["oam"][4 * k] for f in (inst["frames"] if inst else []) for k in range(64) if f["oam"][4 * k] < 0xEF]
+    return max(ys, default=0)
+
+
+def _lift_camera(make_game, entry, width, labels, trim, height, inst):
+    """An object that dives (a Thwomp drop, a flying Paratroopa) is cut at the bottom of the playfield when the fixed camera sits too
+    high for it: record it again with the camera moved down until its lowest sprite is at line 160 (at most 239). Authored camera;
+    walkers and plants are not touched."""
+    if not inst or not trim or height > 240 or _steady(entry) or "PODOBOO" in (entry.get("name") or "") or bottom_risk(inst) <= 0xB0:
+        return inst
+    cam = inst["frames"][0].get("camera_y", 239)
+    new = min(239, cam + bottom_risk(inst) - 160)
+    if new <= cam:
+        return inst
+    for alone in (bool(inst.get("alone")), not inst.get("alone")):
+        other = life(make_game, entry, width, labels, True, height=height, alone=alone, camera_y=new)
+        if other and drawn_frames(other) >= 0.9 * drawn_frames(inst) and bottom_risk(other) < bottom_risk(inst) and not screen_top_risk(other, 8):
+            other["alone"] = alone
+            other["camera_override"] = new
+            other["lifted_from_camera"] = cam
+            return other
+    return inst
+
+
+def _life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
     """life() as the panoramas have always run it (camera 239, then alone), and only if that recorded no frame with a sprite
     drawn, the other camera heights of camera_candidates. An entry that was drawn the old way is therefore recorded exactly as
     before. If no camera shows it, the usual recording is returned (the object exists but is never drawn)."""
@@ -447,6 +499,11 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 if inst:
                     inst["entry"] = n
                     lives.append(inst)
+                continue
+            from spritemine import enemy_loops as el
+            why = el.undecoded_spot(entry, level["tiles"])
+            if why:
+                print(f"asset_enemies: {level_name} entry {n} {entry['name']} left out: {why}", file=sys.stderr)
                 continue
             global MARIO_Y_OVERRIDE
             if dump_frames and entry["id"] == labels.get("OBJ_BOO") and height <= 240:
@@ -833,11 +890,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--loops", type=Path, help="Loop settings JSON (as written to the report folder) laid over the measured loops")
     p.add_argument('--mode', choices=('source', 'creative'), default='source', help='Choose source or authored Creative Loop playback')
     p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
+    p.add_argument("--no-follow-shots", action="store_true", help="cannon shots: hold the camera at the generator, as before")
     p.add_argument("--dump-frames", type=Path, help="Write the closed loop frames of every entry to this new file and stop (no panorama)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
     a = p.parse_args(argv)
+    global CFIRE_FOLLOW
+    CFIRE_FOLLOW = not a.no_follow_shots
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
         summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack, a.loops, a.mode, a.dump_frames)
