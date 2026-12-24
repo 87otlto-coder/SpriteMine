@@ -1,0 +1,26 @@
+{
+ "_comment": "Authored staging, per level: object entry N is recorded with Mario placed at it whenever entry `watch` is within `near` px, for `hold` frames; triggers later than span-settle are dropped so the loop closes at rest. Labelled authored in the loop's source.",
+ "W3F1L": [
+  {
+   "object": 3,
+   "watch": 5,
+   "near": 48,
+   "hold": 4,
+   "settle": 260
+  },
+  {
+   "object": 6,
+   "watch": 9,
+   "near": 48,
+   "hold": 4,
+   "settle": 260
+  },
+  {
+   "object": 10,
+   "watch": 12,
+   "near": 48,
+   "hold": 4,
+   "settle": 260
+  }
+ ]
+}
