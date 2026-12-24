@@ -56,3 +56,9 @@ Authored (labelled in each loop's `source`):
 Not done / cannot close:
 - Rocky Wrench (W8AirshipL) and Boom Boom hops (W6F2_AltL) have no exact period in the recording; they keep the best cut. Objects that react to Mario or to the game's random numbers (Boo, Lakitu, Para-Koopa hops) likewise.
 - Four-way cannon rotation and its cannonballs, the King cinematic of KNG1L to KNG7L: not started (see the pass report for the size estimate).
+
+## Pass 4: throne rooms
+
+Decoded: the object list of KNG1L to KNG7L is one OBJ_TOADANDKING that only starts the scene. The king, Toad and the pose changes are drawn by Cinematic_ToadAndKing (PRG024), which the harness never called. It is now run with World_Num of the room and Cine_ToadKing set; the 13 sprites repeat a 192-frame pose cycle (measured), so the panorama loops on it. Checked against a MesenCE capture of KNG1L: same sprite rows (camera is the bottom 192 lines of the 432-line room).
+
+Not shown: the dialogue box and its typed text (written to the nametable through the graphics buffer, waits for the A button), Mario, and the world-specific wording. Say so wherever these rooms are shown.
