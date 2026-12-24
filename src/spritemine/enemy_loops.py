@@ -380,18 +380,10 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
     base_ms = scene_ms
     strides = [p for p in plans if p[0] == "stride"]
     if fixed_new or strides:
-        # every loop of a walker or plant keeps the cycle it has at the base scene length, so the scene may be any multiple of
-        # the least common multiple of those cycles (and of the terrain cycle); the other loops are fitted to the shortest one
+        # the walkers and plants keep their loops exactly: the scene is a whole multiple of the length they were composed at,
+        # so that scene is the first part of the longer one; the other loops are fitted to the shortest multiple (up to 60 s)
         # in which all of them stay within 8 percent
-        import math
-        unit = 1
-        for p_ in plans:
-            if p_[0] in ("walker", "plant") and p_[4] > 0:
-                unit = math.lcm(unit, divisors_near(base_ms, p_[4]))
-        if terrain_ms and terrain_closes:
-            unit = math.lcm(unit, int(terrain_ms))
-        if unit > base_ms or base_ms % unit:
-            unit = base_ms
+        unit = base_ms
         best = None
         for k in range(1, max(1, 60_000 // unit) + 1):
             trial = unit * k
