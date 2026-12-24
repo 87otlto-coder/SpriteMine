@@ -183,6 +183,7 @@ def is_cfire(entry: dict) -> bool:
     return (entry.get("name") or "").startswith("OBJ_CFIRE_")
 
 
+CHNGTILE_4WAY = 0x15            # CHNGTILE_4WAYCANNON
 CFIRE_FRAMES = LOOP * 2 + 20     # a cannon's recording: two loops, so the closing window search has something to choose from
 
 
@@ -197,6 +198,8 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
     ex, ey = entry["x"] * 16, entry["y"] * 16
     mine: set = set()
     stepping = {"on": False}
+    four_way = entry["name"] == "OBJ_CFIRE_4WAY"
+    cannon_phase = 0                      # 0 = the tiles as the level was loaded (90 degrees in both airships), 1 = 45 degrees
 
     def before(slot: int):
         if slot not in mine and stepping["on"]:
@@ -221,8 +224,16 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
         stepping["on"] = False
         known = {s for s in range(8) if m.read(L["Objects_State"] + s)}
         game.pages(7, game.c000)
+        if four_way:                  # its balls are special objects, the smoke a brick-bust effect (neither ran before)
+            m.write(L["Player_HaltGame"], 0)
+            m.call(L["SpecialObjs_UpdateAndDraw"])
         m.x = 7
         m.call(L["CannonFire_UpdateAndDraw"])
+        if four_way:
+            m.call(L["BrickBusts_DrawAndUpdate"])
+            if m.read(L["Level_ChgTileEvent"]) == CHNGTILE_4WAY:      # ChngTile_32x32 swaps the 2x2 tiles between 90 and 45 degrees
+                m.write(L["Level_ChgTileEvent"], 0)
+                cannon_phase ^= 1
         game.pages(5, game.c000)
         for s in range(8):
             if m.read(L["Objects_State"] + s) and s not in known:
@@ -235,13 +246,15 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
             continue
         frames.append({"camera_x": cx, "camera_y": cy, "x": ex, "y": ey,
                        "oam": bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
-                       "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0})
+                       "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0,
+                       "cannon_phase": cannon_phase})
         if len(frames) >= CFIRE_FRAMES:
             break
     if not any(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in frames):
         return None
     return {"id": entry["id"], "slot": 0, "start": (ex, ey), "frames": frames, "removed_by_game": False, "entry_index": None,
-            "authored_stomps_at_life_frame": [], "loop_closed_by_walking_back": False, "cfire": True}
+            "authored_stomps_at_life_frame": [], "loop_closed_by_walking_back": False, "cfire": True,
+            "four_way": four_way}
 
 
 KING_FRAMES = 1152                      # 6 cycles of the 192-frame pose cycle the game's own king code repeats
@@ -581,8 +594,31 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             x, y = centre(f)
             pb.draw_poof(image, poof_poses[g], x, y, rgb)
 
+        swap_cache: dict = {}
+
+        def cannon_block(bank1: int, cell: tuple) -> Image.Image:
+            """The 32x32 pixels of the 4-way cannon at the other angle: the level grid with its four tiles swapped, drawn the same way."""
+            key = (bank1, cell)
+            if key not in swap_cache:
+                consts = worker.assembly.constants
+                col, row = cell
+                other = [row_[:] for row_ in shown["grid"]]
+                now = shown["grid"][row][col]
+                names = ("90", "45") if now == consts["TILE10_4WAYCANNON_90_UL"] else ("45", "90")
+                for k, part in enumerate(("UL", "UR", "LL", "LR")):
+                    other[row + k // 2][col + k % 2] = consts[f"TILE10_4WAYCANNON_{names[1]}_{part}"]
+                image = checker.renderer.image(dict(shown, grid=other), level["tileset"],
+                                               (pages0[0], pages0[1], bank1 & 0x7E, (bank1 & 0x7E) + 1), override).convert("RGBA")
+                swap_cache[key] = image.crop((col * 16, row * 16, col * 16 + 32, row * 16 + 32))
+            return swap_cache[key]
+
         def render(g: int) -> Image.Image:
-            image = terrain(anim[(g // ticks) % len(anim)]).copy()
+            page = anim[(g // ticks) % len(anim)]
+            image = terrain(page).copy()
+            for inst in lives:
+                if inst.get("four_way") and inst["frames"][g % len(inst["frames"])].get("cannon_phase"):
+                    cell = (entries[inst["entry"]]["x"], entries[inst["entry"]]["y"])
+                    image.paste(cannon_block(page, cell), (cell[0] * 16, cell[1] * 16))
             for inst in lives:
                 if mode == 'creative':
                     cp.draw_actor(image, loop_specs[str(inst['entry'])], inst, g, palette,
