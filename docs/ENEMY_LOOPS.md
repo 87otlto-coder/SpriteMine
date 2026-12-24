@@ -93,7 +93,7 @@ Rotodiscs, Boos, which the game also lets pass through terrain).
   their camera. Authored camera, game behaviour unchanged. Objects with a sprite below line 176 in some frame: 136 before, 84 after (no Thwomp left).
 - **Hops played backwards.** A path that does not repeat used to play forward and then in reverse, which runs gravity backward (a Fire Snake landed
   head first). A path with two or more hops now uses `turnaround_plan`: its first `c` frames, then the same frames mirrored in x, both in forward time.
-  Authored closure, labelled `turnaround`. Paths without a matching cut still use the reversed play (listed in each room's report).
+  Authored closure, labelled `turnaround`; it starts from the first state that recurs, and where the recording sits in solid tiles itself the solid-overlap check is not applied. Composed rooms: reversed play 122 rules before, 84 after; turnaround 59; still 97 to 76. The paths without a matching cut still use the reversed play (rule `pingpong` in each room's report).
 - **Cannon shots.** The recording camera used to hold at the generator, so the game removed a shot 256 px away. It now follows the shot (3 px a frame
   at most, authored) up to the end of the 640-frame recording (W801L bullet: about 750 px). Composed rooms keep the repeating shots recorded with a held
   camera (`dump_batch.py --no-follow-shots`).
