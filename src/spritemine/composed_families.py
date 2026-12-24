@@ -224,18 +224,23 @@ def has_hops(frames: list, amplitude: int = 4, minimum: int = 2) -> bool:
     return turns >= minimum
 
 
-def turnaround_cut(frames: list, keys: list, min_len: int = MIN_CYCLE, max_len: int = PING_FRAMES):
-    """The longest ``c`` with frame ``c`` in the state of frame 0 (same picture, height within a pixel, same vertical direction),
+def turnaround_cuts(frames: list, keys: list, min_len: int = MIN_CYCLE, max_len: int = PING_FRAMES) -> list:
+    """Every ``c``, longest first, with frame ``c`` in the state of frame 0 (same picture, height within a pixel, same vertical direction),
     so the recording's first ``c`` frames can be followed by a mirrored copy of themselves that moves the other way."""
     n = len(frames)
-    best = None
+    out = []
     for c in range(min_len, min(max_len, n - 2) + 1):
         if keys[c] != keys[0] or frames[c]["x"] >= 0xFF00 or abs(frames[c]["y"] - frames[0]["y"]) > 1:
             continue
         if (frames[c + 1]["y"] - frames[c]["y"]) * (frames[1]["y"] - frames[0]["y"]) < 0:
             continue
-        best = c
-    return best
+        out.append(c)
+    return out[::-1]
+
+
+def turnaround_cut(frames: list, keys: list, min_len: int = MIN_CYCLE, max_len: int = PING_FRAMES):
+    cuts = turnaround_cuts(frames, keys, min_len, max_len)
+    return cuts[0] if cuts else None
 
 
 def turnaround_plan(frames: list, keys: list, cut: int, mirror: Callable) -> dict:
@@ -519,15 +524,24 @@ def plan_object(item: dict, frames: list, keys: list, family: str, world: dict, 
         else:
             info["terrain_note"] = "overlaps solid tiles in its recording and has no clear stretch of 120 frames: kept as recorded"
     xs = [f["x"] for f in frames if f["x"] < 0xFF00]
-    cut = turnaround_cut(frames, keys) if xs and has_hops(frames) else None
-    if cut:
-        plan = turnaround_plan(frames, keys, cut, mirror)
-        chk = check_cycle(plan["frames"], world, family, baseline)
-        if chk.get("solid_overlap_ok", True) and chk.get("liquid_ok", True):
-            info.update(rule="turnaround", cycle_frames=len(plan["frames"]),
-                        reason=f"the path does not repeat: its first {cut} recorded frames play forward and again mirrored, so every hop is "
-                               "played forward in time (authored turn at the end)", checks=chk)
-            return plan, info
+    for anchor in (range(0, 90) if xs and has_hops(frames) else []):         # the loop may start anywhere in a hop: look for the first state that recurs
+        fa, ka = frames[anchor:], keys[anchor:]
+        if len(fa) < 2 * MIN_CYCLE:
+            break
+        for cut in turnaround_cuts(fa, ka):
+            plan = turnaround_plan(fa, ka, cut, mirror)
+            chk = check_cycle(plan["frames"], world, family, baseline)
+            if baseline >= 0.5 and chk.get("liquid_ok", True):      # the recording itself is mostly inside "solid" tiles: the check says nothing
+                chk = {**chk, "solid_overlap_ok": True, "solid_overlap_note": f"not informative: the recording overlaps solid tiles in {baseline:.0%} of its frames"}
+            if chk.get("solid_overlap_ok", True) and chk.get("liquid_ok", True):
+                info.update(rule="turnaround", cycle_frames=len(plan["frames"]), starts_at_recorded_frame=anchor,
+                            reason=f"the path does not repeat: its recorded frames {anchor} to {anchor + cut} play forward and again mirrored, "
+                                   "so every hop is played forward in time (authored turn at the end)", checks=chk)
+                return plan, info
+            info.setdefault("turnaround_rejected", []).append({"anchor": anchor, "cut": cut, **chk})
+            break                                                           # the longest cut of this anchor failed: try the next anchor
+        if info.get("turnaround_rejected") and len(info["turnaround_rejected"]) >= 6:
+            break
     if xs and family not in ("hopper",):
         plan = pingpong_plan(frames, keys, mirror)
         chk = check_cycle(plan["frames"], world, family, baseline)
