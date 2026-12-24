@@ -175,3 +175,14 @@ def test_clean_window_finds_the_stretch_outside_terrain():
         assert m.clean_window(Terrain(), frames[:100]) is None
     finally:
         m.overlap_rate = real
+
+
+def test_object_list_for_prefers_the_list_that_fits_the_decoded_map():
+    from spritemine import enemy_loops as el
+    tiles = [[0] * 64 for _ in range(4)]
+    far = {"prg_offset": 1, "objects": [{"name": "OBJ_GOOMBA", "x": 70, "y": 1}, {"name": "OBJ_ENDLEVELCARD", "x": 104, "y": 1}]}
+    own = {"prg_offset": 2, "objects": [{"name": "OBJ_ENDLEVELCARD", "x": 56, "y": 1}]}
+    assert el.object_list_for({"tiles": tiles, "object_lists": [far, own]}) is own
+    assert el.object_list_for({"tiles": tiles, "object_lists": [own, far]}) is own
+    assert el.object_list_for({"tiles": tiles, "object_lists": [far]}) is far
+    assert el.object_list_for({"tiles": tiles, "object_lists": []}) is None
