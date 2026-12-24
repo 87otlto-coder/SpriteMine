@@ -52,6 +52,8 @@ PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 SUN_COLUMN = 5 * 256 + 180     # where the Angry Sun is started (see life); left unchanged in levels too narrow for it
 AUTHORED_MARIO = True     # False: Mario parked at the camera's left edge, as before PR 95
+BOO_MARIO_UP = 96         # composed rooms only: Mario's authored height for recording a Boo, above the floor (a Boo follows Mario's height)
+MARIO_Y_OVERRIDE: int | None = None   # set around one recording; None: the usual height
 SWEEP_SPAN = 320          # frames of Mario's authored path, out and back; divides the 640-frame loop twice
 
 
@@ -134,7 +136,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
     frames: list = []
     natural = False
     for tick in range(4000):
-        row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if AUTHORED_MARIO else cx + 8, mario_flip=sweep_mario_flip(tick), mario_y=cy + 200 if vertical else 384)
+        row = SimpleNamespace(camera_x=cx, camera_y=cy, mario_x=sweep_mario_x(tick, cx) if AUTHORED_MARIO else cx + 8, mario_flip=sweep_mario_flip(tick), mario_y=MARIO_Y_OVERRIDE if MARIO_Y_OVERRIDE is not None else cy + 200 if vertical else 384)
         if mario_at is not None:
             row.mario_x = ex + 8 if state["slot"] is not None and mario_at(len(frames)) else ex + (128 if ex < 128 else -128)
         state["snap"] = None
@@ -410,12 +412,16 @@ def terrain_layer(checker, worker, level: dict, level_name: str, seed: bytes, ma
 
 def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None, output: Path, report: Path, files: dict,
         rgb_profile: Path, step: int, level_name: str = w11.LEVEL, stack: int = 0, loops: Path | None = None,
-        mode: str = 'source') -> dict:
+        mode: str = 'source', dump_frames: Path | None = None) -> dict:
+    # dump_frames: write each entry's closed loop (the frames after its loop setting is applied) to this file and stop, without
+    # drawing the panorama. The composed rooms (enemy_loops_run) read it. Nothing is created under output or report.
     if mode not in ('source', 'creative') or step < 1:
         raise ValueError('Invalid panorama mode or export step')
     for target in (output, report):
-        if target.exists():
+        if target.exists() and not dump_frames:
             raise FileExistsError(f"Refusing to overwrite: {target}")
+    if dump_frames and dump_frames.exists():
+        raise FileExistsError(f"Refusing to overwrite: {dump_frames}")
     scratch = Path(tempfile.mkdtemp(prefix="enemies-"))
     try:
         checker = native_check.Checker(rom_path, scratch, files, Path(sys.executable), rgb_profile)
@@ -442,7 +448,13 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                     inst["entry"] = n
                     lives.append(inst)
                 continue
-            inst = life_any_camera(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
+            global MARIO_Y_OVERRIDE
+            if dump_frames and entry["id"] == labels.get("OBJ_BOO") and height <= 240:
+                MARIO_Y_OVERRIDE = 384 - BOO_MARIO_UP
+            try:
+                inst = life_any_camera(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
+            finally:
+                MARIO_Y_OVERRIDE = None
             if (not inst or drawn_frames(inst) == 0) and is_cfire(entry) and level_name != w11.LEVEL:
                 inst = cfire_life(make_game, entry, width, labels, height) or inst
             if inst:
@@ -631,6 +643,19 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             total, seams = lc.loop_length(lengths, int((loops and lc.load(loops).get("loop_frames")) or 0))
             if seams:
                 print(f"note: {len(seams)} loop(s) do not divide the {total}-frame loop and restart with a seam")
+        if dump_frames:
+            import gzip
+            import pickle
+            rows = [{"entry": i["entry"], "id": i["id"], "name": entries[i["entry"]]["name"], "spec": i.get("spec"),
+                     "removed_by_game": i["removed_by_game"], "slot": i["slot"], "start": list(i["start"]),
+                     "mario_y": 384 - BOO_MARIO_UP if entries[i["entry"]]["id"] == labels.get("OBJ_BOO") and height <= 240 else None,
+                     "frames": [{k: f[k] for k in ("x", "y", "camera_x", "camera_y", "oam", "banks", "var5") if k in f} for f in i["frames"]]}
+                    for i in lives if i.get("spec") and not i.get("king")]
+            dump_frames.parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(dump_frames, "wb") as fh:
+                pickle.dump({"schema": 1, "level": level_name, "loop_frames": total, "span": span if smooth and mode != "creative" else None,
+                             "entries": rows, "palette": bytes(palette), "tileset": level["tileset"]}, fh)
+            return {"level": level_name, "dumped_entries": len(rows), "loop_frames": total}
         poof_poses = pb.load_poof(library, worker.rom.chr)
         card_id = worker.assembly.constants["OBJ_ENDLEVELCARD"]
         pose_cache = {}
@@ -808,13 +833,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--loops", type=Path, help="Loop settings JSON (as written to the report folder) laid over the measured loops")
     p.add_argument('--mode', choices=('source', 'creative'), default='source', help='Choose source or authored Creative Loop playback')
     p.add_argument("--level", default=w11.LEVEL, help="Level name in the decoded levels folder (default W101L, World 1-1)")
+    p.add_argument("--dump-frames", type=Path, help="Write the closed loop frames of every entry to this new file and stop (no panorama)")
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--reference-dir", type=Path)
     source.add_argument("--fetch-reference", action="store_true")
     a = p.parse_args(argv)
     try:
         files = inventory.read_reference_dir(a.reference_dir) if a.reference_dir else inventory.fetch_reference()
-        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack, a.loops, a.mode)
+        summary = run(a.rom, a.levels, a.library, a.seed_from, a.output, a.report, files, a.rgb_profile, a.every, a.level, a.stack, a.loops, a.mode, a.dump_frames)
     except (OSError, ValueError, RuntimeError, KeyError, StopIteration, cpu6502.CpuError) as exc:
         print(f"asset_enemies: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

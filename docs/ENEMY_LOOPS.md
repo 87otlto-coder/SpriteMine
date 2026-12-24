@@ -39,6 +39,37 @@ The ROM and the library are only read.
 
 ## Not covered
 
-Hoppers (their in-place hops would be decoration, not behaviour), fliers, water enemies, big enemies (their body box is not modelled),
-bosses, moving platforms, slopes and one-way tiles (the terrain model treats them as whole rectangles), objects the enemies create (fire,
+Big enemies (their body box is not modelled), bosses, the airship and four-way cannons the panorama walk never spawns (no recording), slopes and one-way tiles (the terrain model treats them as whole rectangles), objects the enemies create (fire,
 shells), animated terrain (the room's background is the first frame of the terrain picture), and what an enemy does when Mario is near.
+
+## Hoppers, fliers, swimmers, jumpers, platforms (composed families)
+
+Everything that is not a walker or a plant is planned by `spritemine.composed_families` from the game's own recording of the object (its
+routine on the 6502 core, with the authored Mario path of the panoramas). The recordings are written once per level by
+`tools/m5_objects/dump_batch.py` (`asset_enemies.py --dump-frames`, a private gzip pickle of the closed-loop frames) and read by
+`enemy_loops_run.py --frames DIR`. Without `--frames` only walkers and plants are composed, as before.
+
+Families (by object name, `classify`): fixed flier, cannon, chaser, hopper, platform, jumper, swimmer, thrower, other. Boss objects and
+controllers or spawners that draw nothing of their own stay out, each row saying which. One rule per object, tried in this order:
+
+1. **cycle**: the recording closes by itself (`best_window`: the shortest repeat holding for 90 percent of the loop, at least 24 frames;
+   or `wrap_closes`: last frame to first is an ordinary step, or both are out of sight). Decoded.
+2. **stride** (hoppers, swimmers, jumpers and chasers that cross): `find_stride` finds the most common repeat in the recording where
+   the picture, height and vertical speed come back and x has moved one way (a hop, a stroke). That one recorded stride is repeated
+   from one end of the object's region to the other and back, pictures mirrored on the way back unless the recording has the other
+   direction itself. The stride (length, dx, arc) is decoded. The region (hoppers: the platform they land on; jumpers and swimmers:
+   the unbroken run of liquid in their row, from the tile grid; others: the free air their recording covered), the turns, the number
+   of strides per leg (at most 320 px each way, at least 48) and the phase are authored.
+3. **pingpong**: a path that does not repeat (a Boo following the authored Mario, a red Paratroopa) plays forward for at most 360
+   recorded frames and then backward, pictures turned. Authored closure.
+4. Anything else: a still (labelled "does not move in its recording") or nothing, with the reason.
+
+Checks per object (`check_cycle`): solid-tile overlap not above the recording's own overlap by more than 2 points, swimmers and
+jumpers inside liquid (jumpers may leave it only upward and return), hoppers touching ground at each landing. Art drawn behind
+the background (OAM priority bit) is split into a front and a `-behind` layer with the terrain occlusion mask, as for plants.
+
+The scene length is still chosen from the walkers and plants alone (so their loops are unchanged); the other loops are fitted to the
+scene or to a whole multiple of it up to 60 s, and strides adapt their leg length to the scene. Boos are recorded for composed rooms
+with Mario authored 96 px above the floor (the panoramas keep him on the floor, which put Boos inside the floor row); the row says so.
+Not included: objects without a recording (airship and four-way cannons), bosses, and the spawned shots of cannons other than bullet
+bills and Rocky Wrenches.
