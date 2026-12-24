@@ -51,7 +51,7 @@ PERIOD = MAX_LIFE + 2 * POOF_FRAMES + 8
 
 
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
-         height: int = 0, alone: bool = False) -> dict | None:
+         height: int = 0, alone: bool = False, camera_y: int | None = None) -> dict | None:
     # alone: also remove every other object while waiting for this one. The game has five enemy slots and spawns an entry
     # only on the frame its column is looked at, so earlier enemies still alive can keep a later one from ever appearing.
     """Run the game with only this one decoded entry kept alive (every other object slot is cleared as soon as it is
@@ -104,7 +104,7 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
 
     cx = max(0, ex - 300)
     vertical = height > 240          # a vertically scrolling level: the camera goes down to the enemy and then follows it
-    cy = max(0, ey - 300) if vertical else 239
+    cy = max(0, ey - 300) if vertical else 239 if camera_y is None else camera_y
     frames: list = []
     natural = False
     for tick in range(4000):
@@ -150,6 +150,41 @@ def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, s
         return None
     return {"id": entry["id"], "slot": state["slot"], "start": (frames[0]["x"], frames[0]["y"]), "frames": frames,
             "removed_by_game": natural, "entry_index": None, "authored_stomps_at_life_frame": stomped, "loop_closed_by_walking_back": turned is not None}
+
+
+def camera_candidates(entry: dict, vertical: bool) -> list[int]:
+    """Fixed camera heights to try, in order, for an object of a horizontally scrolling level that was never drawn with the usual
+    camera (bottom of the 240-line scroll range, 239): the height that centres the object, then the top. Nothing for a vertical
+    level, whose camera already follows the object."""
+    if vertical:
+        return []
+    centred = max(0, min(239, entry["y"] * 16 + 16 - 120))
+    return [c for c in dict.fromkeys((centred, 0)) if c != 239]
+
+
+def drawn_frames(inst: dict | None) -> int:
+    """Frames of a recording in which the game drew at least one hardware sprite (a Y byte below $EF)."""
+    return sum(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in inst["frames"]) if inst else 0
+
+
+def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
+    """life() as the panoramas have always run it (camera 239, then alone), and only if that recorded no frame with a sprite
+    drawn, the other camera heights of camera_candidates. An entry that was drawn the old way is therefore recorded exactly as
+    before. If no camera shows it, the usual recording is returned (the object exists but is never drawn)."""
+    inst = life(make_game, entry, width, labels, trim, height=height)
+    if not inst and trim:
+        inst = life(make_game, entry, width, labels, True, height=height, alone=True)
+        if inst:
+            inst["alone"] = True
+    if drawn_frames(inst) == 0 and trim:
+        for cam in camera_candidates(entry, height > 240):
+            for alone in (False, True):
+                other = life(make_game, entry, width, labels, True, height=height, alone=alone, camera_y=cam)
+                if drawn_frames(other):
+                    other["alone"] = alone
+                    other["camera_override"] = cam
+                    return other
+    return inst
 
 
 def plant_pages(prg: bytes, table: int) -> list[int]:
@@ -222,11 +257,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
 
         lives = []
         for n, entry in enumerate(entries):
-            inst = life(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
-            if not inst and level_name != w11.LEVEL:      # a second try only for misses, so earlier outputs do not change
-                inst = life(make_game, entry, width, labels, True, height=height, alone=True)
-                if inst:
-                    inst["alone"] = True
+            inst = life_any_camera(make_game, entry, width, labels, level_name != w11.LEVEL, height=height)
             if inst:
                 inst["entry"] = n
                 lives.append(inst)
