@@ -178,6 +178,9 @@ def choose_scene_ms(cycles: list[float], low: int = 120_000, high: int = 300_000
     return best
 
 
+PATROL_CAP_MS = 50_000
+
+
 def choose_scene_policy(cycles: list[float], step: int, low: int = 4_000, long: int = 60_000, limit: float = 0.08) -> tuple[int, float]:
     """Scene length, a multiple of ``step`` (the terrain cycle) between ``low`` and ``long`` ms: the shortest in which every loop
     stays within ``limit`` of its natural speed, else the one with the smallest worst stretch. Returns ``(scene_ms, worst relative
@@ -348,6 +351,10 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         plan = _plan_walker(item, row, renders, keys, terrain, width, periods)
         if plan:
             plans.append(plan)
+    for n_, p_ in enumerate(plans):
+        if p_[0] != "plant" and p_[4] > PATROL_CAP_MS:          # a patrol of over 50 s would force a scene of minutes: sped up (authored)
+            p_[2]["capped_from_ms"] = p_[4]
+            plans[n_] = p_[:4] + (PATROL_CAP_MS,) + p_[5:]
     cycles = [p[4] for p in plans if p[4] > 0]
     terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
     worst, terrain_closes = None, True
@@ -429,9 +436,9 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
                       for n, leg in enumerate(track["legs"])]
             spec["entities"].append({"id": eid, "states": states})
             spec["motion"][eid] = {"times": track["times"], "positions": track["positions"]}
-            row.update(verdict="patrol", cycle_ms=cycle, cycles_in_scene=scene_ms // cycle, speed_change_percent=round((natural / cycle - 1) * 100, 2),
+            row.update(verdict="patrol", cycle_ms=cycle, cycles_in_scene=scene_ms // cycle, speed_change_percent=round((row.get("capped_from_ms", natural) / cycle - 1) * 100, 2),
                        phase=round(phase, 3), turns=len(track["legs"]))
-        row["natural_cycle_ms"] = natural
+        row["natural_cycle_ms"] = row.get("capped_from_ms", natural)
         order += 1
     for row in report:
         row.pop("_y", None), row.pop("_x0", None), row.pop("_standing", None)

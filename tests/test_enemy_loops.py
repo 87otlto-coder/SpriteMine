@@ -252,3 +252,9 @@ def test_seam_test_of_a_scene_that_holds_one_turn():
     assert not el.seam_test(lambda t: ("a", (0, 0), (min(t, 1000), 0)), 1000, 1000)["passed"]       # jumps from 999 to 0
     turn = lambda t: ("l" if t < 500 else "r", (0, 0), (round(100 * (t / 500 if t < 500 else 2 - t / 500)), 0))
     assert el.seam_test(turn, 1000, 1000)["passed"]                                              # a turn is not a jump
+
+
+def test_a_patrol_over_the_cap_is_sped_up_not_the_scene_stretched():
+    assert el.PATROL_CAP_MS == 50_000
+    scene, worst = el.choose_scene_policy([18_400, el.PATROL_CAP_MS], 532)
+    assert scene <= 60_000 and worst <= 0.08
