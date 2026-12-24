@@ -207,6 +207,50 @@ def pingpong_plan(frames: list, keys: list, mirror: Callable) -> dict:
     return {"kind": "cycle", "frames": fwd + back, "pingpong": True}
 
 
+def has_hops(frames: list, amplitude: int = 4, minimum: int = 2) -> bool:
+    """The height goes up and comes down at least ``minimum`` times by ``amplitude`` px or more: something under gravity (a hopper, a
+    Fire Snake). Played backwards, such a path lands on the wrong end, so it is never reversed."""
+    ys = [f["y"] for f in frames if f["x"] < 0xFF00]
+    turns, last, ref = 0, 0, ys[0] if ys else 0
+    for y in ys:
+        if last >= 0 and y <= ref - amplitude:
+            turns += last >= 0 and ref != y and last == 1
+            last, ref = -1, y
+        elif last <= 0 and y >= ref + amplitude:
+            last, ref = 1, y
+            turns += 1
+        elif (last == -1 and y < ref) or (last == 1 and y > ref):
+            ref = y
+    return turns >= minimum
+
+
+def turnaround_cut(frames: list, keys: list, min_len: int = MIN_CYCLE, max_len: int = PING_FRAMES):
+    """The longest ``c`` with frame ``c`` in the state of frame 0 (same picture, height within a pixel, same vertical direction),
+    so the recording's first ``c`` frames can be followed by a mirrored copy of themselves that moves the other way."""
+    n = len(frames)
+    best = None
+    for c in range(min_len, min(max_len, n - 2) + 1):
+        if keys[c] != keys[0] or frames[c]["x"] >= 0xFF00 or abs(frames[c]["y"] - frames[0]["y"]) > 1:
+            continue
+        if (frames[c + 1]["y"] - frames[c]["y"]) * (frames[1]["y"] - frames[0]["y"]) < 0:
+            continue
+        best = c
+    return best
+
+
+def turnaround_plan(frames: list, keys: list, cut: int, mirror: Callable) -> dict:
+    """Forward for ``cut`` frames, then the same ``cut`` frames again in the same time order, mirrored in x about the end point: the
+    object turns round and keeps hopping, instead of running its hops backwards."""
+    fwd = [dict(frames[t], key=keys[t]) for t in range(cut)]
+    x0, xc = frames[0]["x"], frames[cut]["x"]
+    back = []
+    for t in range(cut):
+        f = mirror_frame(dict(frames[t], key=keys[t]), mirror)
+        f["x"] = xc - (frames[t]["x"] - x0)
+        back.append(f)
+    return {"kind": "cycle", "frames": fwd + back, "pingpong": True, "turnaround": True}
+
+
 def picture_key_safe(image, offset) -> str:
     from .enemy_loops import picture_key
     return picture_key(image, tuple(offset))
@@ -400,6 +444,23 @@ def check_cycle(frames: list, world: dict, family: str, baseline: float) -> dict
     return out
 
 
+CLEAN_MIN = 120           # authored: a stretch of a recording kept for being out of the terrain must be at least this many frames
+
+
+def clean_window(terrain, frames: list, min_len: int = CLEAN_MIN):
+    """``(a, b)``: the longest run of frames whose body box touches no solid tile, or ``None`` when no run is ``min_len`` long."""
+    best, start = None, None
+    for i, f in enumerate(list(frames) + [None]):
+        hit = f is None or (f["x"] < 0xFF00 and overlap_rate(terrain, [f]) > 0)
+        if hit:
+            if start is not None and i - start >= min_len and (best is None or i - start > best[1] - best[0]):
+                best = (start, i)
+            start = None
+        elif start is None:
+            start = i
+    return best
+
+
 def plan_object(item: dict, frames: list, keys: list, family: str, world: dict, mirror: Callable, normal: Callable | None = None) -> tuple[dict | None, dict]:
     """The plan of one object and a report row fragment. ``frames``: ``[{"x", "y", "image", "offset"}]`` of the loop."""
     info: dict = {"family": family}
@@ -449,8 +510,24 @@ def plan_object(item: dict, frames: list, keys: list, family: str, world: dict, 
         else:
             info["stride_rejected"] = "no region found for its family here"
     # a path that never repeats: forward then backward, inside the area it covered
+    if terrain is not None and baseline >= 0.2 and family in ("chaser", "fixed flier") and not has_hops(frames):
+        win = clean_window(terrain, frames)           # a flier that goes through the wall in its recording (the game lets a Boo)
+        if win is None:
+            return None, {**info, "reason": "stays in solid terrain in its recording: left out"}
+        frames, keys = frames[win[0]:win[1]], keys[win[0]:win[1]]
+        info.update(trimmed_to_frames=[win[0], win[1]], baseline_overlap=round(baseline, 3))
+        baseline = overlap_rate(terrain, frames)
     xs = [f["x"] for f in frames if f["x"] < 0xFF00]
-    if xs and family not in ("hopper",):
+    cut = turnaround_cut(frames, keys) if xs and has_hops(frames) else None
+    if cut:
+        plan = turnaround_plan(frames, keys, cut, mirror)
+        chk = check_cycle(plan["frames"], world, family, baseline)
+        if chk.get("solid_overlap_ok", True) and chk.get("liquid_ok", True):
+            info.update(rule="turnaround", cycle_frames=len(plan["frames"]),
+                        reason=f"the path does not repeat: its first {cut} recorded frames play forward and again mirrored, so every hop is "
+                               "played forward in time (authored turn at the end)", checks=chk)
+            return plan, info
+    if xs and family not in ("hopper",) and not has_hops(frames):
         plan = pingpong_plan(frames, keys, mirror)
         chk = check_cycle(plan["frames"], world, family, baseline)
         if chk.get("solid_overlap_ok", True) and chk.get("liquid_ok", True):
