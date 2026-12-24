@@ -510,7 +510,7 @@ def plan_object(item: dict, frames: list, keys: list, family: str, world: dict, 
         else:
             info["stride_rejected"] = "no region found for its family here"
     # a path that never repeats: forward then backward, inside the area it covered
-    if terrain is not None and baseline >= 0.2 and family in ("chaser", "fixed flier") and not has_hops(frames):
+    if terrain is not None and baseline >= 0.2 and family in ("chaser", "fixed flier"):
         win = clean_window(terrain, frames)           # a flier that goes through the wall in its recording (the game lets a Boo)
         if win is None:
             return None, {**info, "reason": "stays in solid terrain in its recording: left out"}
@@ -527,7 +527,7 @@ def plan_object(item: dict, frames: list, keys: list, family: str, world: dict, 
                         reason=f"the path does not repeat: its first {cut} recorded frames play forward and again mirrored, so every hop is "
                                "played forward in time (authored turn at the end)", checks=chk)
             return plan, info
-    if xs and family not in ("hopper",) and not has_hops(frames):
+    if xs and family not in ("hopper",):
         plan = pingpong_plan(frames, keys, mirror)
         chk = check_cycle(plan["frames"], world, family, baseline)
         if chk.get("solid_overlap_ok", True) and chk.get("liquid_ok", True):

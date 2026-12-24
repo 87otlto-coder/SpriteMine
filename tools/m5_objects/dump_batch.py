@@ -25,6 +25,7 @@ def main(argv=None) -> int:
     p.add_argument("--reference-dir", type=Path, required=True)
     p.add_argument("--jobs", type=int, default=5)
     p.add_argument("--only", nargs="*", default=[])
+    p.add_argument("--no-follow-shots", action="store_true", help="cannons: keep the camera at the generator (repeating shots for composed rooms)")
     a = p.parse_args(argv)
     if a.output.exists():
         raise FileExistsError(f"Refusing to overwrite: {a.output}")
@@ -40,7 +41,7 @@ def main(argv=None) -> int:
         t = time.time()
         cmd = [sys.executable, str(HERE / "asset_enemies.py"), str(a.rom), str(a.levels), str(a.library), "unused", "unused",
                "--level", name, "--every", "4", "--rgb-profile", str(a.rgb_profile), "--reference-dir", str(a.reference_dir),
-               "--dump-frames", str(a.output / f"{name}.pkl.gz")]
+               "--dump-frames", str(a.output / f"{name}.pkl.gz")] + (["--no-follow-shots"] if a.no_follow_shots else [])
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
             err = "" if r.returncode == 0 else (r.stderr.strip().splitlines() or ["failed"])[-1][:200]

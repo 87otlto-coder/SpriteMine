@@ -372,7 +372,7 @@ def _lift_camera(make_game, entry, width, labels, trim, height, inst):
     """An object that dives (a Thwomp drop, a flying Paratroopa) is cut at the bottom of the playfield when the fixed camera sits too
     high for it: record it again with the camera moved down until its lowest sprite is at line 160 (at most 239). Authored camera;
     walkers and plants are not touched."""
-    if not inst or not trim or height > 240 or _steady(entry) or bottom_risk(inst) <= 0xB0:
+    if not inst or not trim or height > 240 or _steady(entry) or "PODOBOO" in (entry.get("name") or "") or bottom_risk(inst) <= 0xB0:
         return inst
     cam = inst["frames"][0].get("camera_y", 239)
     new = min(239, cam + bottom_risk(inst) - 160)
