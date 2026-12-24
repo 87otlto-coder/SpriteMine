@@ -208,7 +208,7 @@ def compose_one(args) -> dict:
         (out / "reports" / f"{name}.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
         row.update(status="composed" if spec["entities"] else "nothing composable", **report["summary"])
         row["skipped_reasons"] = dict(_count(r["reason"] for r in report["entries"] if r.get("verdict") in ("skipped", "standing")))
-    except (OSError, ValueError, RuntimeError, KeyError, StopIteration, IndexError, cpu6502.CpuError) as exc:
+    except (OSError, ValueError, RuntimeError, KeyError, StopIteration, IndexError, ZeroDivisionError, cpu6502.CpuError) as exc:
         row.update(status="error", error=f"{type(exc).__name__}: {exc}")
     return row
 

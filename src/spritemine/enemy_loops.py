@@ -395,7 +395,7 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         best = None
         for k in range(1, max(1, 60_000 // unit) + 1):
             trial = unit * k
-            w = max([abs(nat / divisors_near(trial, nat, 0.99) - 1) for nat in fixed_new] + [_stride_fit(p, trial)[0] for p in strides] + [0.0])
+            w = max([_fit_cost(trial, nat) for nat in fixed_new] + [_stride_fit(p, trial)[0] for p in strides] + [0.0])
             if best is None or w < best[0] - 1e-9:
                 best = (w, trial)
             if w <= 0.08 and trial >= 4_000:
@@ -493,6 +493,12 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
 MIN_LEG_PX = 48
 
 
+def _fit_cost(scene_ms: int, natural: float) -> float:
+    """Relative speed change of a loop of ``natural`` ms when it must divide ``scene_ms`` (9 when no whole divisor is near)."""
+    d = divisors_near(scene_ms, natural, 0.99)
+    return abs(d / natural - 1) if scene_ms % d == 0 else 9.0
+
+
 def _stride_fit(plan_, scene_ms: int):
     """``(stretch, n, natural_ms)``: how many strides each leg has so the out-and-back cycle divides the scene with the least
     speed change (at least ``MIN_LEG_PX`` px each way where the region allows)."""
@@ -502,7 +508,7 @@ def _stride_fit(plan_, scene_ms: int):
     best = None
     for n in range(nmin, nmax + 1):
         natural = ms(2 * n * plan["length"])
-        stretch_ = abs(natural / divisors_near(scene_ms, natural, 0.99) - 1)
+        stretch_ = _fit_cost(scene_ms, natural)
         if best is None or stretch_ < best[0] - 1e-9:
             best = (stretch_, n, natural)
     return best
