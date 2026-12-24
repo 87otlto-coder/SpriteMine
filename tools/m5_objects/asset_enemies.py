@@ -69,6 +69,13 @@ def sweep_mario_flip(tick: int) -> int:
     return 0x40 if (tick % SWEEP_SPAN) < SWEEP_SPAN // 2 else 0x00
 
 
+def _steady(entry: dict) -> bool:
+    """Walkers and plants keep the camera they were recorded with, so their recordings do not change."""
+    from spritemine import enemy_loops as el
+    name = entry.get("name")
+    return bool(name) and (el.is_walker(name) or el.is_plant(name))
+
+
 def life(make_game, entry: dict, width: int, labels: dict, trim: bool = False, stomp_at: tuple | None = None,
          height: int = 0, alone: bool = False, camera_y: int | None = None, mario_at=None) -> dict | None:
     # mario_at: staged recording (staging.json). A function of the life frame (frames recorded so far) that says whether Mario stands
@@ -337,6 +344,38 @@ def screen_top_risk(inst: dict, margin: int = 48) -> bool:
 
 
 def life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
+    inst = _life_any_camera(make_game, entry, width, labels, trim, height)
+    return _lift_camera(make_game, entry, width, labels, trim, height, inst)
+
+
+def bottom_risk(inst: dict | None, limit: int = 0xB0) -> int:
+    """The lowest hardware sprite top (Y byte) of a recording that is drawn, or 0: below ``limit`` (176) a 16-line sprite reaches the
+    status bar at line 192, and the game hides the lower sprites of an object there."""
+    ys = [f["oam"][4 * k] for f in (inst["frames"] if inst else []) for k in range(64) if f["oam"][4 * k] < 0xEF]
+    return max(ys, default=0)
+
+
+def _lift_camera(make_game, entry, width, labels, trim, height, inst):
+    """An object that dives (a Thwomp drop, a flying Paratroopa) is cut at the bottom of the playfield when the fixed camera sits too
+    high for it: record it again with the camera moved down until its lowest sprite is at line 160 (at most 239). Authored camera;
+    walkers and plants are not touched."""
+    if not inst or not trim or height > 240 or _steady(entry) or bottom_risk(inst) <= 0xB0:
+        return inst
+    cam = inst["frames"][0].get("camera_y", 239)
+    new = min(239, cam + bottom_risk(inst) - 160)
+    if new <= cam:
+        return inst
+    for alone in (bool(inst.get("alone")), not inst.get("alone")):
+        other = life(make_game, entry, width, labels, True, height=height, alone=alone, camera_y=new)
+        if other and drawn_frames(other) >= 0.9 * drawn_frames(inst) and bottom_risk(other) < bottom_risk(inst) and not screen_top_risk(other, 8):
+            other["alone"] = alone
+            other["camera_override"] = new
+            other["lifted_from_camera"] = cam
+            return other
+    return inst
+
+
+def _life_any_camera(make_game, entry: dict, width: int, labels: dict, trim: bool = True, height: int = 0) -> dict | None:
     """life() as the panoramas have always run it (camera 239, then alone), and only if that recorded no frame with a sprite
     drawn, the other camera heights of camera_candidates. An entry that was drawn the old way is therefore recorded exactly as
     before. If no camera shows it, the usual recording is returned (the object exists but is never drawn)."""
