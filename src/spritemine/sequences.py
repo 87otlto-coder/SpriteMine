@@ -26,6 +26,7 @@ from collections import Counter
 from pathlib import Path
 
 SCHEMA = 1
+MAX_STEPS = 240            # steps kept per exported sequence (it was 24, which cut 15 player cycles mid-cycle)
 PF_LAG = 1                 # Player_Frame is logged one frame before the pose it names is drawn (checked on the capture)
 S, B, X = {"small"}, {"big", "fire", "hammer"}, {"raccoon", "frog", "tanooki"}
 NS = B | X
@@ -134,9 +135,17 @@ def segment_actions(sets: list[frozenset]) -> list[tuple[int, int, frozenset]]:
     return out
 
 
-def _orient_split(ranges, orients):
+# Actions the game turns round inside on purpose: the tail attack flips Mario's facing twice (Player_TailAttackAnim, at counters $0B and $03),
+# so splitting its 18 frames at each facing change cuts one attack into three pieces.
+KEEP_WHOLE = {"tail-attack"}
+
+
+def _orient_split(ranges, orients, whole=()):
     out = []
     for a, b in ranges:
+        if (a, b) in whole:
+            out.append((a, b))
+            continue
         start = a
         for k in range(a + 1, b):
             if orients[k] != orients[k - 1]:
@@ -182,7 +191,8 @@ def split_animation(record: dict, anim: dict, log: dict[int, int] | None, water:
         sets = [frozenset(value_actions(v, suit or "", water)) or frozenset({f"?0x{v:02X}" if v is not None else "?"}) for v in pf]
         sets = [frozenset("stand" if (a == "walk" and moving[k] is False) else a for a in st) for k, st in enumerate(sets)]
         triples = segment_actions(sets)
-        ranges = _orient_split([(a, b) for a, b, _ in triples], orient)
+        whole = {(a, b) for a, b, r in triples if r and set(r) <= KEEP_WHOLE}
+        ranges = _orient_split([(a, b) for a, b, _ in triples], orient, whole)
         shared = {(a, b): r for a, b, r in triples}
     else:
         ranges = _orient_split(segment(keys, 1), orient)
@@ -242,7 +252,7 @@ def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None,
                     "candidate_actions": [a for a in seg["shared_actions"] if not a.startswith("?")],
                     "poses": list(dict.fromkeys(s["pose"] for s in seg["steps"])),
                     "typical_hold_frames": {str(p): int(statistics.median(h)) for p, h in holds.items()},
-                    "steps": seg["steps"][:24], "occurrences": len(items), "runs": sorted({it[0]["run"] for it in items}),
+                    "steps": seg["steps"][:MAX_STEPS], "occurrences": len(items), "runs": sorted({it[0]["run"] for it in items}),
                     "exemplar": {"run": seg["run"], "first_frame": seg["first_frame"], "frames": seg["frames"]}})
     out.sort(key=lambda s: (-(s["kind"] == "cycle"), -s["occurrences"], -len(s["steps"])))
     for i, s in enumerate(out):
