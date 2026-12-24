@@ -57,6 +57,12 @@ Not done / cannot close:
 - Rocky Wrench (W8AirshipL) and Boom Boom hops (W6F2_AltL) have no exact period in the recording; they keep the best cut. Objects that react to Mario or to the game's random numbers (Boo, Lakitu, Para-Koopa hops) likewise.
 - Four-way cannon rotation and its cannonballs, the King cinematic of KNG1L to KNG7L: not started (see the pass report for the size estimate).
 
+## Pass 4: sprite bank of the airship tileset
+
+Proven: prg008 writes PatTable_BankSel+3 = 60 only when Level_TilesetIdx is 10, and that index is Level_Tileset - 1 (Giant World, tileset 11 here). The harness (asset_rebuild.py) used 60 for tileset 10, the airship. A MesenCE capture of W8BSL with its real object list shows bank 4 there. Effect: sprites whose tiles live in that bank were drawn from the wrong CHR page in every airship and tank level (the Bob-omb explosion stars looked like red blocks with pink bars) and Giant World levels were drawn with bank 4 instead of 60. Fixed; the 31 tileset-10 and 12 tileset-11 panoramas and three composed rooms were rebuilt.
+
+Not checked: other sprite bank bytes (PatTable_BankSel+4 and up) are set by each object's own routine and were not changed.
+
 ## Pass 4: throne rooms
 
 Decoded: the object list of KNG1L to KNG7L is one OBJ_TOADANDKING that only starts the scene. The king, Toad and the pose changes are drawn by Cinematic_ToadAndKing (PRG024), which the harness never called. It is now run with World_Num of the room and Cine_ToadKing set; the 13 sprites repeat a 192-frame pose cycle (measured), so the panorama loops on it. Checked against a MesenCE capture of KNG1L: same sprite rows (camera is the bottom 192 lines of the 432-line room).
