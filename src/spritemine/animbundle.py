@@ -173,6 +173,9 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
         if any(p >= len(images) or images[p] is None for p, _ in steps):
             raise BundleError(f"sequence {index} of {row['id']} uses a pose that is not on the sheet")
         frames, _ = sprite_capture.animation_frames(images, steps, anchor_edge)
+        if seq.get("_mirror"):
+            from PIL import ImageOps
+            frames = [ImageOps.mirror(f) for f in frames]
         width, height = frames[0].size
         folder = out / f"{slug(row['id'])}.seq{index}"
         if folder.exists() and any(folder.iterdir()):
@@ -200,8 +203,11 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
                 "run": seq.get("run"), "slot": seq.get("slot"), "first_frame": seq.get("first_frame"),
                 "library_catalog_sha256": _sha256(cat_path.read_bytes()),
             },
-            "label": "captured",
-            "note": ("One captured pose, drawn once; the game showed this object with no other pose in a stretch of play, so "
+            "label": "composed" if seq.get("_mirror") else "captured",
+            "note": ("Composed, not captured: the same steps as the captured opposite facing with every picture mirrored, because the "
+                     "game makes the other facing only by flipping the player (Player_FlipBits). Anchor is the "
+                     f"{anchor_edge}-centre of the frame." if seq.get("_mirror") else
+                     "One captured pose, drawn once; the game showed this object with no other pose in a stretch of play, so "
                      "there is no animation. Cut from the sprite sheet in its usual colours. Anchor is the "
                      f"{anchor_edge}-centre of the frame." if seq.get("_split", {}).get("kind") == "still" else
                      "Captured stretch of play from one object slot; it may start or end mid-cycle and is not the game's "
