@@ -308,4 +308,27 @@ def as_stretches(rec: dict) -> list[dict]:
                                "orientation_basis": s.get("orientation_basis"),
                                "player_frames": s["player_frames"], "object_states": s["object_states"],
                                "occurrences": s["occurrences"]}})
+    if rec.get("owner") == "player":
+        out += _mirrored_counterparts(out)
+    return out
+
+
+# Actions whose pictures the game makes for the other facing only by setting Player_FlipBits (it has one set of poses for both
+# facings). When only one facing was captured, the other is the same steps with every picture mirrored, labelled as derived.
+MIRROR_ACTIONS = {"tail-attack", "tail-wag"}
+_OPPOSITE = {"left": "right", "right": "left"}
+
+
+def _mirrored_counterparts(stretches: list[dict]) -> list[dict]:
+    have = {(s["_split"]["action"], s["_split"]["orientation"]) for s in stretches}
+    out = []
+    for s in stretches:
+        sp = s["_split"]
+        opposite = _OPPOSITE.get(sp["orientation"])
+        if sp["action"] in MIRROR_ACTIONS and opposite and (sp["action"], opposite) not in have:
+            have.add((sp["action"], opposite))
+            out.append({**s, "_mirror": True,
+                        "_split": {**sp, "id": sp["id"] + ".mirrored", "title": f"{sp['action']} ({opposite})",
+                                   "orientation": opposite, "orientation_basis": "derived: mirrored from the captured " + sp["orientation"],
+                                   "derived_from": sp["id"], "occurrences": 0}})
     return out

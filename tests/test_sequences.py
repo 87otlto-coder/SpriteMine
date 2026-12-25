@@ -134,3 +134,15 @@ def test_long_cycles_are_not_cut_at_24_steps():
     r = q.build_sequences(rec, {"player_land_small": log_for(steps, [0x3E, 0x3F] * 30)})
     cyc = [s for s in r["sequences"] if s["kind"] == "cycle"][0]
     assert len(cyc["steps"]) == 60
+
+
+def test_missing_facing_of_a_tail_attack_is_derived_by_mirroring():
+    seq = {"kind": "cycle", "action": "tail-attack", "action_basis": "reference-equate", "orientation": "right", "orientation_basis": "Player_FlipBits",
+           "player_frames": ["0x03"], "object_states": [], "occurrences": 4, "poses": [0, 1], "id": "raccoon.01",
+           "steps": [{"pose": 0, "frames": 3}, {"pose": 1, "frames": 4}], "exemplar": {"run": "r", "first_frame": 10, "frames": 7}}
+    out = q.as_stretches({"owner": "player", "name": "raccoon", "sequences": [seq]})
+    assert [s["_split"]["orientation"] for s in out] == ["right", "left"]
+    assert out[1]["_mirror"] and out[1]["steps"] == out[0]["steps"] and out[1]["_split"]["derived_from"] == "raccoon.01"
+    both = q.as_stretches({"owner": "player", "name": "x", "sequences": [seq, {**seq, "id": "x.1", "orientation": "left"}]})
+    assert len(both) == 2 and not any(s.get("_mirror") for s in both)
+    assert len(q.as_stretches({"owner": "object", "name": "x", "sequences": [seq]})) == 1
