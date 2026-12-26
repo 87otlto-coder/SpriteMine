@@ -48,6 +48,22 @@ def is_plant(name: str | None) -> bool:
     return any(w in (name or "") for w in PLANT_WORDS)
 
 
+def object_list_for(level: dict) -> dict | None:
+    """The object list to show against a decoded layout. A layout can be reached from several map nodes with different object lists
+    (the ROM's map tables: W707L is reached by World 7 with its own list and by 18 World 8 nodes with the list of another level). The list
+    whose objects fall inside the decoded map wins (fewest objects beyond the last column, an end card aside); a tie keeps the first."""
+    lists = level.get("object_lists") or []
+    if not lists:
+        return None
+    width = len(level["tiles"][0]) if level.get("tiles") else None
+
+    def beyond(entry_list: dict) -> int:
+        if width is None or level.get("vertical"):
+            return 0
+        return sum(1 for o in entry_list["objects"] if o["x"] >= width and o.get("name") != "OBJ_ENDLEVELCARD")
+    return min(lists, key=beyond)          # min keeps the first of equals
+
+
 def undecoded_spot(entry: dict, tiles: list) -> str | None:
     """Why an object list entry cannot be shown against the decoded map (``None`` when it can): it stands beyond the last decoded column
     (the game loads objects only inside the level's width, so the decode and the object list disagree about this level), or a plant

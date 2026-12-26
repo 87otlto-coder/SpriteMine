@@ -30,6 +30,7 @@ sys.path[:0] = [str(HERE.parent / d) for d in ("m4_levels", "m4_sprites")] + [st
 from PIL import Image  # noqa: E402
 
 from spritemine import animbundle, cpu6502, enemy_loops as el, inventory  # noqa: E402
+el_pick = el.object_list_for
 from spritemine.terrain_motion import Terrain  # noqa: E402
 
 
@@ -137,7 +138,7 @@ def compose_one(args) -> dict:
         if not level["object_lists"]:
             row.update(status="no object list")
             return row
-        entries = level["object_lists"][0]["objects"]
+        entries = el_pick(level)["objects"]
         wanted = [n for n, e in enumerate(entries) if el.is_walker(e["name"]) or el.is_plant(e["name"])]
         dumped: dict = {}
         if frames_dir:
@@ -155,7 +156,7 @@ def compose_one(args) -> dict:
             return row
 
         def make_game():
-            return ar.Rebuild(worker.rom.prg, worker.assembly, level, level["object_lists"][0]["prg_offset"], 0, b"\0" * 8)
+            return ar.Rebuild(worker.rom.prg, worker.assembly, level, el_pick(level)["prg_offset"], 0, b"\0" * 8)
 
         palette = make_game().palette
         render = _render_cache(worker, palette, rgb)

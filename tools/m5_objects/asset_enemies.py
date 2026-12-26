@@ -35,6 +35,7 @@ import creative_panorama as cp  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from spritemine import cpu6502, creative_loop as cl, gif_frames as gf, inventory, level_build as lb, object_spawn, sprite_capture as sp  # noqa: E402
+from spritemine.enemy_loops import object_list_for as el_pick  # noqa: E402
 from spritemine.unified.quality import changed_fraction  # noqa: E402
 
 SPEED = 2                 # frames per camera pixel (half a pixel a frame)
@@ -487,10 +488,10 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         labels = {**worker.assembly.constants, **worker.assembly.labels}
         width = len(level["tiles"][0]) * 16
         height = len(level["tiles"]) * 16 if level["vertical"] else 0
-        entries = level["object_lists"][0]["objects"]
+        entries = el_pick(level)["objects"]
 
         def make_game():
-            return ar.Rebuild(worker.rom.prg, worker.assembly, level, level["object_lists"][0]["prg_offset"], 0, seed)
+            return ar.Rebuild(worker.rom.prg, worker.assembly, level, el_pick(level)["prg_offset"], 0, seed)
 
         lives = []
         for n, entry in enumerate(entries):
