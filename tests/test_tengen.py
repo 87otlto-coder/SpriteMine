@@ -1,0 +1,79 @@
+"""Tengen import regression tests. No ROM or game recordings required."""
+import base64
+import io
+from types import SimpleNamespace
+import wave
+
+import pytest
+
+from spritemine import tengen, workbench_model as wb
+from spritemine.tengen import __main__ as audio
+
+
+def synthetic_rows():
+    for k in tengen.COMMANDS:
+        group, name, note = audio.annotate(k)
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as wav:
+            wav.setparams((1, 2, audio.RATE, 0, "NONE", "NONE"))
+            wav.writeframes(bytes([k, 0]) * 512)
+        raw = stream.getvalue()
+        yield dict(command=f"{k:02X}", name=name, note=note, group=group, samples=512,
+                   loop=4 if group == "Music" else 0, returns=[], digest=audio.sha(raw),
+                   wav=base64.b64encode(raw).decode(), peaks=[k]*216)
+
+
+def test_open_and_reuse_audio_only_library(tmp_path, monkeypatch):
+    digest = tengen.ROM_SHA
+    monkeypatch.setattr(wb, "load_rom", lambda path: SimpleNamespace(metadata=SimpleNamespace(rom_sha256=digest)))
+    monkeypatch.setattr(tengen, "audio_runtime", lambda: tmp_path / "gme.dll")
+    calls = []
+
+    def build(command, *args, **kwargs):
+        calls.append(command)
+        assert "spritemine.tengen" in command and "--mesen" not in command
+        output = command[command.index("--out")+1]
+        audio.publish(audio.Builder(output, rom_sha256=digest), list(synthetic_rows()), 799, "test")
+        return 0
+
+    monkeypatch.setattr(wb, "run_build", build)
+    rom = tmp_path / "renamed.zip"
+    library = wb.open_rom(rom, tmp_path)
+    assert library.game == "tengen" and library.checked == 22
+    assert library.sound_archive == tengen.PLAYER
+    assert "__AUDIO__" not in library.path(tengen.PLAYER).read_text("utf8")
+    assert wb.full_creative_library(library)
+    for key, entry in library.entries.items():
+        ref = library.reference(key, entry["files"][0]["path"])
+        assert ref["game"] == "tengen" and library.resolve(ref).suffix == ".wav"
+    monkeypatch.setattr(tengen, "audio_runtime", lambda: pytest.fail("unexpected rebuild"))
+    assert wb.open_rom(rom, tmp_path).entries == library.entries
+    assert len(calls) == 1
+    library.entries.pop("audio:tengen:04")
+    assert not wb.full_creative_library(library)
+
+
+def test_command_coverage_and_invalid_inputs(tmp_path):
+    from collections import Counter
+    rows = list(synthetic_rows())
+    assert Counter(r["group"] for r in rows) == {"Music": 4, "Events": 5, "Effects": 12}
+    assert 8 not in tengen.COMMANDS
+    fake = SimpleNamespace(metadata=SimpleNamespace(rom_sha256="other"))
+    with pytest.raises(ValueError, match="Unsupported"):
+        audio.adapter(fake, 4)
+    with pytest.raises(ValueError, match="Incomplete"):
+        audio.publish(audio.Builder(tmp_path, rom_sha256=tengen.ROM_SHA), rows[:-1], 799, "test")
+
+
+def test_missing_dll(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPRITEMINE_TENGEN_GME", str(tmp_path / "missing.dll"))
+    with pytest.raises(ValueError, match="SPRITEMINE_TENGEN_GME"):
+        tengen.audio_runtime()
+
+
+def test_invalid_clock():
+    from array import array
+    fake = SimpleNamespace(metadata=SimpleNamespace(rom_sha256=tengen.ROM_SHA), prg=bytes(32768))
+    silent = SimpleNamespace(render=lambda *args, **kwargs: array("h", [0]) * 2048)
+    with pytest.raises(ValueError, match="clock"):
+        audio.clock(fake, silent)
