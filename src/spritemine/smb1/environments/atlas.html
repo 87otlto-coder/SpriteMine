@@ -1,0 +1,105 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Environment atlas · Super Mario Bros. | SpriteMine</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0f151b;color:#edf5fa;font:15px/1.5 "Segoe UI",sans-serif;color-scheme:dark}
+header,main,nav,footer{width:min(94%,1540px);margin:auto}header{padding:36px 0 22px}small,.meta,footer,.tag{font:13px/1.6 Consolas,monospace;color:#a2b7c5}
+small,.tag{letter-spacing:1.6px;text-transform:uppercase;color:#86e6c2;font-weight:bold}
+h1,h2,p{margin:0}h1{font-size:clamp(30px,4vw,56px);letter-spacing:-.04em}p,details{color:#b4c7d4}summary{cursor:pointer;color:#86e6c2}details{max-width:900px;margin-top:12px}
+.bar{background:#0f151bf7;position:sticky;top:0;z-index:2;border-block:1px solid #30404c}
+nav,.flex,.head,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}nav,.head{justify-content:space-between}nav{padding:12px 0}
+button,select,a{cursor:pointer;background:#1b2832;color:inherit;font:600 14px "Segoe UI",sans-serif;padding:9px 13px;border:1px solid #364854;border-radius:7px;text-decoration:none}
+button:hover,a:hover,select:hover{border-color:#86e6c2;color:#86e6c2}button[aria-pressed=true]{background:#86e6c2;color:#102620}
+h2{font-size:25px;margin:28px 0 12px}.head{padding:13px 16px}strong{font-size:18px}.tag{font-size:11px}.Bonus{color:#ffd180}.Link{color:#a8c3ff}
+article{background:#19242d;border:1px solid #30414c;border-radius:12px;overflow:hidden;margin-bottom:16px}
+.preview{display:block;width:100%;padding:0;border:0;border-radius:0;background:#101a21;cursor:zoom-in}
+.preview img,#strip,#mini{display:block;margin:auto;image-rendering:pixelated}.preview img{width:100%}
+.preview:hover{box-shadow:inset 0 0 0 2px #86e6c2}footer{padding:20px 0 40px;overflow-wrap:anywhere}
+dialog{width:98vw;max-width:none;max-height:96dvh;background:#151f28;border:1px solid #455765;border-radius:14px;color:inherit;padding:16px}
+dialog::backdrop{background:#04090dee}body:has(dialog[open]){overflow:hidden}
+#pan{overflow:auto;background:#090f13;margin:14px 0;cursor:grab;touch-action:pan-y;max-height:62dvh}
+#pan:active{cursor:grabbing}img{user-select:none;-webkit-user-drag:none}#map{position:relative;cursor:crosshair;touch-action:none;overflow:hidden;margin-bottom:12px}
+#mini{width:100%;height:54px;image-rendering:auto}#window{position:absolute;inset:0 auto 0 0;border:2px solid #fff;box-shadow:0 0 0 4000px #00111e88;pointer-events:none}
+#worlds{flex-wrap:nowrap;overflow:auto}#worlds button{white-space:nowrap}
+@media(max-width:650px){.flex{gap:5px}button,select,a{padding:8px 9px}.head{padding:10px}.meta{font-size:11px}dialog{padding:9px}#worlds{width:100%}}
+</style>
+<header><small>SpriteMine &nbsp; / &nbsp; Super Mario Bros. &nbsp; / &nbsp; NES</small>
+<h1>Environment atlas</h1>
+<p>8 worlds &nbsp; · &nbsp; 32 levels &nbsp; · &nbsp; 19 bonus visits &nbsp; · &nbsp; 9 connections</p>
+<details><summary>How to read these maps</summary>
+Select a panorama to zoom, drag or save it at native resolution. In the viewer, use the overview to jump along the map, arrow keys to pan and Esc to close.
+<br><br>These are static background tiles from the ROM’s area renderer. The top 32 pixels, including the HUD, are omitted. Enemies, lifts, moving platforms, flags and other sprites are separate layers. Coins and blocks use one palette phase. Gaps can therefore look impassable.
+<br><br>Shared rooms appear at each destination in the route table. Coin rooms include the full drain pipe. Surface exits start at the return page. Extended scenery beyond the last object shows the end of the captured strip. The Warp Zones in 1-2 and 4-2 appear at the far right. Castles 4-4, 7-4 and 8-4 show each stretch once, without gameplay loops.</details></header>
+<div class="bar"><nav><div class="flex" id="worlds"></div><div class="flex"><select id="filter" aria-label="Area type"><option value="">All areas</option><option value="Level">Main levels</option><option value="Bonus">Bonus areas</option><option value="Link">Connections</option><option value="Warp">Warp Zones</option></select><span class="meta" id="count"></span></div></nav></div>
+<main id="list"></main><footer id="credit"></footer>
+<dialog id="viewer" aria-labelledby="title"><div class="head"><strong id="title"></strong><div class="tools"><button id="prev">Previous</button><button id="next">Next</button><button id="close">Close ×</button></div></div>
+<div class="head"><div class="flex" id="zooms"></div><a id="save">Save PNG ↓</a></div>
+<div id="pan" tabindex="0"><img id="strip" draggable="false" alt=""></div>
+<div id="map"><img id="mini" alt=""><div id="window"></div></div>
+<div class="head"><span class="meta" id="info"></span><span class="meta" id="location"></span></div></dialog>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const $=id=>document.getElementById(id),db=JSON.parse($('data').textContent),dlg=$('viewer'),pan=$('pan'),strip=$('strip'),map=$('map')
+let world=0,shown=[],current,zoom=2
+const src=r=>'data:image/png;base64,'+db.assets[r.key]
+const title=r=>r.stage+'  ·  '+r.label
+const file=r=>'SMB1-'+r.stage+'-'+r.label.replace(/[^a-z0-9]+/gi,'-')+'.png'
+const meta=r=>r.width+' × 208   ·   $'+r.area+'   ·   Page '+r.page
+const buttons=(arr,val)=>arr.map((s,i)=>'<button data-i="'+i+'" aria-pressed="'+(val===i)+'">'+s+'</button>').join('')
+function render(){
+ $('worlds').innerHTML=buttons(['All worlds','1','2','3','4','5','6','7','8'],world)
+ const f=$('filter').value
+ shown=db.rows.filter(r=>(!world||+r.stage[0]===world)&&(!f||r.kind===f||f==='Warp'&&r.label.includes('Warp')))
+ $('count').textContent=shown.length+' views'
+ let last=''
+ $('list').innerHTML=shown.map((r,i)=>{
+ const w=r.stage[0],heading=w!==last?'<h2>World '+w+'</h2>':''
+ last=w
+ return heading+'<article><div class="head"><div class="flex"><span class="tag '+r.kind+'">'+r.kind+'</span><strong>'+title(r)+'</strong></div><div class="flex"><span class="meta">'+meta(r)+'</span><button data-i="'+i+'">Explore ↗</button><a download="'+file(r)+'" href="'+src(r)+'">PNG ↓</a></div></div><button class="preview" data-i="'+i+'"><img loading="lazy" style="max-width:'+Math.min(1600,r.width*2)+'px;aspect-ratio:'+r.width+'/208" alt="Explore '+title(r)+'" src="'+src(r)+'"></button></article>'
+ }).join('')||'<h2>No matching areas in this world</h2><p>Choose All worlds or change the area type.</p>'
+}
+function update(){
+ const w=strip.offsetWidth,ratio=Math.min(1,pan.clientWidth/w)
+ $('window').style.width=100*ratio+'%'
+ $('window').style.left=100*pan.scrollLeft/w+'%'
+ map.hidden=ratio>=1
+ $('location').textContent='x '+Math.round(pan.scrollLeft*current.width/w)+' – '+Math.min(current.width,Math.round((pan.scrollLeft+pan.clientWidth)*current.width/w))+' px'
+}
+function scale(z,reset=false){
+ const centre=(pan.scrollLeft+pan.clientWidth/2)/(strip.offsetWidth||1)
+ zoom=z
+ $('zooms').innerHTML=buttons(['Fit','1×','2×','3×','4×'],z)
+ strip.style.width=z?current.width*z+'px':'100%'
+ strip.style.aspectRatio=current.width+'/208'
+ pan.scrollLeft=reset?0:centre*strip.offsetWidth-pan.clientWidth/2
+ pan.scrollTop=0
+ update()
+}
+function show(i){
+ current=shown[(i+shown.length)%shown.length]
+ $('title').textContent=title(current)
+ $('info').textContent=meta(current)+'   ·   Route offset $'+current.offset.toString(16).toUpperCase()
+ $('save').download=file(current)
+ $('save').href=strip.src=$('mini').src=src(current)
+ if(!dlg.open)dlg.showModal()
+ scale(zoom,true)
+}
+$('worlds').onclick=e=>{if(e.target.dataset.i!==undefined){world=+e.target.dataset.i;refresh()}}
+function refresh(){render();window.scrollTo(0,0)}
+$('filter').onchange=refresh
+$('list').onclick=e=>{const b=e.target.closest('button');if(b)show(+b.dataset.i)}
+$('zooms').onclick=e=>{if(e.target.dataset.i!==undefined)scale(+e.target.dataset.i)}
+$('prev').onclick=()=>show(shown.indexOf(current)-1)
+$('next').onclick=()=>show(shown.indexOf(current)+1)
+$('close').onclick=()=>dlg.close()
+pan.onscroll=update
+window.onresize=()=>{if(dlg.open)update()}
+dlg.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();pan.scrollLeft+=e.key==='ArrowLeft'?-160:160}}
+let start,origin
+pan.onpointerdown=e=>{start=e.clientX;origin=pan.scrollLeft;pan.setPointerCapture(e.pointerId)}
+pan.onpointermove=e=>{if(pan.hasPointerCapture(e.pointerId))pan.scrollLeft=origin+start-e.clientX}
+function jump(e){pan.scrollLeft=(e.clientX-map.getBoundingClientRect().left)/map.clientWidth*strip.offsetWidth-pan.clientWidth/2}
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);jump(e)}
+map.onpointermove=e=>{if(map.hasPointerCapture(e.pointerId))jump(e)}
+$('credit').textContent='34 layouts · Mesen CE · 2C02 · ROM SHA-256 '+db.rom
+render()
+</script></html>

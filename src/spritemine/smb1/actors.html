@@ -1,0 +1,138 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpriteMine / Super Mario Bros. / Characters</title>
+<style>
+:root{color-scheme:dark;--bg:#0f151b;--ink:#eef2ee;--panel:#1a252e;--muted:#a5b6c1;--line:#32404a;--mint:#86e6c2;--gold:#f6cb82}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--ink);font:15px/1.5 'Segoe UI',sans-serif;max-width:1740px;padding:0 3vw 60px}button,input,select,a{font:inherit;color:inherit;accent-color:var(--mint)}button,input,select,.download{border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:8px 12px}button,select,.download{cursor:pointer}button:hover,.download:hover,button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}button:focus-visible{outline:2px solid var(--mint)}a{text-decoration:none}header{padding:36px 0 18px}small,code,.tag,.stats{font:12px/1.5 Consolas,monospace;color:var(--muted)}.brand{font:600 12px Consolas,monospace;letter-spacing:2px;color:var(--mint)}h1{margin:6px 0;font-size:clamp(27px,4vw,48px);letter-spacing:-1px}h2{margin:4px 0 12px;font-size:21px}p{color:var(--muted);margin:6px 0 12px}header p{max-width:880px}strong{color:var(--mint)}.bar,.controls,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bar{position:sticky;top:0;background:var(--bg);padding:12px 0;z-index:2;border-block:1px solid var(--line)}.bar input{min-width:130px;flex:1}.bar label{padding:4px;cursor:pointer}.layout{display:grid;grid-template-columns:206px 1fr;gap:26px;align-items:start}aside{position:sticky;top:80px;max-height:calc(100vh - 90px);overflow-y:auto;padding:18px 10px 16px 0;scrollbar-width:thin}aside button{display:flex;justify-content:space-between;align-items:center;width:100%;border-color:transparent;background:none;text-align:left;padding:5px 9px;font-size:14px}aside .family{font-weight:600;margin:12px 0 3px;background:var(--panel)}aside button[aria-pressed=true]{background:#153932}.stats{margin:19px 0 8px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px}section{padding-top:18px;margin-bottom:8px}.card{padding:0;overflow:hidden;text-align:left;border-radius:11px;min-width:0}.field{background-color:#14232d;background-image:linear-gradient(45deg,#192a35 25%,transparent 25%,transparent 75%,#192a35 75%),linear-gradient(45deg,#192a35 25%,transparent 25%,transparent 75%,#192a35 75%);background-size:24px 24px;background-position:0 0,12px 12px;display:grid;place-items:center;position:relative}canvas{display:block;image-rendering:pixelated;width:100%;max-width:264px}.label{padding:11px 13px 13px}.label b{display:block;font-size:15px;margin:1px 0 4px}.tag{position:absolute;top:8px;left:10px;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--mint);background:#101920dc;border-radius:4px;padding:2px 6px}.warn{color:var(--gold)}details{color:var(--muted);max-width:1000px;margin:10px 0}summary{cursor:pointer;color:var(--mint)}dialog{width:min(850px,96vw);max-height:95vh;padding:22px;border:1px solid #465a68;border-radius:14px;background:#131d25;color:inherit}dialog::backdrop{background:#05080cdb}#large{max-width:625px}dialog .field{border-radius:10px}dialog h2{margin-top:8px}.controls{margin:14px 0}#scrub{min-width:110px;flex:1}pre{max-height:225px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px Consolas;color:var(--muted)}#strip{display:flex;overflow:auto;padding-bottom:8px;gap:5px}#strip button{flex:none;padding:6px;display:grid;place-items:center}#strip canvas{width:auto}#close{float:right}.download{display:inline-block;font-size:14px}#quick{display:none}.card small{font-size:11px}#play{min-width:86px}
+@media(max-width:1000px){aside{top:126px;max-height:calc(100vh - 135px)}.layout{grid-template-columns:175px 1fr;gap:14px}.grid{grid-template-columns:repeat(auto-fill,minmax(176px,1fr))}}
+@media(max-width:760px){aside{display:none}.layout{display:block}#quick{display:block;max-width:175px}.bar{position:static}.grid{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:8px}.label{padding:8px}.label b{font-size:13px}.card small{font-size:10px}dialog{padding:12px}.bar input{flex-basis:100%}}
+</style></head><body>
+<header><div class="brand">SPRITEMINE &nbsp; / &nbsp; NES &nbsp; / &nbsp; CHARACTER ARCHIVE 02</div>
+<h1>Super Mario Bros.</h1><div id="numbers"></div>
+<p>Choose a character or search for an action. Open a card to inspect the timing, step through individual ticks or save a transparent sprite strip.</p>
+<details><summary>Coverage and playback notes</summary>
+<p>All 26 player graphics offsets were observed in rendered poses. This measures table coverage. It does not establish every action, timing, facing or interaction. Enemy states are a working collection. Filter for controller-only clips to hide staged tests.</p>
+<p>Staging can change a suit, spawn, collision tile, timer, world or object state in emulator memory. These are isolated captures in a World 1-1 test scene. Scenery, masks, points and unrelated sprites are excluded. Staged colours and movement can differ from other areas.</p>
+<p>Loops repeat the same local pixels over two observed periods. Sequences are excerpts, replayed here with a short pause. Travel fits captured screen coordinates into the preview, including any camera movement. Poses and loops stay centred. Disable travel to inspect the artwork in place. Transparent ticks are retained during damage.</p>
+<p>Star power, damage and Fire Flower effects change colour or visibility rapidly. Those cards stay paused unless played in the inspector. Some enemy reactions are only visible after the impact. Lakitu's two mismatching return frames are omitted. Bowser's bridge collapse and all enemy-state combinations remain outside verified coverage.</p></details>
+</header>
+<div class="bar"><input id="search" type="search" placeholder="Search characters and actions" aria-label="Search all"><select id="quick" aria-label="Character"></select><select id="kind" aria-label="Playback type"><option value="">All types</option><option>Loop</option><option>Sequence</option><option>Pose</option></select><select id="origin" aria-label="Capture method"><option value="">All captures</option><option>Controller only</option><option>Staged</option></select><button id="play">Pause</button><select id="speed" aria-label="Speed"><option value="1">1× speed</option><option value=".5">½ speed</option><option value=".25">¼ speed</option><option value=".1">⅒ speed</option></select><label><input id="travel" type="checkbox" checked> Travel</label><button id="reset">Reset</button></div>
+<div class="layout"><aside></aside><main><div class="stats" id="results"></div><div id="shelf"></div></main></div>
+<dialog><button id="close">Close</button><div id="family" class="brand"></div><h2 id="title"></h2><div class="field"><canvas id="large" width="320" height="176"></canvas></div>
+<div class="controls"><button id="back" aria-label="Previous tick">−1</button><button id="toggle">Play</button><button id="next" aria-label="Next tick">+1</button><input type="range" id="scrub" min="0" value="0" aria-label="Tick"><code id="counter"></code><select id="rate" aria-label="Inspector speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25">¼×</option><option value=".1">⅒×</option></select><label><input type="checkbox" id="move" checked> Travel</label></div>
+<p id="caption"></p><small>POSE ORDER &nbsp; / &nbsp; TICKS PER STEP</small><div id="strip"></div><div class="row"><a id="save" class="download">PNG strip</a><a id="recipe" class="download">Timing &amp; source JSON</a></div><details><summary>Capture evidence</summary><pre></pre></details>
+</dialog>
+<script>
+const db=/*ARCHIVE*/;
+const $=s=>document.querySelector(s), el=t=>document.createElement(t), C=db.clips, groups=['Mario','Enemies','Projectiles','Cast'], dlg=$('dialog');
+const actors=[...new Set(C.map(c=>c.actor))], fps=60.0988;
+let chosen='All',shown=[],play=!matchMedia('(prefers-reduced-motion: reduce)').matches,time=0,prev=performance.now(),focusClip=null,position=0,moving=false;
+const rapid=c=>['Star power','Fire Flower','Fire damage','Super damage'].includes(c.action),method=c=>c.staged?'Staged':'Controller only';
+for(const c of C){
+ c.img=new Image();c.img.src='data:image/png;base64,'+c.png;
+ c.steps=c.seq.flatMap(([index,t])=>Array(t).fill(index));c.n=c.steps.length;
+ const xs=c.track.map(v=>v[0]),ys=c.track.map(v=>v[1]);
+ c.dx=(Math.max(...xs)+Math.min(...xs))/2;c.dy=(Math.max(...ys)+Math.min(...ys))/2;
+ c.spanX=Math.max(...xs)-Math.min(...xs);c.spanY=Math.max(...ys)-Math.min(...ys);
+}
+function paint(cv,c,t,travel){
+ if(!c.img.naturalWidth)return;
+ const g=cv.getContext('2d'),W=cv.width,H=cv.height,cell=c.steps[t];
+ g.imageSmoothingEnabled=false;g.clearRect(0,0,W,H);
+ const active=travel&&c.kind==='Sequence';
+ const scale=Math.max(1,Math.floor(Math.min(W/(c.w+12),H/(c.h+12),cv.id==='large'?6:3)));
+ const factor=active?Math.min(scale,(W-c.w*scale-12)/(c.spanX||1),(H-c.h*scale-20)/(c.spanY||1)):0;
+ const w=c.w*scale,h=c.h*scale;
+ g.drawImage(c.img,c.w*cell,0,c.w,c.h,Math.round((W-w)/2+(c.track[t][0]-c.dx)*factor),Math.round((H-h)/2+(c.track[t][1]-c.dy)*factor+4),w,h)
+}
+function choose(k){
+ chosen=k;$('#search').value='';$('#quick').value=k;render();window.scrollTo(0,0)
+}
+function nav(k,count,family=false){
+ const b=el('button');b.className=family?'family':'';b.dataset.k=k;b.innerHTML=k+'<small>'+count+'</small>';b.onclick=()=>choose(k);$('aside').append(b);
+ const opt=el('option');opt.value=k;opt.textContent=k+' ('+count+')';$('#quick').append(opt)
+}
+nav('All',C.length,true);
+for(const group of groups){
+ const subset=C.filter(c=>c.group===group);
+ nav(group,subset.length,true);
+ for(const a of new Set(subset.map(c=>c.actor)))nav(a,subset.filter(c=>c.actor===a).length);
+}
+$('#numbers').innerHTML='<strong>'+C.length+' entries</strong> &nbsp; · &nbsp; '+C.filter(c=>c.kind==='Loop').length+' verified loops &nbsp; · &nbsp; 26 / 26 Mario table rows &nbsp; · &nbsp; '+db.checks.toLocaleString('en-US')+' opaque pixel checks';
+function render(){
+ const q=$('#search').value.toLowerCase().trim().split(/\s+/),type=$('#kind').value,source=$('#origin').value;
+ shown=C.filter(c=>(chosen==='All'||[c.actor,c.group].includes(chosen))&&(!type||c.kind===type)&&(!source||method(c)===source)&&q.every(w=>[c.actor,c.group,c.action].join(' ').toLowerCase().includes(w)));
+ for(const b of document.querySelectorAll('aside button'))b.setAttribute('aria-pressed',b.dataset.k===chosen);
+ $('#results').textContent=shown.length+' / '+C.length+' entries   ·   '+shown.filter(c=>c.kind==='Loop').length+' loops   ·   '+(shown.length?'Sequences replay after a short pause.':'Try Reset to clear all filters.');
+ $('#shelf').replaceChildren();
+ for(const actor of new Set(shown.map(c=>c.actor))){
+  const section=el('section'),grid=el('div'),entries=shown.filter(c=>c.actor===actor);
+  section.innerHTML='<h2>'+actor+' <small>  /  '+entries.length+'</small></h2>';grid.className='grid';
+  for(const c of entries){
+   const card=el('button');card.className='card';
+   card.innerHTML='<div class="field"><canvas width="176" height="116"></canvas><span class="tag '+(rapid(c)?'warn':'')+'">'+(rapid(c)?'Flash · paused':c.kind)+'</span></div><div class="label"><b>'+c.action+'</b><small>'+c.n+' ticks · '+method(c)+'</small></div>';
+   c.cv=card.querySelector('canvas');c.drawn=-1;card.onclick=()=>openClip(c);grid.append(card)
+  }
+  section.append(grid);$('#shelf').append(section)
+ }
+}
+function seek(t){
+ const c=focusClip;if(!c)return;
+ position=Math.max(0,Math.min(c.n-1,t));const tick=Math.floor(position);
+ $('#scrub').value=tick;$('#counter').textContent=(tick+1)+' / '+c.n;
+ paint($('#large'),c,tick,$('#move').checked);
+ for(const b of $('#strip').children)b.setAttribute('aria-pressed',tick>=+b.dataset.a&&tick<+b.dataset.b)
+}
+function motion(flag){moving=flag;$('#toggle').textContent=flag?'Pause':'Play'}
+function openClip(c){
+ focusClip=c;$('#family').textContent=c.group.toUpperCase()+' / '+c.actor.toUpperCase();
+ $('#title').textContent=c.action;$('#scrub').max=c.n-1;$('#rate').value=$('#speed').value;$('#move').checked=$('#travel').checked;
+ $('#caption').textContent=(rapid(c)?'Warning · Rapid flashing during playback. ':'')+method(c)+' · '+c.kind+' · '+c.n+' ticks · '+(1000*c.n/fps).toFixed(0)+' ms. '+c.note;
+ $('#strip').replaceChildren();let start=0;
+ for(const [ix,ticks] of c.seq){
+  const b=el('button'),cv=el('canvas'),t=start;cv.width=c.w;cv.height=c.h;cv.style.height=Math.min(52,c.h*2)+'px';
+  const draw=()=>cv.getContext('2d').drawImage(c.img,ix*c.w,0,c.w,c.h,0,0,c.w,c.h);
+  if(c.img.naturalWidth)draw();else c.img.addEventListener('load',draw,{once:true});
+  b.dataset.a=t;b.dataset.b=t+ticks;b.onclick=()=>{motion(false);seek(t)};b.append(cv,document.createTextNode(ticks+'t'));$('#strip').append(b);start+=ticks
+ }
+ const stem=(c.actor+'-'+c.action).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+ $('#save').href=c.img.src;$('#save').download=stem+'.png';
+ const {group,actor,action,src,a,b,kind,note,staged,checks,w,h,seq,track,meta}=c;
+ const details={group,actor,action,src,a,b,kind,note,staged,checks,w,h,seq,track,meta,ticksPerSecond:fps,format:db.format,rom:db.rom,run:db.runs[src]};
+ $('#recipe').href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(details,null,2));$('#recipe').download=stem+'.json';
+ $('pre').textContent=JSON.stringify(details,null,2);$('dialog details').open=false;
+ dlg.showModal();dlg.scrollTop=0;$('#strip').scrollLeft=0;motion(play&&!rapid(c)&&c.kind!=='Pose');seek(0)
+}
+function tick(now){
+ const dt=Math.min(150,now-prev)*fps/1000;prev=now;
+ if(dlg.open){
+  if(moving){
+   let t=position+dt*Number($('#rate').value);
+   if(t>=focusClip.n){if(focusClip.kind==='Loop')t%=focusClip.n;else{t=focusClip.n-1;motion(false)}}
+   if(t>focusClip.n-1&&t<focusClip.n){seek(focusClip.n-1);position=t}else seek(t)
+  }
+ }else{
+  if(play)time+=dt*Number($('#speed').value);
+  for(const c of shown){
+   const t=rapid(c)||c.kind==='Pose'?0:Math.min(c.n-1,Math.floor(time)%(c.n+(c.kind==='Loop'?0:36)));
+   if(t===c.drawn||!c.img.naturalWidth)continue;
+   const rect=c.cv.getBoundingClientRect();if(rect.bottom<0||rect.top>innerHeight)continue;
+   paint(c.cv,c,t,$('#travel').checked);c.drawn=t
+  }
+ }
+ requestAnimationFrame(tick)
+}
+$('#play').onclick=()=>{play=!play;$('#play').textContent=play?'Pause':'Play'};
+$('#play').textContent=play?'Pause':'Play';
+$('#quick').onchange=e=>choose(e.target.value);
+$('#travel').onchange=()=>shown.forEach(c=>c.drawn=-1);
+$('#move').onchange=()=>seek(position);
+$('#search').oninput=()=>{chosen='All';$('#quick').value='All';render()};
+$('#kind').onchange=$('#origin').onchange=render;
+$('#reset').onclick=()=>{$('#kind').value=$('#origin').value='';choose('All')};
+$('#close').onclick=()=>dlg.close();
+$('#scrub').oninput=e=>{motion(false);seek(Number(e.target.value))};
+$('#toggle').onclick=()=>{if(position>=focusClip.n-1)seek(0);motion(!moving)};
+function step(delta){motion(false);seek((Math.floor(position)+focusClip.n+delta)%focusClip.n)}
+$('#back').onclick=()=>step(-1);$('#next').onclick=()=>step(1);
+dlg.onkeydown=e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}};
+render();requestAnimationFrame(tick)
+</script></body></html>
