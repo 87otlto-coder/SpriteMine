@@ -206,7 +206,8 @@ class Workbench:
             self.media = None
         self.selected = None
         self.library = library
-        self.library_name.set(f"Super Mario Bros. 3   ·   {len(library.entries):,} assets")
+        title = "Super Mario Bros." if library.game == "smb1" else "Super Mario Bros. 3"
+        self.library_name.set(f"{title}   ·   {len(library.entries):,} assets")
         self.recipe = new_scene()
         self.saved_recipe = new_scene()
         self.update_scene()

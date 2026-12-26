@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpriteMine / SMB1 archive</title>
+<style>
+*{box-sizing:border-box}body{background:#10171e;color:#e6edf3;font:15px/1.5 Segoe UI, sans-serif;margin:auto;max-width:1440px;padding:3vw}small,code,pre{font:12px/1.55 Consolas,monospace;color:#9fb7c9}h1{font-size:clamp(24px,4vw,44px);letter-spacing:-1.4px;margin:8px 0}p{color:#b3c4d2;max-width:86ch}nav,section{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0}button,input,select,article,dialog{background:#1b2732;color:inherit;border:1px solid #344857;border-radius:7px;padding:10px;font:inherit}button,article{cursor:pointer}button.active,button:hover,article:hover{border-color:#62e4c2;color:#71e8c7}input{flex:1;min-width:185px}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}article{padding:15px;overflow-wrap:anywhere}article p{font-size:13px;margin:5px 0}figure{margin:0 0 12px;height:134px;display:grid;place-items:center;background:repeating-conic-gradient(#13202a 0 25%,#172630 0 50%) 0/20px 20px}canvas{image-rendering:pixelated;max-width:100%;max-height:130px}strong{color:#78ebc8;letter-spacing:2px;font: bold 13px Consolas}dialog{width:min(670px,95vw);padding:22px}dialog::backdrop{background:#070d14cc}pre{white-space:pre-wrap;overflow-wrap:anywhere}dialog button{float:right}dialog figure{height:auto;padding:12px}dialog canvas{max-height:440px}
+</style>
+<strong>SPRITEMINE &nbsp; / &nbsp; PRIVATE ROM ARCHIVE &nbsp; 01</strong>
+<h1>Super Mario Bros.</h1>
+<small>NES &nbsp; / &nbsp; Mapper 0 &nbsp; / &nbsp; 32 KiB PRG &nbsp; / &nbsp; 8 KiB CHR &nbsp; / &nbsp; Survey 1</small>
+<p>Choose a collection or search all entries. Open any card for source offsets, hashes and decoded records. The palette selector changes previews only. Sprite rows are provisional assemblies without runtime flips or timing.</p>
+<nav></nav><section><input placeholder="Search all entries, e.g. 1-1 or Castle" aria-label="Search"><select aria-label="Preview palette"><option>Ground</option><option>Water</option><option>Underground</option><option>Castle</option></select><select aria-label="Sprite palette"><option>Sprite 0</option><option>Sprite 1</option><option>Sprite 2</option><option>Sprite 3</option></select></section>
+<p id="note"></p><main></main><p>Pending &middot; Runtime animation, complete scene rendering, audio cue inventory and Bridge playback.</p>
+<dialog><button onclick="this.parentNode.close()">Close</button><h2></h2><div></div><pre></pre></dialog>
+<script>
+const db=/*DATA*/;
+const $=s=>document.querySelector(s), [theme,sub]=document.querySelectorAll('select'),hex=x=>'0x'+x.toString(16).toUpperCase().padStart(4,'0');
+let group='Sprite parts';
+function preview(r){
+ const f=document.createElement('figure'),cv=document.createElement('canvas'),ctx=cv.getContext('2d'),pal=db.palettes[[1,0,2,3][theme.selectedIndex]];
+ function tile(id,x,y,k){
+ const a=id*16;
+ for(let j=0;j<8;j++)for(let i=0;i<8;i++){
+ const b=7-i,v=((db.patterns[a+j]>>b)&1)+2*((db.patterns[a+j+8]>>b)&1);
+ if(!v&&id<256)continue;
+ ctx.fillStyle=db.rgb[pal[v?k*4+v:0]];ctx.fillRect(x+i,y+j,1,1)
+ }}
+ if(r.tiles?.length){
+ cv.width=r.tiles.length===1?8:16;cv.height=8*Math.ceil(r.tiles.length/2);
+ r.tiles.forEach((id,i)=>tile(id,i%2*8,Math.floor(i/2)*8,id<256?4+sub.selectedIndex:r.pal||0))
+ }else if(r.colors){
+ cv.width=64;cv.height=16*Math.ceil(r.colors.length/4);r.colors.forEach((v,i)=>{ctx.fillStyle=db.rgb[v];ctx.fillRect(i%4*16,Math.floor(i/4)*16,16,16)})
+ }else if(r.commands){
+ const m=new Map();for(const cmd of r.commands)cmd.values.forEach((v,i)=>m.set((cmd.address+i*cmd.step)%1024,v));
+ const keys=[...m.keys()].filter(i=>i<960),top=Math.floor(Math.min(...keys)/32);
+ cv.width=256;cv.height=8*(1+Math.floor(Math.max(...keys)/32)-top);
+ for(const j of keys){const x=j%32,y=Math.floor(j/32),attr=m.get(960+Math.floor(y/4)*8+Math.floor(x/4))||0;
+ if(m.get(j)<236)tile(256+m.get(j),x*8,(y-top)*8,(attr>>((y&2)*2+(x&2)))&3)}
+ }else return null;
+ cv.style.width=cv.width*6+'px';f.append(cv);return f
+}
+function render(){
+ const q=$('input').value.toLowerCase().trim(),main=$('main');main.replaceChildren();
+ for(const b of document.querySelectorAll('nav button'))b.className=!q&&b.dataset.key===group?'active':'';
+ const rows=db.rows.filter(r=>q?[r.group,r.detail,r.name,hex(r.offset)].join(' ').toLowerCase().includes(q):r.group===group);
+ $('#note').textContent=rows.length+' records / '+(q?'All collections':group)+'   ·   Absolute file offsets include the 16-byte header. Screen previews show stored writes only.';
+ for(const r of rows){
+ const card=document.createElement('article');card.tabIndex=0;card.setAttribute('role','button');
+ const f=preview(r);if(f)card.append(f);
+ for(const [tag,str] of [['b',r.name],['p',r.detail],['small',hex(r.offset)+' / '+r.size+' B / '+r.status]]){
+ const el=document.createElement(tag);el.textContent=str;card.append(el)}
+ card.onclick=()=>{$('h2').textContent=r.name;$('dialog div').replaceChildren(preview(r)||'');$('pre').textContent=JSON.stringify({...r,sourceSHA256:db.sha256},null,2);$('dialog').showModal();$('dialog').scrollTop=0};
+ card.onkeydown=e=>{if(e.key==='Enter')card.click()};main.append(card)
+ }}
+for(const g of ['Sprite parts','Terrain','Screens & text','Palettes','World routes','Layouts','Object streams','Object lookup','Audio leads','CHR']){
+ const b=document.createElement('button');b.textContent=g+'  '+db.counts[g];b.dataset.key=g;b.onclick=()=>{group=g;$('input').value='';render()};$('nav').append(b)}
+$('input').oninput=theme.onchange=sub.onchange=render;render()
+</script></html>

@@ -24,3 +24,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.setuptools.package-data]
+"spritemine.smb1" = ["*.json", "*.lua", "*.html", "environments/*.lua", "environments/*.html", "environments/*.py"]

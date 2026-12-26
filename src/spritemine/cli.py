@@ -11,6 +11,10 @@ from .rom import RomFormatError, load_rom
 
 
 def main(argv: list[str] | None = None) -> int:
+    arguments = argv if argv is not None else sys.argv[1:]
+    if arguments[:1] == ['smb1']:
+        from .smb1.__main__ import main as smb1_main
+        return smb1_main(arguments[1:])
     if (argv if argv is not None else sys.argv[1:])[:1] == ["library"]:
         from .unified.cli import main as library_main
         return library_main((argv if argv is not None else sys.argv[1:])[1:])
@@ -29,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         return build_main((argv if argv is not None else sys.argv[1:])[2:])
     parser = argparse.ArgumentParser(prog="spritemine", description="Read-only NES ROM explorer")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("smb1", help="Extract the verified Super Mario Bros. ROM")
     inspect = sub.add_parser("inspect", help="Show validated iNES information as JSON")
     inspect.add_argument("rom", help="Path to .nes or single-ROM .zip")
     export = sub.add_parser("chr-export", help="Export grayscale CHR-ROM tiles with manifest")

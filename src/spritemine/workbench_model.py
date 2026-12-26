@@ -15,6 +15,7 @@ from tempfile import mkdtemp
 from PIL import Image
 
 from .rom import load_rom
+from .smb1 import ROM_SHA as SMB1_SHA
 from .scene_export import encode_gif
 from .unified.catalog import sha256_file, verify
 
@@ -33,6 +34,7 @@ class Library:
         self.catalog = json.loads((self.directory / "catalog.json").read_text("utf-8"))
         self.entries = {entry["id"]: entry for entry in self.catalog["entries"]}
         self.rom_sha256 = self.catalog["rom_sha256"]
+        self.game = "smb1" if self.rom_sha256 == SMB1_SHA else GAME
         for record in [*self.catalog["detail_files"],
                        *(record for entry in self.entries.values() for record in entry["files"])]:
             self.path(record["path"])
@@ -50,7 +52,7 @@ class Library:
     def reference(self, asset_id, relative):
         entry = self.entries[asset_id]
         record = next(record for record in entry["files"] if record["path"] == relative)
-        return {"game": GAME, "rom_sha256": self.rom_sha256, "asset_id": asset_id,
+        return {"game": self.game, "rom_sha256": self.rom_sha256, "asset_id": asset_id,
                 "media_path": relative, "sha256": record["sha256"], "label": entry["label"]}
 
     def resolve(self, reference):
@@ -64,6 +66,9 @@ class Library:
 
 
 def full_creative_library(library):
+    if library.rom_sha256 == SMB1_SHA:
+        return (sum(e["section"] == "sprites" for e in library.entries.values()) == 177
+                and sum(e["section"] == "levels" for e in library.entries.values()) == 60)
     report_path = library.directory / "build_report.json"
     if not report_path.is_file():
         return False
@@ -233,12 +238,19 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
         if library.rom_sha256 != digest or not full_creative_library(library):
             raise ValueError("Cached ROM identity or Creative coverage differs")
         return library
+    if digest == SMB1_SHA:
+        from .smb1 import runtime
+        palette, mesen = runtime()
     staging = Path(mkdtemp(prefix="build-", dir=cache))
     output = staging / "library"
     log = staging / "build.log"
     command = [sys.executable, "-u", "-m", "spritemine.cli", "library", "build",
                "--rom", str(Path(rom_path).resolve()), "--out", str(output),
                "--work", str(staging / "work"), "--panorama-mode", "creative"]
+    if digest == SMB1_SHA:
+        command = [sys.executable, "-u", "-m", "spritemine.cli", "smb1",
+                   str(Path(rom_path).resolve()), "--out", str(output),
+                   "--palette", str(palette), "--mesen", str(mesen)]
     try:
         code = run_build(command, log, progress, cancel, cwd=Path(__file__).resolve().parents[2])
     except BaseException:
