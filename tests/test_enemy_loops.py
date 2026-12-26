@@ -114,7 +114,7 @@ def test_compose_level_scene_report_and_seams(tmp_path):
     assert rows[2]["verdict"] == "loop" and rows[2]["kind"] == "plant"
     assert rows[3]["verdict"] == "standing" and "solid ground" in rows[3]["reason"]
     assert rows[4]["verdict"] == "skipped" and "same picture" in rows[4]["reason"]
-    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "terrain_loop_closes": True, "worst_stretch": report["summary"]["worst_stretch"]}
+    assert report["summary"] == {"level": "TESTL", "scene_ms": spec["duration_ms"], "patrols": 1, "plants": 1, "cycles": 0, "strides": 0, "standing": 1, "skipped": 2, "terrain_cycle_ms": None, "terrain_loop_closes": True, "worst_stretch": report["summary"]["worst_stretch"]}
     # the scene is plain JSON, every sequence says composed, entities are named for the Workbench's Foreground track
     json.dumps(spec)
     assert all(e["id"].startswith("foreground-") for e in spec["entities"])

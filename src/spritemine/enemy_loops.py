@@ -305,7 +305,7 @@ def cover_mask(background: Image.Image, backdrop: tuple) -> Image.Image:
 
 
 def compose_level(level: str, entries: list[dict], terrain, width: int, background: Image.Image, *, scene_ms: int | None = None,
-                  backdrop: tuple | None = None, terrain_pages: list | None = None):
+                  backdrop: tuple | None = None, terrain_pages: list | None = None, world: dict | None = None):
     """Compose one level.
 
     ``entries``: ``[{"entry": n, "name": str, "frames": [{"x", "y", "image", "offset"}]}]`` — the recorded life of each
@@ -327,7 +327,12 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         report.append(row)
         walker, plant = is_walker(name), is_plant(name)
         if not (walker or plant):
-            row.update(verdict="skipped", reason=_skip_reason(name))
+            if world is None:
+                row.update(verdict="skipped", reason=_skip_reason(name))
+                continue
+            plan_ = _plan_family(item, row, world)
+            if plan_:
+                plans.append(plan_)
             continue
         frames = item["frames"]
         renders = [[f["image"], tuple(f["offset"])] for f in frames]
@@ -352,10 +357,13 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         if plan:
             plans.append(plan)
     for n_, p_ in enumerate(plans):
-        if p_[0] != "plant" and p_[4] > PATROL_CAP_MS:          # a patrol of over 50 s would force a scene of minutes: sped up (authored)
+        if p_[0] not in ("plant", "cycle", "stride") and p_[4] > PATROL_CAP_MS:          # a patrol of over 50 s would force a scene of minutes: sped up (authored)
             p_[2]["capped_from_ms"] = p_[4]
             plans[n_] = p_[:4] + (PATROL_CAP_MS,) + p_[5:]
-    cycles = [p[4] for p in plans if p[4] > 0]
+    # The scene length comes from the walkers and plants alone (as it always did), so their loops are unchanged; the hoppers,
+    # fliers and the rest are fitted to it, or to a whole multiple of it. A stride patrol adapts its length to the scene, below.
+    cycles = [p[4] for p in plans if p[4] > 0 and p[0] in ("walker", "plant")]
+    fixed_new = [p[4] for p in plans if p[4] > 0 and p[0] == "cycle"]
     terrain_ms = sum(d for _, d in terrain_pages) if terrain_pages else None
     worst, terrain_closes = None, True
     if scene_ms is None:
@@ -369,6 +377,25 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
         if worst >= 1:                      # still no divisor fits: the old 120-300 s search always finds one
             scene_ms, worst = choose_scene_ms(cycles)
             terrain_closes = terrain_closes and not terrain_ms
+    base_ms = scene_ms
+    strides = [p for p in plans if p[0] == "stride"]
+    if fixed_new or strides:
+        # the walkers and plants keep their loops exactly: the scene is a whole multiple of the length they were composed at,
+        # so that scene is the first part of the longer one; the other loops are fitted to the shortest multiple (up to 60 s)
+        # in which all of them stay within 8 percent
+        unit = base_ms
+        best = None
+        for k in range(1, max(1, 60_000 // unit) + 1):
+            trial = unit * k
+            w = max([_fit_cost(trial, nat) for nat in fixed_new] + [_stride_fit(p, trial)[0] for p in strides] + [0.0])
+            if best is None or w < best[0] - 1e-9:
+                best = (w, trial)
+            if w <= 0.08 and trial >= 4_000:
+                break
+        scene_ms = best[1]
+    for n_, p_ in enumerate(plans):
+        if p_[0] == "stride":
+            plans[n_] = _fit_stride(p_, scene_ms)
     members = Members()
     spec = {"version": SCENE_VERSION, "size": list(background.size), "camera": [0, 0],
             "source": {"kind": "composed-enemy-loops", "level": level, "label": "composed/authored enemy loops over decoded terrain; not captured"},
@@ -396,7 +423,7 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
             continue
         if kind == "plant":
             _, _, _, cyc, natural = plan
-            target = divisors_near(scene_ms, natural)
+            target = divisors_near(base_ms, natural)
             durations = stretch([ms(n) for _, _, n in cyc], target)
             spec["sequences"][eid] = {"frames": [{**members.png(art[0]), "offset": list(off), "duration_ms": d}
                                                  for (art, off, _), d in zip(cyc, durations)],
@@ -421,10 +448,16 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
                 row["behind_layer"] = "occluded by terrain pixels that are not the backdrop colour"
             row.update(verdict="loop", cycle_ms=target, cycles_in_scene=scene_ms // target, stretch_percent=round((target / natural - 1) * 100, 2),
                        phase=round(phase, 3))
+        elif kind in ("cycle", "stride"):
+            if _emit_family(kind, plan[3], plan[4], item, row, eid, spec, members, scene_ms, order, phase, background, backdrop):
+                order += 1
+            row["natural_cycle_ms"] = row.get("capped_from_ms", plan[4])
+            order += 1
+            continue
         else:
             _, _, _, poses, natural = plan
             left, right, y, x0 = row["platform_px"][0], row["platform_px"][1], row["_y"], row["_x0"]
-            cycle = divisors_near(scene_ms, natural)
+            cycle = divisors_near(base_ms, natural)
             track = patrol_track(left, right, y, cycle, scene_ms, phase)
             for tag, frames_ in (("l", poses["left"]), ("r", poses["right"])):
                 spec["sequences"][f"{eid}-{tag}"] = {
@@ -443,9 +476,197 @@ def compose_level(level: str, entries: list[dict], terrain, width: int, backgrou
     for row in report:
         row.pop("_y", None), row.pop("_x0", None), row.pop("_standing", None)
     summary = {"level": level, "scene_ms": scene_ms, "terrain_cycle_ms": terrain_ms, "terrain_loop_closes": terrain_closes, "worst_stretch": None if worst is None else round(worst, 4),
+               "cycles": sum(r.get("verdict") == "cycle" for r in report), "strides": sum(r.get("verdict") == "stride" for r in report),
                "patrols": sum(r.get("verdict") == "patrol" for r in report), "plants": sum(r.get("verdict") == "loop" for r in report),
                "standing": sum(r.get("verdict") == "standing" for r in report), "skipped": sum(r.get("verdict") == "skipped" for r in report)}
     return spec, members.files, {"summary": summary, "entries": report}
+
+
+MIN_LEG_PX = 48
+
+
+def _fit_cost(scene_ms: int, natural: float) -> float:
+    """Relative speed change of a loop of ``natural`` ms when it must divide ``scene_ms`` (9 when no whole divisor is near)."""
+    d = divisors_near(scene_ms, natural, 0.99)
+    return abs(d / natural - 1) if scene_ms % d == 0 else 9.0
+
+
+def _stride_fit(plan_, scene_ms: int):
+    """``(stretch, n, natural_ms)``: how many strides each leg has so the out-and-back cycle divides the scene with the least
+    speed change (at least ``MIN_LEG_PX`` px each way where the region allows)."""
+    plan = plan_[3]
+    nmax = plan["strides"]
+    nmin = min(nmax, max(1, -(-MIN_LEG_PX // int(plan["dx"]))))
+    best = None
+    for n in range(nmin, nmax + 1):
+        natural = ms(2 * n * plan["length"])
+        stretch_ = _fit_cost(scene_ms, natural)
+        if best is None or stretch_ < best[0] - 1e-9:
+            best = (stretch_, n, natural)
+    return best
+
+
+def _fit_stride(plan_, scene_ms: int):
+    """The plan tuple with the number of strides per leg that fits the scene best."""
+    kind, item, row, plan, _ = plan_
+    _, n, natural = _stride_fit(plan_, scene_ms)
+    row["strides_per_leg"] = n
+    row["strides_possible"] = plan["strides"]
+    return (kind, item, row, dict(plan, strides=n), natural)
+
+
+def _merge_ms(items: list) -> list:
+    """``[(key, image, offset, ms)]`` with equal neighbouring pictures merged."""
+    out: list = []
+    for key, image, offset, d in items:
+        if out and out[-1][0] == key and out[-1][2] == offset:
+            out[-1][3] += d
+        else:
+            out.append([key, image, offset, d])
+    return out
+
+
+def _parts(f):
+    """(front image, front offset, behind image or None, behind offset): frames without a split are all front."""
+    if "behind" not in f:
+        return f["image"], tuple(f["offset"]), None, (0, 0)
+    return f["front"], tuple(f["front_offset"]), f["behind"], tuple(f["behind_offset"])
+
+
+def _seq_frames(members, items, which):
+    """Sequence frames of the front (0) or behind (1) art from ``[(frame, ms)]`` with equal neighbours merged."""
+    out = []
+    for f, d in items:
+        im, off = (_parts(f)[0], _parts(f)[1]) if which == 0 else (_parts(f)[2], _parts(f)[3])
+        key = (f["key"], im is None)
+        if out and out[-1][0] == key and out[-1][2] == off:
+            out[-1][3] += d
+        else:
+            out.append([key, im, off, d])
+    return out
+
+
+def _add_sequences(spec, members, name, items, total, prov, background, backdrop):
+    """Add the front sequence ``name`` and, when some frame has art that sits behind the background, ``name-behind`` (with its
+    occlusion mask). ``items``: ``[(frame, ms)]``. Returns True when a behind sequence was added."""
+    front = _seq_frames(members, items, 0)
+    front[-1][3] += total - sum(x[3] for x in front)
+    spec["sequences"][name] = {"frames": [{**members.png(im), "offset": list(off), "duration_ms": d} for _, im, off, d in front],
+                               "provenance": prov}
+    if not any(_parts(f)[2] is not None for f, _ in items) or backdrop is None:
+        return False
+    behind = _seq_frames(members, items, 1)
+    behind[-1][3] += total - sum(x[3] for x in behind)
+    if "terrain-cover" not in spec["occlusion_masks"]:
+        spec["occlusion_masks"]["terrain-cover"] = members.png(cover_mask(background, backdrop))
+    spec["sequences"][name + "-behind"] = {"frames": [{**members.png(im), "offset": list(off), "duration_ms": d} for _, im, off, d in behind],
+                                           "provenance": dict(prov, part=prov["part"] + ", behind-background sprites")}
+    return True
+
+
+def _emit_family(kind, plan, natural, item, row, eid, spec, members, scene_ms, order, phase, background=None, backdrop=None):
+    from . import composed_families as cf
+    target = divisors_near(scene_ms, natural, 0.99)
+    reasons = {k: row.get(k) for k in ("family", "rule", "reason", "region", "stride_frames", "strides_per_leg", "authored")}
+    behind_ids = []
+    if kind == "cycle":
+        frames = plan["frames"]
+        b = cf.boundaries(len(frames), target)
+        items = [(f, max(1, b[k + 1] - b[k])) for k, f in enumerate(frames)]
+        prov = provenance("recorded cycle", item["entry"], item["name"], **reasons, pingpong=bool(plan.get("pingpong")))
+        has_behind = _add_sequences(spec, members, eid, items, target, prov, background, backdrop)
+        times, pos = cf.track_points(frames, target, scene_ms)
+        spec["entities"].append({"id": eid, "states": [{"at_ms": 0, "sequence": eid, "position": pos[0], "phase_ms": 0, "loop": True,
+                                                         "visible": True, "draw_order": order}]})
+        spec["motion"][eid] = {"times": times, "positions": pos}
+        if has_behind:
+            spec["entities"].append({"id": eid + "-behind", "states": [{"at_ms": 0, "sequence": eid + "-behind", "position": pos[0], "phase_ms": 0,
+                                                                        "loop": True, "visible": True, "draw_order": order + 1,
+                                                                        "occlusion_mask": "terrain-cover"}]})
+            spec["motion"][eid + "-behind"] = {"times": times, "positions": pos}
+            row["behind_layer"] = "occluded by terrain pixels that are not the backdrop colour"
+        row.update(verdict="cycle", cycle_ms=target, cycles_in_scene=scene_ms // target, speed_change_percent=round((natural / target - 1) * 100, 2),
+                   turns=0)
+        return has_behind
+    frames = cf.cycle_frames(plan)
+    n_leg = plan["strides"] * plan["length"]
+    F = len(frames)
+    b = cf.boundaries(F, target)
+    shift_strides = int(phase * 2 * plan["strides"])
+    shift = shift_strides * plan["length"]
+    has_behind = False
+    for leg, lo, hi in (("r", 0, n_leg), ("l", n_leg, F)):
+        items = [(frames[k], max(1, b[k + 1] - b[k])) for k in range(lo, hi)]
+        prov = provenance("stride leg", item["entry"], item["name"], **reasons, mirrored_back=plan["mirrored_back"])
+        has_behind = _add_sequences(spec, members, f"{eid}-{leg}", items, b[hi] - b[lo], prov, background, backdrop) or has_behind
+    times, pos = cf.track_points(frames, target, scene_ms, shift)
+    states = []
+    for rep in range(-1, scene_ms // target + 1):
+        for leg, lo, hi in (("r", 0, n_leg), ("l", n_leg, F)):
+            start = rep * target + b[lo] - b[shift]
+            end = start + (b[hi] - b[lo])
+            if end <= 0 or start >= scene_ms:
+                continue
+            at = max(0, start)
+            states.append({"at_ms": at, "sequence": f"{eid}-{leg}", "position": pos[0] if not states else [0, 0], "phase_ms": at - start,
+                           "loop": True, "visible": True, "draw_order": order})
+    for st in states[1:]:
+        st["position"] = pos[min(bisect_right_(times, st["at_ms"]) - 1, len(pos) - 1)]
+    spec["entities"].append({"id": eid, "states": states})
+    spec["motion"][eid] = {"times": times, "positions": pos}
+    if has_behind:
+        spec["entities"].append({"id": eid + "-behind", "states": [dict(st, sequence=st["sequence"] + "-behind", draw_order=order + 1,
+                                                                        occlusion_mask="terrain-cover") for st in states]})
+        spec["motion"][eid + "-behind"] = {"times": times, "positions": pos}
+        row["behind_layer"] = "occluded by terrain pixels that are not the backdrop colour"
+    row.update(verdict="stride", cycle_ms=target, cycles_in_scene=scene_ms // target, speed_change_percent=round((natural / target - 1) * 100, 2),
+               turns=2 * (scene_ms // target), phase_strides=shift_strides)
+    return has_behind
+
+
+def bisect_right_(a, x):
+    import bisect
+    return bisect.bisect_right(a, x)
+
+
+def _plan_family(item, row, world):
+    """Hoppers, fliers, swimmers, jumpers and platforms (see ``composed_families``): a plan tuple, or ``None`` with the reason in ``row``."""
+    from . import composed_families as cf
+    family, why = cf.classify(item["name"])
+    row["family"] = family
+    if item.get("authored"):
+        row["authored"] = item["authored"]
+    if why:
+        row.update(verdict="skipped", reason=f"stays out: {why}")
+        return None
+    frames = item["frames"]
+    if not frames:
+        row.update(verdict="skipped", reason="no recording of this object (the game never spawned it in the walk, or it is out of the level width)")
+        return None
+    renders = [[f["image"], tuple(f["offset"])] for f in frames]
+    before = [r[1] for r in renders]
+    keys = normalise_offsets(renders)
+    out_frames = []
+    for f, r, o in zip(frames, renders, before):
+        g = dict(f, image=r[0], offset=r[1])
+        shift = r[1][0] - o[0]                     # the same pixel of jitter fixed in the front and behind parts
+        for part in ("front", "behind"):
+            if f.get(part + "_offset") is not None:
+                g[part + "_offset"] = (f[part + "_offset"][0] + shift, f[part + "_offset"][1])
+        out_frames.append(g)
+    frames = out_frames
+    plan, info = cf.plan_object(item, frames, keys, family, world, mirror_pose)
+    row.update({k: v for k, v in info.items() if k != "family"})
+    if plan is None:
+        row.update(verdict="skipped")
+        return None
+    if plan["kind"] == "still":
+        f = plan["frame"]
+        row.update(verdict="standing", reason=row.get("reason"), _standing={"x": f["x"], "y": f["y"], "image": f["image"], "offset": f["offset"]})
+        return ("standing", item, row, None, 0)
+    if plan["kind"] == "cycle":
+        return ("cycle", item, row, plan, ms(len(plan["frames"])))
+    return ("stride", item, row, plan, ms(2 * plan["strides"] * plan["length"]))
 
 
 def _skip_reason(name: str) -> str:
