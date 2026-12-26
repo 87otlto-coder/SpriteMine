@@ -98,16 +98,54 @@ def test_run_build_streams_and_cancels(tmp_path):
         run_build([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path / "c.log", cancel=cancel)
 
 
-def _alive(pid):
-    import os, subprocess
-    if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
-        return str(pid) in out
+_STAMP_CODE = """
+import os, ctypes
+from ctypes import wintypes
+def stamp(pid):
+    \"\"\"Creation time of a live process (Windows, read through a handle, no process started), 0 elsewhere, None if gone.\"\"\"
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return None
+        return 0
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    h = k32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
     try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+        code = wintypes.DWORD()
+        k32.GetExitCodeProcess(h, ctypes.byref(code))
+        if code.value != 259:                    # STILL_ACTIVE: a finished process whose object lingers is not alive
+            return None
+        t = [wintypes.FILETIME() for _ in range(4)]
+        k32.GetProcessTimes(h, *[ctypes.byref(x) for x in t])
+        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+    finally:
+        k32.CloseHandle(h)
+"""
+exec(_STAMP_CODE)
+
+
+def _alive(pid, created):
+    """True only if the process that was started with this PID and creation time is still running. Windows reuses PIDs,
+    so a PID alone can name an unrelated process (or the tasklist that is asking); the creation time tells them apart."""
+    now = stamp(pid)
+    return now is not None and now == created
+
+
+def test_alive_tells_a_survivor_from_a_reused_pid():
+    import subprocess, sys, time
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    try:
+        created = stamp(sleeper.pid)
+        assert created is not None and _alive(sleeper.pid, created)       # a deliberate escapee is seen
+        assert not _alive(sleeper.pid, created + 1)                        # same PID, other creation time: a reused PID
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+    assert not _alive(sleeper.pid, created)
 
 
 def test_cancel_kills_descendants_that_keep_spawning(tmp_path):
@@ -117,12 +155,13 @@ def test_cancel_kills_descendants_that_keep_spawning(tmp_path):
     pids = tmp_path / "pids.txt"
     script = (
         "import subprocess, sys, time\n"
+        + _STAMP_CODE +
         f"pids = r'{pids}'\n"
         "sleeper = [sys.executable, '-c', 'import time; time.sleep(300)']\n"
         "print('ready', flush=True)\n"
         "while True:\n"
         "    p = subprocess.Popen(sleeper)\n"
-        "    open(pids, 'a').write(str(p.pid) + chr(10))\n"
+        "    open(pids, 'a').write(str(p.pid) + ' ' + str(stamp(p.pid)) + chr(10))\n"
         "    time.sleep(0.05)\n"
     )
     cancel = threading.Event()
@@ -130,9 +169,10 @@ def test_cancel_kills_descendants_that_keep_spawning(tmp_path):
     with pytest.raises(Cancelled):
         run_build([sys.executable, "-u", "-c", script], tmp_path / "d.log", cancel=cancel)
     time.sleep(1.0)
-    spawned = [int(line) for line in pids.read_text().split()]
+    spawned = [(int(a), int(b)) for a, b in (line.split() for line in pids.read_text().splitlines() if line.strip())]
     assert len(spawned) > 3
-    assert not [pid for pid in spawned if _alive(pid)]
+    alive = [(pid, created) for pid, created in spawned if _alive(pid, created)]
+    assert not alive, f"still running after the cancel (pid, creation time): {alive}"
 
 
 def test_remove_tree_retries(tmp_path):
