@@ -84,3 +84,20 @@ part). Known gaps: airship and four-way cannons, big enemies, and the shots of c
 the panorama walk (96 objects "no recording"); 131 of 853 new loops differ from the recorded speed by more than 8 percent because no scene up to
 60 s fits every loop of that room; 137 loops overlap solid tiles in half of their frames or more (Rocky Wrenches popping out of their hatch,
 Rotodiscs, Boos, which the game also lets pass through terrain).
+
+### Review fixes after the PR 108 run (camera, turnarounds, shots, objects the decode cannot place)
+
+- **Dives cut at the bottom.** The playfield is 192 lines; the game hides sprites below it. A recording whose fixed camera sat too high lost the lower
+  sprites of a Thwomp drop or a flying Paratroopa (W5F1L: 3 of 6 sprites; W7I2L: the Paratroopa left the picture). `asset_enemies._lift_camera`
+  records such an object again with the camera moved down (at most to 239) until its lowest sprite is on line 160; walkers, plants and Podoboos keep
+  their camera. Authored camera, game behaviour unchanged. Objects with a sprite below line 176 in some frame: 136 before, 84 after (no Thwomp left).
+- **Hops played backwards.** A path that does not repeat used to play forward and then in reverse, which runs gravity backward (a Fire Snake landed
+  head first). A path with two or more hops now uses `turnaround_plan`: its first `c` frames, then the same frames mirrored in x, both in forward time.
+  Authored closure, labelled `turnaround`; it starts from the first state that recurs, and where the recording sits in solid tiles itself the solid-overlap check is not applied. Composed rooms: reversed play 122 rules before, 84 after; turnaround 59; still 97 to 76. The paths without a matching cut still use the reversed play (rule `pingpong` in each room's report).
+- **Cannon shots.** The recording camera used to hold at the generator, so the game removed a shot 256 px away. It now follows the shot (3 px a frame
+  at most, authored) up to the end of the 640-frame recording (W801L bullet: about 750 px). Composed rooms keep the repeating shots recorded with a held
+  camera (`dump_batch.py --no-follow-shots`).
+- **Boo in terrain.** A flier that overlaps solid tiles in half its frames is trimmed to its longest clear stretch (120 frames or more); with none it
+  is kept as recorded.
+- **Objects the decode cannot place.** `enemy_loops.undecoded_spot`: an entry beyond the last decoded column (W707L: 4 screens decoded, object list to column
+  104) or a plant on an empty tile is left out of recordings, never moved. Open question: whether the W707L layout decode is truncated.

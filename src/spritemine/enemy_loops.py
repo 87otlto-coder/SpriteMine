@@ -48,6 +48,20 @@ def is_plant(name: str | None) -> bool:
     return any(w in (name or "") for w in PLANT_WORDS)
 
 
+def undecoded_spot(entry: dict, tiles: list) -> str | None:
+    """Why an object list entry cannot be shown against the decoded map (``None`` when it can): it stands beyond the last decoded column
+    (the game loads objects only inside the level's width, so the decode and the object list disagree about this level), or a plant
+    stands on an empty tile where every other plant of the game stands on a pipe. The object is left out, not moved."""
+    x, y = entry.get("x"), entry.get("y")
+    if x is None or y is None or not tiles:
+        return None
+    if x >= len(tiles[0]) and entry.get("name") != "OBJ_ENDLEVELCARD":
+        return f"column {x} is beyond the decoded map ({len(tiles[0])} columns)"
+    if is_plant(entry.get("name")) and "CEIL" not in (entry.get("name") or "") and 0 <= y < len(tiles) and tiles[y][x] == 0:
+        return f"plant on an empty tile at column {x}, row {y} (no pipe in the decoded map)"
+    return None
+
+
 def ms(frames: float) -> int:
     return round(frames * 1000 / FPS)
 

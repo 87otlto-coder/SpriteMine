@@ -116,3 +116,62 @@ def test_track_points_repeat_the_cycle_and_close_at_the_scene_ends():
     times, pos = cf.track_points(frames, 2000, 6000)
     assert times[0] == 0 and times[-1] == 6000 and pos[0] == pos[-1]
     assert max(p[0] for p in pos) == 100 and len(times) < 3 * 20           # straight runs reduce to their end points
+
+
+def hopping_snake(n=420, period=70):
+    """A recording that hops (height 400 down to 381 and back every ``period`` frames) and drifts left, never repeating in x."""
+    out = []
+    for t in range(n):
+        ph = t % period
+        arc = -int(19 * (1 - ((ph - period / 2) / (period / 2)) ** 2)) if ph < period else 0
+        out.append({"x": 300 - t // 2, "y": 400 + arc, "image": A if ph < period // 2 else B, "offset": (0, 0)})
+    return out
+
+
+def test_gravity_paths_are_not_played_backwards_but_turned_round():
+    frames = hopping_snake()
+    keys = keys_of(frames)
+    assert cf.has_hops(frames)
+    assert not cf.has_hops([{"x": 100 + t, "y": 100 + (t // 40), "image": A, "offset": (0, 0)} for t in range(200)])
+    cut = cf.turnaround_cut(frames, keys)
+    assert cut and cut >= 280
+    plan = cf.turnaround_plan(frames, keys, cut, mirror)
+    out = plan["frames"]
+    assert len(out) == 2 * cut
+    # the second half repeats the hop heights in the same time order (a reversed copy would run them backwards)
+    assert [f["y"] for f in out[cut:]] == [f["y"] for f in out[:cut]] and cut == len(out) // 2
+    # x turns round: it increases in the second half while it decreased in the first
+    assert out[cut - 1]["x"] < out[0]["x"] and out[-1]["x"] > out[cut]["x"]
+    assert out[cut]["key"].startswith("m:") and abs(out[cut]["x"] - out[cut - 1]["x"]) <= 2
+
+
+def test_plan_object_turns_a_hopping_path_round_instead_of_reversing_it():
+    frames = hopping_snake()
+    keys = keys_of(frames)
+    plan, info = cf.plan_object({"entry": 0}, frames, keys, "fixed flier", {}, mirror)
+    assert info["rule"] == "turnaround" and plan["turnaround"]
+
+
+def test_entries_the_decode_cannot_place_are_named():
+    from spritemine import enemy_loops as el
+    tiles = [[0] * 10 for _ in range(6)]
+    tiles[5] = [0xB1] * 10
+    assert el.undecoded_spot({"name": "OBJ_GOOMBA", "x": 12, "y": 3}, tiles).startswith("column 12")
+    assert el.undecoded_spot({"name": "OBJ_GREENPIRANHA", "x": 4, "y": 3}, tiles).startswith("plant on an empty tile")
+    assert el.undecoded_spot({"name": "OBJ_GREENPIRANHA", "x": 4, "y": 5}, tiles) is None
+    assert el.undecoded_spot({"name": "OBJ_GOOMBA", "x": 4, "y": 3}, tiles) is None
+
+
+def test_clean_window_finds_the_stretch_outside_terrain():
+    class Terrain:   # solid where x < 100
+        pass
+    import spritemine.composed_families as m
+    calls = []
+    real = m.overlap_rate
+    m.overlap_rate = lambda terrain, fr: 1.0 if fr[0]["x"] < 100 else 0.0
+    try:
+        frames = [{"x": 50 if t < 30 else 200, "y": 10} for t in range(400)]
+        assert m.clean_window(Terrain(), frames) == (30, 400)
+        assert m.clean_window(Terrain(), frames[:100]) is None
+    finally:
+        m.overlap_rate = real
