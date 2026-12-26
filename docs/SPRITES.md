@@ -242,3 +242,6 @@ Expected: a summary (records, sequences by kind, how many player sequences got a
 work folder path above is an assumption that it is the run `catalogue.json` came from (frame numbers matched on the one run checked).
 `export-all --sequences` writes one bundle per exportable cycle (`extra.split` carries action, orientation, Player_Frame
 values and object states) and still marks loops as not enabled or verified.
+
+## Sequence splitting: tail attack and step cap
+`sequences.py` keeps a tail attack whole (the game flips Mario's facing twice inside its 18 frames, Player_TailAttackAnim), and keeps up to 240 steps per sequence (it was 24, which cut long cycles).
