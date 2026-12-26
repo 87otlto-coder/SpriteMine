@@ -111,3 +111,21 @@ def test_hold_lengthens_the_wait_without_touching_the_poses():
     assert at == 9
     out = lc.apply(frames, {"mode": "cycle", "start": 0, "length": 16, "hold_at": at, "hold": 4})
     assert len(out) == 20 and [f["oam"][1] for f in out[:15]] == [1] * 14 + [2]
+
+
+def test_trigger_starts_first_frame_of_each_approach_and_settle_margin():
+    xs = [100, 90, 80, 70, 80, 90, 100, 110]            # approaches a target at 70 and leaves again
+    assert lc.trigger_starts(xs, 70, 12, 16, settle=8) == [2]      # the approach at frame 10 is too late
+    assert lc.trigger_starts(xs, 70, 12, 16, settle=0) == [2, 10]
+    assert lc.trigger_starts(xs, 1000, 12, 16, settle=0) == []
+
+
+def test_staging_entries_are_well_formed():
+    import json, pathlib
+    data = json.loads((pathlib.Path(lc.__file__).parent / "staging.json").read_text("utf-8"))
+    for level, items in data.items():
+        if level.startswith("_"):
+            continue
+        for item in items:
+            assert {"object", "watch", "near"} <= set(item) and item["object"] != item["watch"]
+            assert all(isinstance(item[k], int) and item[k] >= 0 for k in item)

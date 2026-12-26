@@ -227,3 +227,10 @@ def choose_loop(periods: list, lengths: list, candidates=(640, 960, 1280)) -> tu
         if best is None or fails < best[1]:
             best = (loop, fails)
     return best or (candidates[0], len(periods))
+
+
+def trigger_starts(watch_x: list, target_x: int, near: int, span: int, settle: int = 260) -> list:
+    """Loop frames at which a watched object comes within ``near`` px of ``target_x`` (the first frame of each approach; the
+    watched object's x list repeats), leaving ``settle`` frames before the loop ends so the staged object is back at rest."""
+    close = [abs(watch_x[g % len(watch_x)] - target_x) <= near for g in range(span)]
+    return [g for g in range(span) if close[g] and not close[g - 1] and g <= span - settle]
