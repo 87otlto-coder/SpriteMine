@@ -264,34 +264,54 @@ def cfire_life(make_game, entry: dict, width: int, labels: dict, height: int = 0
 
 
 STAGING = json.loads((HERE / "staging.json").read_text("utf-8")) if (HERE / "staging.json").exists() else {}
-KING_FRAMES = 1152                      # 6 cycles of the 192-frame pose cycle the game's own king code repeats
+KING_FRAMES = 960                       # 5 cycles of the 192-frame pose cycle the game's own king code repeats
+KING_FIRST_TICK = 1                     # the poses repeat every 192 ticks from tick 1 (tick 0 is the set-up call)
+KING_PALETTE_GROUP = 3                  # BG palette of the dialogue box (matches MesenCE: border 2C, fill 3C, text and edge black)
 
 
-def king_life(make_game, entry: dict, labels: dict, world: int, height: int = 0) -> dict | None:
+def king_life(make_game, entry: dict, labels: dict, world: int, height: int = 0, chr_rom: bytes = b"") -> dict | None:
     """The throne-room scene (OBJ_TOADANDKING). The object list holds one entry that only starts the scene; the king, Toad and
-    the courtiers are drawn by ``Cinematic_ToadAndKing`` (PRG024), which the harness has never called. Run it the way the game
-    does after the room is loaded (``Cine_ToadKing`` set, World_Num of the room's world, camera at 0) and record its sprites.
-    Decoded: positions, poses and timing are the game's routine, on ``spritemine.cpu6502``. Not shown: the dialogue text (it is
-    written to the nametable by the routine and waits for the A button, which nothing here presses), and anything Mario does."""
+    the courtiers are drawn by ``Cinematic_ToadAndKing`` (PRG024), which the harness never called. Run it the way the game does
+    after the room is loaded (``Cine_ToadKing`` set, World_Num of the room's world, the "HELP" bubble still on the map so the
+    first message is the one shown) and record its sprites and the nametable writes it queues in Graphics_Buffer (the dialogue
+    box and the typed text; the harness plays the NMI's part by emptying the buffer after each frame).
+    Decoded: positions, poses, box, text and timing are the game's routine, on ``spritemine.cpu6502``. Authored: the scene stays
+    on the finished message until the loop restarts (the game waits for the A button, which nothing here presses). Not shown:
+    Mario."""
+    from spritemine import nametable_writes as nw
     game = make_game()
     m, L = game.m, labels
     m.write(L["World_Num"], world)
     m.write(L["Cine_ToadKing"], 1)
+    m.write(L["Map_Objects_IDs"], 1)
     frames: list = []
+    tiles: dict = {}
+    snaps: list = [()]
     cy = max(0, height - 192)       # the throne room fills the bottom 192 lines of the 432-line room, the status bar the rest (MesenCE: same rows)
-    for tick in range(40 + KING_FRAMES):
+    bank = None
+    for tick in range(KING_FIRST_TICK + KING_FRAMES):
         game.frame(SimpleNamespace(camera_x=0, camera_y=cy, mario_x=8, mario_y=200))
         game.pages(24, game.c000)
         m.x = 0
         m.call(L["Cinematic_ToadAndKing"])
-        if tick >= 40:           # frames 0-39 only prepare the dialogue buffer (graphics buffer writes, no sprite change)
+        count = m.read(L["Graphics_BufCnt"])
+        if count:
+            nw.apply(tiles, bytes(m.read(L["Graphics_Buffer"] + i) for i in range(count)))
+            m.write(L["Graphics_BufCnt"], 0)
+            m.write(L["Graphics_Buffer"], 0)
+            snaps.append(tuple(sorted(tiles.items())))
+        bank = m.read(L["PatTable_BankSel"] + 1) or bank
+        if tick >= KING_FIRST_TICK:
             frames.append({"camera_x": 0, "camera_y": cy, "x": entry["x"] * 16, "y": entry["y"] * 16,
                            "oam": bytes(m.read(L["Sprite_RAM"] + i) for i in range(256)),
-                           "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0})
+                           "banks": bytes(m.read(L["PatTable_BankSel"] + i) for i in range(8)), "var5": 0, "nt": len(snaps) - 1})
     if not any(any(f["oam"][4 * k] < 0xEF for k in range(64)) for f in frames):
         return None
+    # the writes of the set-up ticks belong to the first frame of the loop only if they happened before it: the scene restarts blank
+    first = frames[0]["nt"]
     return {"id": entry["id"], "slot": 0, "start": (entry["x"] * 16, entry["y"] * 16), "frames": frames, "removed_by_game": False,
-            "entry_index": None, "authored_stomps_at_life_frame": [], "loop_closed_by_walking_back": False, "king": True}
+            "entry_index": None, "authored_stomps_at_life_frame": [], "loop_closed_by_walking_back": False, "king": True,
+            "king_snaps": snaps, "king_first_snap": first, "king_bank": bank}
 
 
 def camera_candidates(entry: dict, vertical: bool) -> list[int]:
@@ -417,7 +437,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
         lives = []
         for n, entry in enumerate(entries):
             if entry["name"] == "OBJ_TOADANDKING":
-                inst = king_life(make_game, entry, labels, int(level_name[3]) - 1 if level_name.startswith("KNG") else 0, len(level["tiles"]) * 16)
+                inst = king_life(make_game, entry, labels, int(level_name[3]) - 1 if level_name.startswith("KNG") else 0, len(level["tiles"]) * 16, worker.rom.chr)
                 if inst:
                     inst["entry"] = n
                     lives.append(inst)
@@ -496,6 +516,11 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             def measure(inst) -> dict:
                 """The loop the game's own recording suggests, with the reason; the user's settings are laid over it."""
                 fr = inst["frames"]
+                if inst.get("king"):
+                    return {"mode": "cut", "start": 0, "length": len(fr),
+                            "source": f"decoded: the game's Cinematic_ToadAndKing, {len(fr)} frames (five turns of its 192-frame pose cycle): "
+                                      "box, typing, then the finished message; authored: the scene holds there until the loop restarts "
+                                      "(the game waits for the A button); Mario not shown"}
                 if inst["id"] == DRY_BONES:
                     return {"mode": "own_life", "length": span, "pad_to": span, "stomp_at": None,
                             "source": "decoded: walk, collapse, stand-up and walk back by the game's routine; authored: the one stomp"}
@@ -550,6 +575,8 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 if inst["id"] == worker.assembly.constants["OBJ_ENDLEVELCARD"] or inst["id"] in (DRY_BONES, *ids["discs"], ids["podoboo"], ids["boss"]):
                     continue
                 nm_ = entries[inst["entry"]]["name"] or ""
+                if inst.get("king"):
+                    continue
                 if "PIRANHA" in nm_ or "VENUSFIRETRAP" in nm_ or "BOBOMBEXPLODE" in nm_:
                     continue
                 found = lc.find_period(inst["frames"])
@@ -622,6 +649,7 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
             pb.draw_poof(image, poof_poses[g], x, y, rgb)
 
         swap_cache: dict = {}
+        king_cache: dict = {}
 
         def cannon_block(bank1: int, cell: tuple) -> Image.Image:
             """The 32x32 pixels of the 4-way cannon at the other angle: the level grid with its four tiles swapped, drawn the same way."""
@@ -646,6 +674,17 @@ def run(rom_path: Path, levels: Path, library: Path, movie_capture: Path | None,
                 if inst.get("four_way") and inst["frames"][g % len(inst["frames"])].get("cannon_phase"):
                     cell = (entries[inst["entry"]]["x"], entries[inst["entry"]]["y"])
                     image.paste(cannon_block(page, cell), (cell[0] * 16, cell[1] * 16))
+            for inst in lives:
+                if inst.get("king"):
+                    snap = inst["king_snaps"][inst["frames"][g % len(inst["frames"])]["nt"]]
+                    if snap and not king_cache.get(snap):
+                        group = palette[KING_PALETTE_GROUP * 4:KING_PALETTE_GROUP * 4 + 4]
+                        colours = [tuple(rgb[c * 3:c * 3 + 3]) for c in (palette[0], *group[1:])]
+                        from spritemine import nametable_writes as nw
+                        king_cache[snap] = nw.draw_tiles(dict(snap), worker.rom.chr, (inst["king_bank"] & 0xFE) * 1024, 0x80,
+                                                         colours, (256, 240))
+                    if snap:
+                        image.alpha_composite(king_cache[snap], (0, max(0, len(level["tiles"]) * 16 - 192)))
             for inst in lives:
                 if mode == 'creative':
                     cp.draw_actor(image, loop_specs[str(inst['entry'])], inst, g, palette,
