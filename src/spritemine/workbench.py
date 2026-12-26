@@ -207,10 +207,9 @@ class Workbench:
         self.selected = None
         self.library = library
         self.audio_player.pack_forget()
-        if library.game == "smb1" and any(item["path"] == "Audio/SMB1-Audio-Archive.html"
-                                          for item in library.catalog["detail_files"]):
+        if library.sound_archive:
             self.audio_player.pack(side="left", padx=6)
-        title = "Super Mario Bros." if library.game == "smb1" else "Super Mario Bros. 3"
+        title = {"smb1": "Super Mario Bros.", "tengen": "Tetris (Tengen)"}.get(library.game, "Super Mario Bros. 3")
         self.library_name.set(f"{title}   ·   {len(library.entries):,} assets")
         self.recipe = new_scene()
         self.saved_recipe = new_scene()
@@ -350,7 +349,7 @@ class Workbench:
     def open_sound_archive(self):
         import webbrowser
         self.stop()
-        path = self.library.path("Audio/SMB1-Audio-Archive.html")
+        path = self.library.path(self.library.sound_archive)
         if not path.is_file() or not webbrowser.open(path.as_uri()):
             raise ValueError(f"Could not open {path}")
 

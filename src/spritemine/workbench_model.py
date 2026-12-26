@@ -16,6 +16,7 @@ from PIL import Image
 
 from .rom import load_rom
 from .smb1 import ROM_SHA as SMB1_SHA
+from . import tengen
 from .scene_export import encode_gif
 from .unified.catalog import sha256_file, verify
 
@@ -34,7 +35,9 @@ class Library:
         self.catalog = json.loads((self.directory / "catalog.json").read_text("utf-8"))
         self.entries = {entry["id"]: entry for entry in self.catalog["entries"]}
         self.rom_sha256 = self.catalog["rom_sha256"]
-        self.game = "smb1" if self.rom_sha256 == SMB1_SHA else GAME
+        self.game = {SMB1_SHA: "smb1", tengen.ROM_SHA: "tengen"}.get(self.rom_sha256, GAME)
+        archive = {"smb1": "Audio/SMB1-Audio-Archive.html", "tengen": tengen.PLAYER}.get(self.game)
+        self.sound_archive = archive if any(item["path"] == archive for item in self.catalog["detail_files"]) else None
         for record in [*self.catalog["detail_files"],
                        *(record for entry in self.entries.values() for record in entry["files"])]:
             self.path(record["path"])
@@ -66,6 +69,8 @@ class Library:
 
 
 def full_creative_library(library):
+    if library.rom_sha256 == tengen.ROM_SHA:
+        return tengen.complete(library)
     if library.rom_sha256 == SMB1_SHA:
         return (sum(e["section"] == "sprites" for e in library.entries.values()) == 177
                 and sum(e["section"] == "levels" for e in library.entries.values()) == 60
@@ -240,7 +245,9 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
         if library.rom_sha256 != digest or not full_creative_library(library):
             raise ValueError("Cached ROM identity or Creative coverage differs")
         return library
-    if digest == SMB1_SHA:
+    if digest == tengen.ROM_SHA:
+        gme = tengen.audio_runtime()
+    elif digest == SMB1_SHA:
         from .smb1 import runtime, audio_runtime
         gme = audio_runtime()
         legacy = cache / f"{digest}-creative-v1"
@@ -255,7 +262,10 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     command = [sys.executable, "-u", "-m", "spritemine.cli", "library", "build",
                "--rom", str(Path(rom_path).resolve()), "--out", str(output),
                "--work", str(staging / "work"), "--panorama-mode", "creative"]
-    if digest == SMB1_SHA:
+    if digest == tengen.ROM_SHA:
+        command = [sys.executable, "-u", "-m", "spritemine.tengen", str(Path(rom_path).resolve()),
+                   "--out", str(output.resolve()), "--gme", str(gme)]
+    elif digest == SMB1_SHA:
         command = [sys.executable, "-u", "-m", "spritemine.cli", "smb1",
                    str(Path(rom_path).resolve()), "--out", str(output),
                    *options, "--gme", str(gme)]

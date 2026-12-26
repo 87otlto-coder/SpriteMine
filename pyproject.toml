@@ -27,3 +27,4 @@ addopts = "-ra"
 
 [tool.setuptools.package-data]
 "spritemine.smb1" = ["*.json", "*.lua", "*.html", "environments/*.lua", "environments/*.html", "environments/*.py"]
+"spritemine.tengen" = ["*.html"]
