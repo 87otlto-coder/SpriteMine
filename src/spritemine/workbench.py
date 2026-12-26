@@ -206,6 +206,10 @@ class Workbench:
             self.media = None
         self.selected = None
         self.library = library
+        self.audio_player.pack_forget()
+        if library.game == "smb1" and any(item["path"] == "Audio/SMB1-Audio-Archive.html"
+                                          for item in library.catalog["detail_files"]):
+            self.audio_player.pack(side="left", padx=6)
         title = "Super Mario Bros." if library.game == "smb1" else "Super Mario Bros. 3"
         self.library_name.set(f"{title}   ·   {len(library.entries):,} assets")
         self.recipe = new_scene()
@@ -251,7 +255,11 @@ class Workbench:
         self.roles.bind("<<ComboboxSelected>>", lambda _: self.guard(self.load_media))
         self.preview = tk.Canvas(center, bg=PANEL, highlightthickness=0)
         self.preview.pack(fill="both", expand=True)
-        ttk.Button(center, text="Play WAV", command=lambda: self.guard(self.play_audio)).pack(anchor="w")
+        controls = ttk.Frame(center)
+        controls.pack(anchor="w")
+        ttk.Button(controls, text="Play WAV", command=lambda: self.guard(self.play_audio)).pack(side="left")
+        self.audio_player = ttk.Button(controls, text="Open sound archive",
+                                       command=lambda: self.guard(self.open_sound_archive))
         self.preview.bind("<Configure>", lambda _: self.render_active())
         self.bind_pan(self.preview, "explore")
         self.controls(center, "explore")
@@ -338,6 +346,13 @@ class Workbench:
             else:
                 self.preview.create_text(20, 20, anchor="nw", text=path.name, fill=INK)
         self.render_active()
+
+    def open_sound_archive(self):
+        import webbrowser
+        self.stop()
+        path = self.library.path("Audio/SMB1-Audio-Archive.html")
+        if not path.is_file() or not webbrowser.open(path.as_uri()):
+            raise ValueError(f"Could not open {path}")
 
     def play_audio(self):
         source = self.library.resolve(self.reference())

@@ -1,6 +1,6 @@
 # SpriteMine — Creative Asset Workbench
 
-**Super Mario Bros.** Open the supported ROM in Workbench or use spritemine smb1 for a private character and environment library. See [SMB1 setup and verification](docs/SMB1.md).
+**Super Mario Bros.** Open the supported ROM in Workbench to build a private library of characters, environments and 40 audio cues. See [SMB1 setup and verification](docs/SMB1.md).
 
 **M1 COMPLETE — owner acceptance on 2026-11-23.** A private, reproducible full-width World 1-1 (2,816×432) static panorama, 144-frame looping GIF, PNG sequence and editable scene recipe have been delivered. The composition includes original-background animations, original end-card roulette and all 14 source-positioned enemy actors. Rebuild/frame-level export checks passed and the corresponding source code is merged into `main` (PRs #28, #29 and #31–#34). This is a **creative-production milestone**, not a claim of exhaustive native emulator-equivalent output; cloud randomness and some motion remain intentionally approximate. **M2 creative audio catalog accepted (2026-11-27); native Windows GME validation pending. Active milestone: M3 — unified asset library and composition (PR #40 merged 2026-12-13; implementation continues).**
 

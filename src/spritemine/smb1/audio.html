@@ -1,0 +1,118 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpriteMine · Super Mario Bros. sound archive</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e151c;color:#edf6f9;font:15px/1.5 "Segoe UI",sans-serif;color-scheme:dark;--mint:#86e6c2;--gold:#ffcd85;--muted:#a7bac9}
+main{max-width:1200px;margin:auto;padding:32px 4% 70px}small,code,.mono,time{font:13px/1.6 Consolas,monospace;color:var(--muted)}
+small{letter-spacing:2px;color:var(--mint);font-weight:bold}h1,h2,p{margin:0}h1{font-size:clamp(32px,5vw,54px);letter-spacing:-.05em}h2{font-size:clamp(23px,3vw,32px);letter-spacing:-.035em}p{color:var(--muted)}
+.flex,nav,header,.controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,nav,.controls{justify-content:space-between}
+#player{position:sticky;top:0;z-index:2;background:#18242f;border:1px solid #364954;border-radius:16px;padding:18px 22px;margin:22px 0;box-shadow:0 10px 28px #0004}
+button,a,input[type=search]{border:1px solid #354855;border-radius:8px;color:inherit;background:#1a2833;text-decoration:none;padding:10px 13px;cursor:pointer;font:600 14px "Segoe UI",sans-serif}
+button:hover,a:hover{color:var(--mint);border-color:var(--mint)}button[aria-pressed=true],#play{background:var(--mint);border-color:var(--mint);color:#0b2a22}button:disabled{opacity:.45;cursor:default}
+#play{min-width:94px}input[type=range]{width:100px;accent-color:var(--mint)}input[type=search]{width:180px;cursor:text}
+#scope{width:100%;height:76px;display:block;cursor:pointer;touch-action:none}#timer{min-width:120px;text-align:center}
+#rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(304px,100%),1fr));gap:10px}
+.track{background:#16212b;display:flex;align-items:center;gap:14px;text-align:left;padding:14px 15px;min-height:80px;border-radius:11px}
+.track.selected{border-color:var(--mint);background:#1c3336}.symbol{color:var(--mint);font-size:18px}.track b{font-size:16px}.track span:nth-child(2){flex:1}.track time{color:var(--gold)}
+#status{margin:18px 0 9px}details{margin-top:20px;color:var(--muted);overflow-wrap:anywhere}summary{cursor:pointer;color:var(--mint)}.tag{color:var(--gold)}.hint{font-size:13px}
+@media(max-width:700px){#player{padding:13px}#scope{height:53px}main{padding-top:16px}button,a{padding:8px 10px}.controls,.flex{gap:6px}#volume{width:70px}#timer{min-width:0}#search{width:100%}#meta{font-size:11px}#player header{gap:3px}}
+@media(max-height:550px){#player{position:static}}
+</style>
+<main><small>SPRITEMINE &nbsp; / &nbsp; SUPER MARIO BROS. &nbsp; / &nbsp; NES</small>
+<h1>Sound archive</h1><p>7 music cues &nbsp; · &nbsp; 7 events &nbsp; · &nbsp; 19 effects &nbsp; · &nbsp; 7 hurry variants</p>
+<section id="player"><header><div><small id="type"></small><h2 id="name"></h2></div><div class="flex"><button id="compare">Hurry version</button><a id="save">WAV ↓</a></div></header>
+<canvas id="scope" role="slider" aria-label="Playback position" tabindex="0" aria-valuemin="0"></canvas>
+<div class="controls"><div class="flex"><button id="prev" aria-label="Previous cue">◀</button><button id="play">▶ Play</button><button id="next" aria-label="Next cue">▶</button><button id="loop" aria-pressed="false">Repeat</button></div>
+<time id="timer"></time><label class="flex mono">Volume <input id="volume" type="range" min="0" max="100" value="65"></label></div>
+<div id="meta" class="mono" style="margin-top:10px"></div></section>
+<nav><div id="tabs" class="flex"></div><input type="search" id="search" placeholder="Find a sound…" aria-label="Find a sound"></nav>
+<div id="status" class="mono" aria-live="polite"></div><div id="rows"></div>
+<details><summary>Capture notes and source</summary><p>Each cue plays in isolation through the supplied ROM’s own sound driver using Game Music Emu. Audio is stored as 48 kHz mono PCM. Choosing a card plays it immediately. Use the waveform to seek. Space plays or pauses. Repeat follows the measured return point on music loops and restarts other clips.</p>
+<p>Hurry uses the driver’s low-time setting. These are isolated variants, including combinations that may not occur during play. The alternate event at $FC / $10 has no confirmed gameplay trigger. Names are descriptive. Stop commands and silent requests are omitted. The gold marker indicates an intro boundary.</p>
+<p id="source" class="mono"></p><p id="hash" class="mono"></p></details>
+</main>
+<script type="application/json" id="data">__AUDIO__</script>
+<script>
+const $=id=>document.getElementById(id), db=JSON.parse($('data').textContent), all=db.rows
+let tab='Music',visible=[],row=all[0],ctx,gain,node,offset=0,epoch=0,repeat=false,buffer,raf
+const duration=()=>row.samples/db.rate, start=()=>row.loop/db.rate
+function position(){
+ let t=node?ctx.currentTime-epoch:offset
+ if(repeat&&t>=duration())t=start()+(t-start())%(duration()-start())
+ return Math.max(0,Math.min(duration(),t))
+}
+const fmt=t=>Math.floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0')
+function frame(){
+ const c=$('scope'),w=c.width=Math.round(c.clientWidth*devicePixelRatio),h=c.height=Math.round(c.clientHeight*devicePixelRatio),g=c.getContext('2d'),t=position(),x=w*t/duration()
+ const step=w/row.peaks.length,peak=Math.max(...row.peaks)
+ row.peaks.forEach((v,i)=>{let y=Math.max(2,h*.85*Math.sqrt(v/peak));g.fillStyle=i*step<x?'#86e6c2':'#587284';g.fillRect(i*step,(h-y)/2,step*.72,y)})
+ if(start()>.05){g.fillStyle='#ffcd85';g.fillRect(w*start()/duration(),0,2,h)}
+ g.fillStyle='white';g.fillRect(x,0,2,h)
+ $('timer').textContent=fmt(t)+' / '+fmt(duration())
+ c.setAttribute('aria-valuenow',t.toFixed(3))
+ cancelAnimationFrame(raf);if(node)raf=requestAnimationFrame(frame)
+}
+function state(){
+ $('play').textContent=node?'Ⅱ Pause':'▶ Play'
+ document.querySelectorAll('.track').forEach(b=>{
+ const active=all[+b.dataset.id]===row
+ b.classList.toggle('selected',active)
+ b.firstChild.textContent=active&&node?'Ⅱ':'▶'
+ })
+ frame()
+}
+function stop(){if(node){node.onended=null;node.stop();node.disconnect();node=null}}
+function play(){
+ if(!ctx){ctx=new AudioContext({sampleRate:db.rate});gain=ctx.createGain();gain.connect(ctx.destination);gain.gain.value=$('volume').value/100}
+ ctx.resume();stop()
+ if(!buffer){
+ const raw=atob(row.wav)
+ buffer=ctx.createBuffer(1,row.samples,db.rate)
+ const data=buffer.getChannelData(0)
+ for(let j=0,k=44;j<row.samples;j++,k+=2)data[j]=((raw.charCodeAt(k)|raw.charCodeAt(k+1)<<8)<<16>>16)/32768
+ }
+ if(offset>=duration())offset=0
+ const s=node=ctx.createBufferSource();s.buffer=buffer;s.loop=repeat;s.loopStart=start();s.loopEnd=duration();s.connect(gain)
+ s.onended=()=>{if(node===s){node=null;offset=0;state()}}
+ epoch=ctx.currentTime-offset;s.start(0,offset);state()
+}
+function toggle(){if(node){offset=position();stop();state()}else play()}
+function select(r,auto){
+ stop();offset=0;row=r;buffer=null
+ $('type').textContent=r.group.toUpperCase()+'   /   '+(r.loop?'LOOP':'ONE SHOT')
+ $('name').textContent=r.name
+ $('save').href='data:audio/wav;base64,'+r.wav
+ $('save').download='SMB1-'+r.group+'-'+r.name.replace(/[^a-z0-9]+/gi,'-')+'.wav'
+ $('meta').textContent='$'+r.queue+' / $'+r.mask+'  ·  '+(r.fast?'Low time  ·  ':'')+(r.loop?'Repeat from '+fmt(start()):r.mask==='10'&&r.queue==='FC'?'Trigger unconfirmed':'Single cue')
+ $('hash').textContent='Selected WAV SHA-256  '+r.digest
+ $('compare').hidden=r.queue!=='FB'
+ $('compare').textContent=r.fast?'Normal version':'Hurry version'
+ $('scope').setAttribute('aria-valuemax',duration())
+ if(auto)play();else state()
+}
+
+function render(){
+ const query=$('search').value.trim().toLowerCase()
+ visible=all.filter(r=>(query||tab==='All'||r.group===tab)&&[r.name,r.group,r.queue+' / '+r.mask].join(' ').toLowerCase().includes(query))
+ $('tabs').innerHTML=['Music','Events','Effects','Hurry','All'].map(k=>'<button aria-pressed="'+((query?'All':tab)===k)+'">'+k+'</button>').join('')
+ $('status').textContent=visible.length+' cues'+(query?' across all groups':'')+'  ·  Select to play'
+ $('rows').innerHTML=visible.map(r=>'<button class="track" data-id="'+all.indexOf(r)+'"><span class="symbol">▶</span><span><b>'+r.name+'</b><br><code>'+r.group+' · $'+r.queue+' / $'+r.mask+'</code></span><time>'+fmt(r.samples/db.rate)+'</time></button>').join('')
+ $('next').disabled=$('prev').disabled=!visible.length;state()
+}
+function move(n){if(visible.length){let i=visible.indexOf(row);select(visible[i<0?(n>0?0:visible.length-1):(i+n+visible.length)%visible.length],true)}}
+$('play').onclick=toggle;$('next').onclick=()=>move(1);$('prev').onclick=()=>move(-1)
+$('loop').onclick=()=>{offset=position();repeat=!repeat;$('loop').setAttribute('aria-pressed',repeat);if(node)play()}
+$('volume').oninput=e=>{if(gain)gain.gain.setTargetAtTime(e.target.value/100,ctx.currentTime,.01)}
+$('tabs').onclick=e=>{if(e.target.tagName==='BUTTON'){tab=e.target.textContent;$('search').value='';render()}}
+$('search').oninput=render
+$('rows').onclick=e=>{const b=e.target.closest('button');if(b){const r=all[+b.dataset.id];if(r===row)toggle();else select(r,true)}}
+$('compare').onclick=()=>{tab=row.fast?'Music':'Hurry';$('search').value='';render();select(all.find(r=>r.group===tab&&r.mask===row.mask),true)}
+function seek(t){offset=Math.max(0,Math.min(duration(),t));if(node)play();else frame()}
+const canvas=$('scope')
+function scrub(e){seek((e.clientX-canvas.getBoundingClientRect().left)/canvas.clientWidth*duration())}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);scrub(e)}
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))scrub(e)}
+canvas.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();seek(position()+(e.key==='ArrowRight'?1:-1)*Math.min(2,duration()/10))}}
+window.onkeydown=e=>{if(e.code==='Space'&&!['INPUT','BUTTON','A','SUMMARY'].includes(e.target.tagName)){e.preventDefault();toggle()}}
+window.onresize=frame;$('source').textContent='ROM SHA-256  '+db.rom+' · Driver $'+db.driver
+render();select(row,false)
+</script></html>
