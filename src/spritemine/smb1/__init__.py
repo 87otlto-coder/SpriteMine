@@ -16,3 +16,16 @@ def runtime():
     if not all(v and Path(v).is_file() for v in (palette, mesen)):
         raise ValueError("Set SPRITEMINE_SMB1_PALETTE and SPRITEMINE_SMB1_MESEN to the local RGB profile and emulator.")
     return Path(palette).resolve(), Path(mesen).resolve()
+
+
+def audio_runtime():
+    """Use an explicit trusted override or the known local project installation."""
+    supplied = os.environ.get('SPRITEMINE_SMB1_GME')
+    if supplied:
+        path = Path(supplied)
+    else:
+        root = next((p for p in Path(__file__).resolve().parents if p.name.upper() == 'ROMMAGE'), None)
+        path = root / 'TOOLS/GameMusicEmu/gme.dll' if root else None
+    if not path or not path.is_absolute() or not path.is_file():
+        raise ValueError('Set SPRITEMINE_SMB1_GME to the absolute path of the trusted Game Music Emu DLL.')
+    return path.resolve()

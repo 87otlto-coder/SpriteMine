@@ -68,7 +68,8 @@ class Library:
 def full_creative_library(library):
     if library.rom_sha256 == SMB1_SHA:
         return (sum(e["section"] == "sprites" for e in library.entries.values()) == 177
-                and sum(e["section"] == "levels" for e in library.entries.values()) == 60)
+                and sum(e["section"] == "levels" for e in library.entries.values()) == 60
+                and sum(e["section"] == "audio" for e in library.entries.values()) == 40)
     report_path = library.directory / "build_report.json"
     if not report_path.is_file():
         return False
@@ -232,15 +233,22 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     if existing and existing.rom_sha256 == digest and full_creative_library(existing):
         return Library(existing.directory)
     cache.mkdir(parents=True, exist_ok=True)
-    destination = cache / f"{digest}-creative-v1"
+    version = "v2" if digest == SMB1_SHA else "v1"
+    destination = cache / f"{digest}-creative-{version}"
     if destination.is_dir():
         library = Library(destination)
         if library.rom_sha256 != digest or not full_creative_library(library):
             raise ValueError("Cached ROM identity or Creative coverage differs")
         return library
     if digest == SMB1_SHA:
-        from .smb1 import runtime
-        palette, mesen = runtime()
+        from .smb1 import runtime, audio_runtime
+        gme = audio_runtime()
+        legacy = cache / f"{digest}-creative-v1"
+        if legacy.is_dir():
+            options = ["--reuse-visuals", str(legacy.resolve())]
+        else:
+            palette, mesen = runtime()
+            options = ["--palette", str(palette), "--mesen", str(mesen)]
     staging = Path(mkdtemp(prefix="build-", dir=cache))
     output = staging / "library"
     log = staging / "build.log"
@@ -250,7 +258,7 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     if digest == SMB1_SHA:
         command = [sys.executable, "-u", "-m", "spritemine.cli", "smb1",
                    str(Path(rom_path).resolve()), "--out", str(output),
-                   "--palette", str(palette), "--mesen", str(mesen)]
+                   *options, "--gme", str(gme)]
     try:
         code = run_build(command, log, progress, cancel, cwd=Path(__file__).resolve().parents[2])
     except BaseException:

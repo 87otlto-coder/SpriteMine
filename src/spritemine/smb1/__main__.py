@@ -23,7 +23,7 @@ def read_image(path):
     return rom.image
 
 
-def extract(source, out, palette, mesen=None):
+def extract(source, out, palette, mesen=None, gme=None):
     image = read_image(source)
     if hashlib.sha256(palette.read_bytes()).hexdigest() != RGB_SHA:
         raise ValueError('Expected Mesen CE 2.2.1 default 2C02 RGB24 profile')
@@ -42,6 +42,8 @@ def extract(source, out, palette, mesen=None):
         steps = ['inventory.py']
         products = ['inventory.json', 'SMB1.html']
         if mesen:
+            from .audio import capture
+            audio = capture(image, gme) if gme else None
             steps += ['record.py', 'publish.py', 'environments/batch.py',
                       'environments/atlas.py', 'environments/verify.py']
             products += ['Characters/SMB1-Character-Archive.html',
@@ -52,7 +54,7 @@ def extract(source, out, palette, mesen=None):
                            env=env, cwd=HERE, check=True)
         result = work / 'result'
         if mesen:
-            publish(work, result, products, ROM_SHA)
+            publish(work, result, products, ROM_SHA, audio)
         else:
             result.mkdir()
             for name in products:
@@ -64,14 +66,26 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='spritemine smb1')
     parser.add_argument('rom', type=Path)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--palette', type=Path, required=True)
+    parser.add_argument('--palette', type=Path)
+    parser.add_argument('--gme', type=Path, help='Also capture audio using Game Music Emu')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--mesen', type=Path)
     mode.add_argument('--inventory-only', action='store_true')
+    mode.add_argument('--reuse-visuals', type=Path, help='Upgrade a verified SMB1 visual library')
     args = parser.parse_args(argv)
+    if args.inventory_only and args.gme:
+        parser.error('--inventory-only cannot include --gme')
+    if args.reuse_visuals and not args.gme:
+        parser.error('--reuse-visuals requires --gme')
+    if not args.reuse_visuals and not args.palette:
+        parser.error('--palette is required for visual extraction')
     try:
-        extract(args.rom, args.out, args.palette, args.mesen)
-    except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+        if args.reuse_visuals:
+            from .library import upgrade
+            upgrade(read_image(args.rom), args.reuse_visuals, args.out, args.gme)
+        else:
+            extract(args.rom, args.out, args.palette, args.mesen, args.gme)
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
     return 0
 

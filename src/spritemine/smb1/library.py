@@ -23,7 +23,7 @@ def animation(strip, clip):
     return data.getvalue()
 
 
-def publish(work, result, products, digest):
+def publish(work, result, products, digest, audio=None):
     builder = Builder(result, rom_sha256=digest)
     for name in products:
         builder.keep_detail(work / name, name, 'SMB1 archive')
@@ -57,10 +57,56 @@ def publish(work, result, products, digest):
                     provenance=dict(stage='panoramas', source_file=products[3],
                                     route_offset=row['offset'], palette=atlas['palette']),
                     meta=dict(row, level=row['stage'], playback_mode='static'))
-    builder.finish(dict(game='smb1', coverage_note='Staged poses and static terrain. Audio excluded.'))
+    if audio is not None:
+        from .audio import add_audio
+        add_audio(builder, audio)
+    finish(builder)
+
+
+def finish(builder):
+    result = builder.out
+    note = 'Staged poses and static terrain.'
+    if any(e['section'] == 'audio' for e in builder.entries):
+        note += ' Includes isolated audio requests.'
+    builder.finish(dict(game='smb1', coverage_note=note))
     index = result / 'index.html'
     index.write_text(index.read_text('utf8').replace('SMB3 library','SMB1 library').replace(
         'Super Mario Bros. 3 (US PRG1)', 'Super Mario Bros.'), encoding='utf8')
     problems = verify(result)['problems']
     if problems:
         raise ValueError(problems[0])
+
+
+def upgrade(image, legacy, output, gme):
+    """Build a new library without changing the verified visual cache."""
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from ..workbench_model import Library
+    from . import ROM_SHA
+    from .audio import add_audio, capture
+
+    if output.exists():
+        raise FileExistsError(output)
+    print('Verifying existing SMB1 visual library', flush=True)
+    library = Library(legacy)
+    if (library.rom_sha256 != ROM_SHA or len(library.entries) != 237
+            or sum(e['section'] == 'sprites' for e in library.entries.values()) != 177
+            or sum(e['section'] == 'levels' for e in library.entries.values()) != 60):
+        raise ValueError('Expected an SMB1 library with 177 character and 60 environment entries')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        builder = Builder(Path(tmp) / 'result', rom_sha256=ROM_SHA)
+
+        def copy(record):
+            path = record['path']
+            return builder.copy(library.path(path), path, expect_sha256=record['sha256'])
+
+        for detail in library.catalog['detail_files']:
+            builder.detail_files.append(dict(what=detail['what'], **copy(detail)))
+        for e in library.entries.values():
+            builder.add(e['id'], e['section'], e['kind'], e['name'], e['label'],
+                        [copy(f) for f in e['files']], tags=e['tags'],
+                        provenance=e['provenance'], meta=e['meta'])
+        add_audio(builder, capture(image, gme))
+        finish(builder)
+        builder.out.rename(output.resolve())
