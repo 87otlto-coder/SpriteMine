@@ -1,0 +1,88 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tengen Tetris · Visual archive</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e141b;color:#ecf4fa;font:15px/1.5 "Segoe UI",sans-serif;--mint:#86e6c2;--rule:#30404e;--soft:#afc1ce}
+main,header,nav,footer{max-width:1460px;margin:auto;padding:0 4vw}header{padding-top:42px;padding-bottom:24px;display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(33px,5vw,62px);letter-spacing:-.055em;line-height:1.22}h1 span{color:var(--mint)}p,small{color:var(--soft)}b,small,code,output{font:13px/1.6 Consolas,monospace}b{font-weight:bold;color:var(--mint);letter-spacing:.09em;text-transform:uppercase}
+#strip{display:flex;gap:9px}#strip canvas{width:clamp(27px,4vw,58px)}
+.bar{position:sticky;top:0;background:#121c25f7;border-block:1px solid var(--rule);z-index:2}
+nav,.tools{display:flex;align-items:center;gap:8px}nav{padding-block:10px}#links{display:flex;overflow:auto;gap:3px;flex:1;scrollbar-width:thin}
+button,select,a{font:600 14px "Segoe UI",sans-serif;background:#223341;color:inherit;border:1px solid #3b5060;border-radius:7px;padding:8px 12px;cursor:pointer;text-decoration:none;white-space:nowrap}
+a{background:none;border-color:transparent;color:var(--soft)}button:hover,a:hover,button:focus-visible{border-color:var(--mint);color:var(--mint)}
+section{scroll-margin-top:76px;margin:36px 0 46px}h2{font-size:26px;letter-spacing:-.03em}h2 small{color:var(--mint);margin-left:12px}
+.grid{display:grid;gap:15px;margin-top:17px;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr))}
+.compact{grid-template-columns:repeat(auto-fit,minmax(min(162px,100%),1fr))}.card{border-radius:12px;background:#1a252e;overflow:hidden;text-align:left;white-space:normal;font:inherit;border-color:var(--rule);padding:0;display:flex;flex-direction:column}
+.stage{background:#080e14;display:grid;place-items:center;width:100%;padding:10px;position:relative}
+.compact .stage,dialog .stage{background:repeating-conic-gradient(#121d27 0 25%,#14212b 0 50%) 0 0/22px 22px}
+canvas{image-rendering:pixelated;display:block;max-width:100%;height:auto}.stage canvas{width:100%}.compact canvas{width:128px}.compact .stage{height:165px}
+.label{padding:13px 15px;width:100%}.label strong{display:block;font-size:17px;margin-bottom:4px}.label small{display:block}
+em{display:none;font:11px Consolas,monospace;color:#ffcd85;background:#101922eb;padding:4px 7px;border-radius:4px;text-transform:uppercase}
+dialog{border:1px solid #465e6f;border-radius:15px;color:inherit;background:#19252f;padding:18px;width:min(690px,96vw);max-height:96vh}dialog::backdrop{background:#03080ddd}
+dialog .stage{margin:12px 0;border-radius:8px}dialog canvas{max-height:49vh;object-fit:contain}dialog .tools{flex-wrap:wrap;margin:12px 0}
+input{flex:1;min-width:65px;accent-color:var(--mint)}#close{float:right}#inspect{color:var(--mint)}footer{padding-bottom:50px;overflow-wrap:anywhere}#pause{color:var(--mint)}
+@media(max-width:650px){nav{flex-wrap:wrap}#links{flex-basis:100%}section{scroll-margin-top:128px}.compact{grid-template-columns:1fr 1fr}.grid{gap:10px}.label{padding:10px}header{padding-top:24px}}
+</style>
+<header><div><b>SpriteMine &nbsp; / &nbsp; NES visual archive</b><h1>Tengen <span>Tetris</span></h1><p>7 pieces &nbsp;·&nbsp; 19 orientations &nbsp;·&nbsp; 2 dance formations &nbsp;·&nbsp; 1,024 tiles</p></div><div id="strip"></div></header>
+<div class="bar"><nav><div id="links"></div><button id="pause">Pause all</button><select id="speed" aria-label="Playback speed"><option value=".25">¼ speed</option><option value=".5">½ speed</option><option value="1" selected>1× speed</option><option value="2">2× speed</option></select></nav></div>
+<main></main><footer><b>Source record</b><p>Private ROM study · Mesen CE · NTSC timing · silent. Captures cover selected states. Staged sequences use temporary RAM changes. Replays restart at the end of each excerpt.</p><code id="hash"></code></footer>
+<dialog id="detail"><button id="close">Close</button><b id="tag"></b><h2 id="name"></h2><div class="stage"><canvas id="view"></canvas></div>
+<div class="tools" id="controls"><button id="run">Pause</button><button id="prev" aria-label="Previous pose">‹</button><input type="range" min="0" id="seek" aria-label="Pose"><button id="next" aria-label="Next pose">›</button><output id="pos"></output></div>
+<p id="info"></p><small id="inspect"></small><div class="tools"><button id="frame">Save PNG</button><button id="atlas">Sprite sheet</button><button id="record">Timing &amp; source JSON</button></div></dialog>
+<script>
+const db=__DB__, q=id=>document.getElementById(id), modal=q('detail'), view=q('view');
+const notes={'Motion':'Choose the playback speed above. Open a clip to step through each change. Bonus scenes were triggered in memory.',
+'Backgrounds':'The tile layer by itself. Score digits and other fixed artwork can remain baked into the background.',
+'Screens':'Complete frames from the title, setup menus and attract mode.',
+'Pieces':'Four rotation states per piece, centred for comparison. Identical views share a cell. The turn speed is for display.',
+'Solo dancers':'Six stage positions, isolated on transparent backgrounds. Each pose keeps its original duration.',
+'Paired dancers':'Eight positions in cooperative play. These are individual performances, not a count of unique characters.',
+'Tile banks':'Four 4 KiB pages. Each sheet shows 256 8 × 8 tiles in a neutral palette. Select a sheet to inspect offsets.'};
+let clock=0,last=performance.now(),playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,focusItem=null,play=false,time=0;
+const cards=[];
+function draw(c,o,j){
+ const a=o.a,k=a.seq[j][0];
+ if(!o.im.naturalWidth)return;
+ const ctx=c.getContext('2d');ctx.clearRect(0,0,a.w,a.h);ctx.drawImage(o.im,k%a.cols*a.w,Math.floor(k/a.cols)*a.h,a.w,a.h,0,0,a.w,a.h);
+}
+function index(o,t){return o.ends.findIndex(x=>x>t%o.total)}
+function show(j){
+ const o=focusItem,a=o.a;draw(view,o,j);q('seek').value=j;q('pos').textContent=(j+1)+' / '+a.seq.length+' · '+a.seq[j][1]+' ticks';q('run').textContent=play?'Pause':'Play'
+}
+function openCard(o){
+ focusItem=o;const a=o.a;time=clock%o.total;play=playing&&a.seq.length>1;
+ q('name').textContent=a.title;q('tag').textContent=a.group+' / '+a.kind;view.width=a.w;view.height=a.h;
+ q('info').textContent=a.desc;q('inspect').textContent=a.w+' × '+a.h+' px · '+a.count+' unique PNG cells · '+(a.take==='CHR'?'Move over the sheet to locate a tile':a.take+' / first frame '+a.start);
+ q('controls').style.display=a.seq.length>1?'flex':'none';q('atlas').hidden=a.count===1;q('seek').max=a.seq.length-1;
+ modal.showModal();show(index(o,time))
+}
+for(const [g,note] of Object.entries(notes)){
+ const group=db.items.filter(a=>a.group===g),s=document.createElement('section'),id='group'+cards.length;
+ s.id=id;s.innerHTML='<h2>'+g+'<small>'+String(group.length).padStart(2,'0')+'</small></h2><p>'+note+'</p><div class="grid'+(group[0].w<=32?' compact':'')+'"></div>';
+ document.querySelector('main').append(s);q('links').insertAdjacentHTML('beforeend','<a href="#'+id+'">'+g+'</a>');
+ for(const a of group){
+ const btn=document.createElement('button');btn.className='card';
+ btn.innerHTML='<span class="stage"><canvas width="'+a.w+'" height="'+a.h+'"></canvas>'+(a.w>=128?'<em>'+a.kind+'</em>':'')+'</span><span class="label"><strong>'+a.title+'</strong><small>'+(a.w>=128?a.kind+' · ':'')+''+(a.count>1?a.count+' cells · '+(a.seq.reduce((n,p)=>n+p[1],0)/60.0988).toFixed(2)+' s':a.w+' × '+a.h+' px')+'</small></span>';
+ s.lastChild.append(btn);const im=new Image(),c=btn.querySelector('canvas');let total=0;
+ const ends=a.seq.map(p=>total+=p[1]),o={a,im,c,ends,total,old:-1};cards.push(o);
+ im.onload=()=>{draw(c,o,0);o.old=0;if(g==='Pieces'){const icon=c.cloneNode();draw(icon,o,0);q('strip').append(icon)}if(focusItem===o)show(index(o,time))};
+ im.src='data:image/png;base64,'+a.png;btn.onclick=()=>openCard(o)
+ }}
+function tick(now){
+ const dt=(now-last)*.0600988*Number(q('speed').value);last=now;
+ if(modal.open){if(play){time+=dt;show(index(focusItem,time))}}
+ else if(playing){clock+=dt;for(const o of cards){if(o.ends.length<2)continue;const j=index(o,clock);if(o.old!==j){draw(o.c,o,j);o.old=j}}}
+ requestAnimationFrame(tick)
+}
+function sync(){q('pause').textContent=playing?'Pause all':'Play all'}
+sync();q('pause').onclick=()=>{playing=!playing;sync()};q('close').onclick=()=>modal.close();q('run').onclick=()=>{play=!play;show(index(focusItem,time))};
+function jump(j){const e=focusItem.ends;j=(j+e.length)%e.length;time=j?e[j-1]:0;play=false;show(j)}
+q('prev').onclick=()=>jump(+q('seek').value-1);q('next').onclick=()=>jump(+q('seek').value+1);q('seek').oninput=e=>jump(+e.target.value);
+view.onpointermove=e=>{
+ const a=focusItem.a;if(a.take!=='CHR')return;
+ const r=view.getBoundingClientRect(),size=Math.min(r.width,r.height),x=Math.floor((e.clientX-r.left-(r.width-size)/2)*16/size),y=Math.floor((e.clientY-r.top-(r.height-size)/2)*16/size);
+ if(x>=0&&x<16&&y>=0&&y<16)q('inspect').textContent='Tile $'+(y*16+x).toString(16).toUpperCase().padStart(2,'0')+' · ROM offset $'+(a.start+(y*16+x)*16).toString(16).toUpperCase()
+};
+function save(url,suffix){const link=document.createElement('a');link.href=url;link.download=focusItem.a.title.replace(/[^a-z0-9]+/gi,'-')+suffix;link.click()}
+q('frame').onclick=()=>save(view.toDataURL(),'-'+q('seek').value+'.png');q('atlas').onclick=()=>save(focusItem.im.src,'-sheet.png');
+q('record').onclick=()=>{const {png,...a}=focusItem.a;save('data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({...a,sha256:db.sha,recipe:db.recipes[a.take],ticksPerSecond:60.0988,seqFormat:'[zero-based sheet cell, display ticks], row-major. Static image duration is a placeholder. CHR start is a file offset.'},null,2)),'.json')};
+q('hash').textContent='SHA-256 '+db.sha;requestAnimationFrame(tick)
+</script></html>

@@ -1,6 +1,6 @@
 # SpriteMine — Creative Asset Workbench
 
-**Tetris (Tengen)** · Open the supported NES image or ZIP to extract 21 audio cues and an offline player. [Setup and verification](docs/TENGEN.md)
+**Tetris (Tengen)** · Open the supported NES image or ZIP to extract 44 visual entries, 21 audio cues and both offline galleries. [Setup and verification](docs/TENGEN.md)
 
 **Super Mario Bros.** Open the supported ROM in Workbench to build a private library of characters, environments and 40 audio cues. See [SMB1 setup and verification](docs/SMB1.md).
 

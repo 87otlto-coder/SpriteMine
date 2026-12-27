@@ -123,7 +123,7 @@ def publish(builder, rows, period, dll_sha):
     template = Path(__file__).with_name("player.html").read_text(encoding="utf-8-sig")
     page = template.replace("__AUDIO__", json.dumps(db, separators=(",", ":")))
     builder.detail_files.append(dict(what="Tengen sound archive", **builder.write(page.encode(), PLAYER)))
-    builder.finish(dict(game="tengen", coverage_note="Isolated Tengen audio. Some gameplay labels are tentative."))
+    builder.finish(dict(game="tengen", coverage_note="Selected Tengen visuals and isolated audio. Some gameplay labels are tentative."))
     index = builder.out / "index.html"
     index.write_text(index.read_text("utf8").replace("SMB3 library", "Tetris (Tengen) library").replace(
         "Super Mario Bros. 3 (US PRG1)", "Tetris (Tengen)"), encoding="utf8")
@@ -147,6 +147,8 @@ def build(source, output, dll):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         builder = Builder(Path(temp)/"library", rom_sha256=ROM_SHA)
+        from .visuals import extract
+        extract(builder, rom, Path(temp))
         publish(builder, rows, period, sha(dll.read_bytes()))
         builder.out.rename(output.resolve())
 
