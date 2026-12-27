@@ -137,3 +137,38 @@ def test_capture_boundaries(tmp_path):
     path.write_bytes(data[:-1])
     with pytest.raises(ValueError, match="Truncated"):
         Take(tmp_path, recipe)
+
+
+def test_bridge_bundle_parts_ticks_and_cues(tmp_path):
+    import json
+    from spritemine import animbundle
+
+    library = tmp_path / "library"
+    builder = audio.Builder(library, rom_sha256=tengen.ROM_SHA)
+    visual_fixture(builder, "Pieces", "Test")
+    visual_fixture(builder, "Backgrounds", "Test")
+    visual_fixture(builder, "Motion", "Test")
+    audio.publish(builder, list(synthetic_rows()), 799, "test")
+    out = tmp_path / "bundles"
+    summary = animbundle.export_all_bundles(library, out, parts=("sprites", "terrain", "maps", "audio"))
+    assert summary["bundles"] == 24 and not summary["failed"]
+    animations = [json.loads(p.read_text()) for p in out.glob("*/bundle.json")]
+    assert {a["source"]["part"] for a in animations} == {"sprites", "stages", "screens"}
+    for a in animations:
+        assert a["source"]["game"] == "Tetris (Tengen)"
+        assert a["source"]["rom_sha256"] == tengen.ROM_SHA
+        assert [f["ticks"] for f in a["frames"]] == [3, 6]
+        assert a["timebase"]["hz_num"] == 600988
+        assert not a["playback"]["loop"]["verified"]
+    sounds = [json.loads(p.read_text()) for p in out.glob("*/sound.json")]
+    loops = [s["loop"]["record"]["loop"] for s in sounds if s["loop"]]
+    assert len(loops) == 4
+    assert all((item["start_sample"], item["end_sample"]) == (4, 512) for item in loops)
+    classes = json.loads((out / "classification.json").read_text())
+    assert classes["asset_ids"] == "stable"
+    assert classes["entries"][tengen.visual_id("Pieces", "Test")]["category"] == "item"
+    assert animbundle.export_all_bundles(library, tmp_path / "only")["bundles"] == 1
+    sheet = next(library.rglob("*pieces-test.png"))
+    sheet.write_bytes(b"changed")
+    failed = animbundle.export_all_bundles(library, tmp_path / "damaged")
+    assert not failed["bundles"] and "hash" in failed["failed"][0]["reason"]

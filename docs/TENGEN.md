@@ -21,3 +21,16 @@ To run synthetic tests in the development checkout with Pillow and pytest instal
     Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-SMB1'
     $env:PYTHONPATH = 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-SMB1\src'
     python -B -m pytest -q tests/test_tengen.py tests/test_workbench.py
+
+## ScummBucketBridge
+
+Use Other games in ScummBucket and open the Tetris (Tengen) export. The existing bridge uses an smb3- prefix for all SpriteMine ROM cache folders. The game and edition come from the manifests. The bridge also generates its own placeholder identity room with SMB3 wording. It is excluded from the counts below.
+
+The SpriteMine bundle build command recognises the verified Tengen ROM or ZIP. Pass --library to use a verified combined Workbench library. With no explicit library it builds or reuses one under --cache. The default parts export all 65 assets.
+
+- sprites exports seven pieces and fourteen dancer performances as objects.
+- terrain exports eight backgrounds as rooms.
+- maps exports six screens, five motion clips and four CHR sheets as rooms.
+- audio exports twenty-one WAVs and preserves four music loop ranges in samples.
+
+Visual timing comes from the sheet sequence in game ticks. Repeating a clip for preview does not verify a seamless loop. Keep exports and catalogues private.
