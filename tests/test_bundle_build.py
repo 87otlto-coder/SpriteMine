@@ -304,3 +304,12 @@ def test_a_step_that_fails_after_the_library_stops_the_build(tmp_path, monkeypat
                  "--parts", "sprites", "terrain"]) == 2
     assert "animated terrain failed (exit 5)" in capsys.readouterr().err
     assert [p.suffix for p in (tmp_path / "c").iterdir()] == [".log"] and not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize("command", [["sequences"], ["bundle", "build"], ["bundle", "export-all"]])
+def test_commands_run_as_a_module(command):
+    import os
+    import subprocess
+    env = dict(os.environ, PYTHONPATH=str(bundle_build.REPO / "src"))
+    done = subprocess.run([sys.executable, "-m", "spritemine.cli", *command, "--help"], capture_output=True, text=True, env=env)
+    assert done.returncode == 0 and "usage" in done.stdout, done.stderr
