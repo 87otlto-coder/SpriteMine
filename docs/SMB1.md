@@ -18,7 +18,7 @@ Replace the --mesen argument and its value with --inventory-only for inventory.j
 
 ## Verification and scope
 
-- The 857 inventory rows include candidate sprite parts and audio references. The separate audio pass plays the driver directly. Bridge support remains outside this builder.
+- The 857 inventory rows include candidate sprite parts and audio references. The separate audio pass plays the driver directly. The bridge export is described below.
 - inputs.json holds controller instructions and RAM staging rules. Each of 133 recordings is replayed and compared before publishing. Workers check pixels against the emulator and compare consecutive periods for loops. The 177 entries include staged poses and short sequences. PNG strips and timing JSON preserve source timing. APNG previews use rounded milliseconds at 60 ticks per second.
 - The terrain parser runs in 55 area/world combinations. Workers compare tile numbers and palette attributes against PPU nametables and independently check output pixels. The 60 entries cover 32 stages, 19 bonus visits and 9 connections across 34 layouts. The top 32 pixels are omitted. Shared rooms repeat by route. Castles 4-4, 7-4 and 8-4 are linearised. Panoramas exclude sprite layers, moving platforms and dynamic palette effects.
 - The workers run with interpreter optimisation disabled for data checks. The source ROM stays read only. Staging changes emulated state and does not demonstrate gameplay reachability.
@@ -41,3 +41,13 @@ Run the separate audio pass from this checkout with the trusted local Game Music
     python -m pytest -q tests/test_smb1_audio.py
 
 The adapter calls the supplied image's own driver at $F2D0 in memory. Each isolated request runs twice. The publisher checks for silence, full-scale clipping, repeatability and release tails. Looping cues use a separate diagnostic run to locate three recurring driver entries. The playback copy contains no markers. Converted audio is mono 48 kHz 16-bit PCM. The selected 40 requests include seven low-time variants, with descriptive names and no assertion that all variants occur during normal gameplay. Event $FC/$10 has no verified in-game trigger. Workbench includes this player as Audio/SMB1-Audio-Archive.html alongside the individual WAV files.
+
+## ScummBucketBridge
+
+The SpriteMine bundle build command recognises the verified SMB1 ROM or ZIP and builds or reuses the combined Workbench library under --cache. Pass --library to use a verified one. The default parts export all 277 entries.
+
+- sprites exports 177 actions. All actions of one actor belong to one object, with the action as the sequence title.
+- terrain exports 60 level views as rooms.
+- audio exports 40 WAVs with the loop ranges found from the driver markers.
+
+Frame timing comes from the recorded game ticks. A loop is marked verified only for clips of kind Loop, where the next period in the emulator showed the same pictures. The game has no maps part. Keep exports and catalogues private.

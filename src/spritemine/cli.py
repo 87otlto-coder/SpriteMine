@@ -56,10 +56,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 def _bundle_export(argv: list[str]) -> int:
     """spritemine bundle export --library DIR --entry ID_OR_NAME --out DIR  (animbundle/1, see docs/ANIMBUNDLE.md)"""
     from pathlib import Path
@@ -145,3 +141,7 @@ def _bundle_export_all(argv: list[str]) -> int:
     except (BundleError, OSError, ValueError) as exc:
         print(f"SpriteMine: {exc}", file=sys.stderr)
         return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

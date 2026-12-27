@@ -6,6 +6,13 @@
 
 **Updated: 2026-11-22 — owner-approved creative production realignment.** GitHub is authoritative. This file distinguishes merged code, unmerged evidence and actual creative outputs.
 
+## ROM to ScummBucketBridge for three games (2026-12-27)
+
+`spritemine bundle build` exports Super Mario Bros. ([SMB1.md](SMB1.md)), Tetris (Tengen) ([TENGEN.md](TENGEN.md)) and Super Mario Bros. 3
+([ANIMBUNDLE.md](ANIMBUNDLE.md)) from their ROMs. For Super Mario Bros. 3 the build now includes split sequences, stills and the rooms with composed enemies
+and animated terrain. Run on the project PC: all three opened in ScummBucket; Super Mario Bros. 3 took 71 minutes and matched
+the combined export of 24 December (174 objects, 222 levels, 139 animated rooms, 85 sounds), except 201 panoramas (optional) and the enemies of W707L.
+
 ## Animated-asset bundle export (2026-12-21, feature branch)
 
 `spritemine bundle export` writes captured sprite sequences from a finished library as `animbundle/1` folders for the
