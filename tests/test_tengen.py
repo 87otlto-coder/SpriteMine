@@ -7,7 +7,7 @@ import wave
 import pytest
 
 from spritemine import tengen, workbench_model as wb
-from spritemine.tengen import __main__ as audio
+from spritemine.tengen import __main__ as audio, bridge as tengen_bridge
 
 
 def synthetic_rows():
@@ -167,6 +167,8 @@ def test_bridge_bundle_parts_ticks_and_cues(tmp_path):
     classes = json.loads((out / "classification.json").read_text())
     assert classes["asset_ids"] == "stable"
     assert classes["entries"][tengen.visual_id("Pieces", "Test")]["category"] == "item"
+    sound = lambda name: tengen_bridge.classification(dict(section="audio", name=name, id="x"))["category"]
+    assert [sound("Events / " + name) for name in ("Title screen", "Event $0D", "Game over")] == ["music", "music", "jingle"]
     assert animbundle.export_all_bundles(library, tmp_path / "only")["bundles"] == 1
     sheet = next(library.rglob("*pieces-test.png"))
     sheet.write_bytes(b"changed")

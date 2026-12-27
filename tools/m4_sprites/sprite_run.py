@@ -407,11 +407,14 @@ def stretches(owner: tuple, found: list, chains: dict) -> list[dict]:
     return out
 
 
-def animation_sequences(found_stretches: list, longest: int = 600, keep: int = 3) -> list[dict]:
+def animation_sequences(found_stretches: list, longest: int = 600, keep: int = 3, cover_all: bool = False,
+                        most: int = 60) -> list[dict]:
     """The stretches that show the most different poses, best first, each cut at ``longest`` game frames.
 
     It is a captured stretch of play with real timing, not the game's own animation table, and may begin or end
-    partway through a cycle.
+    partway through a cycle. With ``cover_all`` the first ``keep`` are followed by every further stretch that shows
+    a pose none of the earlier ones show (at most ``most`` stretches in all), so that no pose seen inside an
+    animation is lost for want of room.
     """
     out = []
     for stretch in found_stretches:
@@ -425,7 +428,19 @@ def animation_sequences(found_stretches: list, longest: int = 600, keep: int = 3
             total += step["frames"]
         out.append(dict(stretch, frames=total, steps=cut))
     out.sort(key=lambda s: (-len({x["pose"] for x in s["steps"]}), -s["frames"], s["run"]))
-    return out[:keep]
+    kept = out[:keep]
+    if cover_all:
+        seen = {x["pose"] for q in kept for x in q["steps"]}
+        rest = out[keep:]
+        while rest and len(kept) < most:
+            best = max(rest, key=lambda q: (len({x["pose"] for x in q["steps"]} - seen), -q["frames"]))
+            gain = {x["pose"] for x in best["steps"]} - seen
+            if not gain:
+                break
+            kept.append(best)
+            seen |= gain
+            rest.remove(best)
+    return kept
 
 
 CONTEXT, LONGEST_ADDED_HOLD = 16, 32          # game frames
@@ -553,7 +568,7 @@ def write_library(library: dict, output: Path, chr_rom: bytes, rgb: bytes, names
             played = {"anchor": edge, "poses_shown": len({s["pose"] for q in reel for s in q["steps"] if s["pose"] < len(found)}),
                       "frames_seen_once": len({s["pose"] for q in reel for s in q["steps"] if s["pose"] >= len(found)}),
                       "stretches": [{k: q[k] for k in ("run", "slot", "first_frame", "frames")} for q in reel]}
-        sequences = animation_sequences(stretches(owner, found, chains))       # sheet poses only
+        sequences = animation_sequences(stretches(owner, found, chains), cover_all=True)       # sheet poses only
         for sequence in sequences:
             sequence["steps"] = [{"pose": s["pose"], "frames": s["frames"],
                                   "object_state": STATE_NAMES.get(s["object_state"], s["object_state"])}

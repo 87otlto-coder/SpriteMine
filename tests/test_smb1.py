@@ -77,6 +77,7 @@ def test_smb1_library_identity(tmp_path):
 
 def test_bridge_groups_actions_by_actor_and_keeps_ticks_and_loops(tmp_path):
     from spritemine import animbundle
+    from spritemine.smb1 import bridge as smb1_bridge
     from spritemine.unified.catalog import Builder
 
     library = tmp_path / "library"
@@ -117,3 +118,6 @@ def test_bridge_groups_actions_by_actor_and_keeps_ticks_and_loops(tmp_path):
     assert classes["asset_ids"] == "stable"
     assert {k: v["category"] for k, v in classes["entries"].items()} == {
         "sprite:smb1:enemies-bowser": "boss", "sprite:smb1:mario-small_mario": "player", "level:smb1:1-1-01-0": "level", "audio:smb1:FB-01": "music"}
+    row = dict(section="levels", tags=["Level", "World 1"], meta=dict(level="1-4"), id="x")
+    assert classes["entries"]["sprite:smb1:enemies-bowser"]["subcategory"] == "Boss"
+    assert smb1_bridge.classification(row)["subcategory"] == "Castle"

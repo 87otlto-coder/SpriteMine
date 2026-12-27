@@ -222,7 +222,9 @@ Every entry carries an optional `classification` (`src/spritemine/classify.py`):
 (`kind` = the producing stage already says it, `reference-name` = mapped from a reference-disassembly label, `none`),
 `confidence` (`stated`, `name-table`, `name-pattern`, `none`) and a `note`. It says what kind of thing an entry is, never
 who it is, and it is not looked up from pixels. An entry nothing supports stays `unclassified` with the reason in `note`.
-Level labels such as `T<n>`, `ST`, `I<n>` and `H<n>` are grouped as `special-course` because their meaning was not determined.
+World 5 `T<n>`/`TD` are towers, World 8 `T<n>` tanks, `BS` the battleships and `H<n>` hand traps, World 7 `I<n>` piranha plant stages and
+World 2 `ST` the desert; the same patterns in any other world stay `special-course`. A bundle export always applies the rules of the
+current code, also to a library built earlier.
 Search finds entries by category (it is in the SQLite and full-text index).
 
 ```powershell

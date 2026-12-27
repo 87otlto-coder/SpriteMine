@@ -137,11 +137,20 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
         if bridge:
             table = {bridge.asset(e): bridge.classification(e) for e in rows}
         else:
-            table = {e["id"]: e.get("classification") or classify.classify_entry(e) for e in rows}
+            table = {e["id"]: classify.classify_entry(e) for e in rows}      # today's rules, not those of the library's build
         stable = {"asset_ids": "stable"} if bridge else {}
         (out / "classification.json").write_text(json.dumps({**stable, "schema": classify.SCHEMA, "rom_sha256": catalog["rom_sha256"],
                                                              "entries": table}, indent=1) + "\n", "utf-8")
     return summary
+
+
+def _still_title(n: int, total: int, pose: dict) -> str:
+    """Neutral and evidence based: the pose number and the object states the capture saw it in."""
+    states = sorted(pose.get("object_states") or {})
+    frames = sorted(pose.get("mario_frames") or {})
+    names = [c for v in frames for c in (pose["mario_frames"][v].get("candidate_names") or [])]
+    extra = (f", Player_Frame {'/'.join(frames)}" + (f" ({names[0]})" if len(names) == 1 else "")) if frames else ""
+    return f"single pose {n + 1} of {total}" + (f", state {'/'.join(states)}" if states and states != ["normal"] else "") + extra
 
 
 def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None,
@@ -181,13 +190,17 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
                     and r.get("object_id") == record.get("id")), None)
         stretches = seqmod.as_stretches(rec) if rec else []
     sequences = stretches
-    if not sequences and stills:
-        sequences = [{"steps": [{"pose": n, "frames": 1, "object_state": None}], "run": pose.get("first_seen", {}).get("run"),
-                      "first_frame": pose.get("first_seen", {}).get("frame"), "frames": 1, "slot": None,
-                      "_split": {"id": f"{record['name']}.pose{n}", "title": f"still, pose {n + 1} of {len(poses)}", "kind": "still",
-                                 "action": None, "action_basis": "none", "orientation": None, "orientation_basis": None,
-                                 "player_frames": [], "object_states": [], "occurrences": pose.get("times_seen")}}
-                     for n, pose in enumerate(poses) if images[n] is not None]
+    if stills:
+        covered = {p for q_ in sequences for p in (st["pose"] for st in q_["steps"])}
+        only_new = bool(sequences)             # with sequences present, add a still only for a pose seen at least 3 times
+        sequences = list(sequences) + [
+            {"steps": [{"pose": n, "frames": 1, "object_state": None}], "run": pose.get("first_seen", {}).get("run"),
+             "first_frame": pose.get("first_seen", {}).get("frame"), "frames": 1, "slot": None,
+             "_split": {"id": f"{record['name']}.pose{n}", "title": _still_title(n, len(poses), pose), "kind": "still",
+                        "action": None, "action_basis": "none", "orientation": None, "orientation_basis": None,
+                        "player_frames": [], "object_states": [], "occurrences": pose.get("times_seen")}}
+            for n, pose in enumerate(poses)
+            if images[n] is not None and n not in covered and (not only_new or (pose.get("times_seen") or 0) >= 3)]
     if not sequences:
         raise BundleError(f"{row['id']} has no captured animation sequences (fewer than two poses were seen in play)")
 

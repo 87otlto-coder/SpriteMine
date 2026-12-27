@@ -218,6 +218,42 @@ def label(seg: dict, suit: str | None, water: bool) -> tuple[str | None, dict]:
     return (sorted(common)[0] if len(common) == 1 else None), ev
 
 
+def _tiles(record: dict, poses) -> set:
+    out = set()
+    for n in poses:
+        for sp in record["poses"][n].get("sprites", []):
+            out.add((sp.get("chr_offset_top"), sp.get("chr_offset_bottom")))
+    return out
+
+
+def _name_from_routine(name: str, seq: dict) -> None:
+    from . import object_evidence
+    ev = object_evidence.name_sequence(name, seq)
+    if ev:
+        seq["action"], seq["action_basis"] = ev["action"], "routine+capture"
+        seq["evidence"] = {"routine": ev["routine"], "rule": ev["rule"], "expected_hold": ev["hold"], "expected_period": ev["period"],
+                           "capture_agrees": "pose count and hold length match the routine"}
+
+
+def _sequence_of(seg: dict, action, ev: dict, key: tuple, items: list, variant: int, min_cycle_steps: int = 4) -> dict:
+    n = len(seg["steps"])
+    distinct = len({s["pose"] for s in seg["steps"]})
+    kind = "cycle" if n >= min_cycle_steps and distinct >= 2 else ("hold" if distinct == 1 else "short")
+    holds: dict[int, list] = {}
+    for s in seg["steps"]:
+        holds.setdefault(s["pose"], []).append(s["frames"])
+    return {"kind": kind, "action": action, "variant": variant,
+            "action_basis": "reference-equate" if action else "none",
+            "player_frames": [f"0x{v:02X}" for v in seg["player_frames"]], "object_states": seg["object_states"],
+            "orientation": seg["orientation"], "frame_actions": ev,
+            "orientation_basis": "Player_FlipBits" if seg.get("facing") else "sprite-flip",
+            "candidate_actions": [a for a in seg["shared_actions"] if not a.startswith("?")],
+            "poses": list(dict.fromkeys(s["pose"] for s in seg["steps"])),
+            "typical_hold_frames": {str(p): int(statistics.median(h)) for p, h in holds.items()},
+            "steps": seg["steps"][:MAX_STEPS], "occurrences": len(items), "runs": sorted({it[0]["run"] for it in items}),
+            "exemplar": {"run": seg["run"], "first_frame": seg["first_frame"], "frames": seg["frames"]}}
+
+
 def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None, min_cycle_steps: int = 4,
                     motion: dict[str, dict] | None = None) -> dict:
     """Coherent sequences of one catalogue record, plus what could not be split and why."""
@@ -238,22 +274,27 @@ def build_sequences(record: dict, logs: dict[str, dict[int, int]] | None = None,
     out = []
     for key, items in groups.items():
         seg, action, ev = max(items, key=lambda it: (len(it[0]["steps"]), it[0]["frames"]))
-        n = len(seg["steps"])
-        distinct = len({s["pose"] for s in seg["steps"]})
-        kind = "cycle" if n >= min_cycle_steps and distinct >= 2 else ("hold" if distinct == 1 else "short")
-        holds: dict[int, list] = {}
-        for s in seg["steps"]:
-            holds.setdefault(s["pose"], []).append(s["frames"])
-        out.append({"kind": kind, "action": action,
-                    "action_basis": "reference-equate" if action else "none",
-                    "player_frames": [f"0x{v:02X}" for v in seg["player_frames"]], "object_states": seg["object_states"],
-                    "orientation": seg["orientation"], "frame_actions": ev,
-                    "orientation_basis": "Player_FlipBits" if seg.get("facing") else "sprite-flip",
-                    "candidate_actions": [a for a in seg["shared_actions"] if not a.startswith("?")],
-                    "poses": list(dict.fromkeys(s["pose"] for s in seg["steps"])),
-                    "typical_hold_frames": {str(p): int(statistics.median(h)) for p, h in holds.items()},
-                    "steps": seg["steps"][:MAX_STEPS], "occurrences": len(items), "runs": sorted({it[0]["run"] for it in items}),
-                    "exemplar": {"run": seg["run"], "first_frame": seg["first_frame"], "frames": seg["frames"]}})
+        out.append(_sequence_of(seg, action, ev, key, items, 0, min_cycle_steps))
+        if record["owner"] != "player":
+            _name_from_routine(record["name"], out[-1])
+        # Other captured stretches of the same action/state/facing that show poses the first one does not (the game reuses a
+        # state for several animations, or a stretch began part way through): each becomes its own variant, in captured order.
+        covered = {s_["pose"] for s_ in seg["steps"]}
+        rest = sorted((it for it in items if it[0] is not seg), key=lambda it: (-len({s_["pose"] for s_ in it[0]["steps"]}), it[0]["run"]))
+        variant = 0
+        while rest:
+            best = max(rest, key=lambda it: (len({s_["pose"] for s_ in it[0]["steps"]} - covered), len(it[0]["steps"])))
+            poses = {s_["pose"] for s_ in best[0]["steps"]}
+            rest.remove(best)
+            if len(poses) < 2 or not poses - covered:
+                continue
+            variant += 1
+            covered |= poses
+            out.append(_sequence_of(best[0], best[1], best[2], key, [best], variant, min_cycle_steps))
+            out[-1]["variant_tiles"] = ("other CHR tiles than the first sequence" if _tiles(record, poses) - _tiles(record, {s_["pose"] for s_ in seg["steps"]})
+                                        else "same CHR tiles as the first sequence")
+            if record["owner"] != "player":
+                _name_from_routine(record["name"], out[-1])
     out.sort(key=lambda s: (-(s["kind"] == "cycle"), -s["occurrences"], -len(s["steps"])))
     for i, s in enumerate(out):
         s["id"] = f"{record['name']}.{i:02d}"
@@ -287,27 +328,59 @@ def build_all(catalogue: list[dict], work: Path | None = None) -> dict:
             "method": "Segments by Player_Frame (players) or object state (others), then orientation; see sequences.py"}
 
 
-def exportable(seq: dict) -> bool:
+def closed_loop(steps: list[dict], keep: float = 0.5) -> tuple[int, int] | None:
+    """(i, j) such that steps[i:j] ends where it began (steps[j] shows the same pose as steps[i]), the longest by game frames.
+
+    A captured stretch can begin or end part way through a cycle, so played in a loop it jumps at the seam. Cutting to a closed stretch
+    keeps the captured order and ticks. None when no such stretch keeps at least ``keep`` of the frames (the stretch is left whole).
+    """
+    total = sum(x["frames"] for x in steps)
+    best = None
+    pre = [0]
+    for x in steps:
+        pre.append(pre[-1] + x["frames"])
+    for i in range(len(steps)):
+        for j in range(i + 2, len(steps)):
+            if steps[j]["pose"] == steps[i]["pose"] and len({x["pose"] for x in steps[i:j]}) >= 2:
+                frames = pre[j] - pre[i]
+                if best is None or frames > best[0]:
+                    best = (frames, i, j)
+    if best is None or best[0] < keep * total or (best[1] == 0 and best[2] >= len(steps) - 1):
+        return None
+    return best[1], best[2]
+
+
+def exportable(seq: dict, owner: str | None = None) -> bool:
     """A sequence worth exporting as its own animation: a cycle, or anything the reference names that shows two poses or more."""
-    return seq["kind"] == "cycle" or (bool(seq["action"]) and len(seq["poses"]) >= 2)
+    return (seq["kind"] == "cycle" or (bool(seq["action"]) and len(seq["poses"]) >= 2)
+            or (owner != "player" and seq["kind"] == "short" and len(seq["poses"]) >= 2))
 
 
 def as_stretches(rec: dict) -> list[dict]:
     """The exportable sequences of one sequences.json record in the shape animbundle reads (``steps``, ``run`` ...)."""
     out = []
     for s in rec["sequences"]:
-        if not exportable(s):
+        if not exportable(s, rec.get("owner")):
             continue
-        title = (s["action"] or "unlabelled") + (f" ({s['orientation']})")
+        what = s["action"] or (f"{s['kind']}, {len(s['poses'])} poses" if rec.get("owner") != "player" else "unlabelled")
+        title = what + (f" ({s['orientation']})")
+        if s.get("variant"):
+            title += f" variant {s['variant'] + 1}" + (", other tiles" if s.get("variant_tiles", "").startswith("other") else "")
         if s["object_states"] and s["object_states"] != ["normal"]:
             title += " " + "/".join(s["object_states"])
-        out.append({"steps": s["steps"], "run": s["exemplar"]["run"], "first_frame": s["exemplar"]["first_frame"],
-                    "frames": sum(x["frames"] for x in s["steps"]), "slot": None,
+        steps, trim = s["steps"], None
+        if rec.get("owner") != "player" and s["kind"] == "cycle" and steps[0]["pose"] != steps[-1]["pose"]:
+            cut = closed_loop(steps)
+            if cut:
+                steps, trim = steps[cut[0]:cut[1]], {"from_step": cut[0], "to_step": cut[1], "of_steps": len(s["steps"])}
+        out.append({"steps": steps, "run": s["exemplar"]["run"], "first_frame": s["exemplar"]["first_frame"],
+                    "frames": sum(x["frames"] for x in steps), "slot": None,
                     "_split": {"id": s["id"], "title": title, "kind": s["kind"], "action": s["action"],
                                "action_basis": s["action_basis"], "orientation": s["orientation"],
                                "orientation_basis": s.get("orientation_basis"),
                                "player_frames": s["player_frames"], "object_states": s["object_states"],
-                               "occurrences": s["occurrences"]}})
+                               "occurrences": s["occurrences"], "evidence": s.get("evidence"), "variant": s.get("variant", 0),
+                               "variant_tiles": s.get("variant_tiles"), "loop_trim": trim}})
     if rec.get("owner") == "player":
         out += _mirrored_counterparts(out)
     return out

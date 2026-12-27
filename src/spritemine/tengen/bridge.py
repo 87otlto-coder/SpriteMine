@@ -11,7 +11,7 @@ from . import ROM_SHA
 GROUPS = {
     "Motion": ("maps", "screens", "scenery"),
     "Screens": ("maps", "screens", "scenery"),
-    "Tile banks": ("maps", "pictures", "scenery"),
+    "Tile banks": ("maps", "pictures", "chr"),
     "Backgrounds": ("terrain", "stages", "scenery"),
     "Pieces": ("sprites", "sprites", "item"),
     "Solo dancers": ("sprites", "sprites", "npc"),
@@ -20,6 +20,9 @@ GROUPS = {
     "Events": ("audio", "audio", "jingle"),
     "Effects": ("audio", "audio", "sound-effect"),
 }
+
+
+LONG_EVENTS = ("Title screen", "Event $0D")       # driver events of 18 and 32 seconds: tunes, not jingles
 
 
 def group(row):
@@ -40,7 +43,8 @@ def asset(row):
 
 def classification(row):
     name = group(row)
-    return dict(category=GROUPS[name][2], subcategory=name, basis="kind", confidence="suggested",
+    category = "music" if name == "Events" and row["name"].split(" / ", 1)[1] in LONG_EVENTS else GROUPS[name][2]
+    return dict(category=category, subcategory=name, basis="kind", confidence="suggested",
                 group=dict(id="tengen-" + slug(name.lower()), name=name, verification="suggested",
                            evidence=["SpriteMine Tengen Workbench group " + name]))
 
