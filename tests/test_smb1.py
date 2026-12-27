@@ -85,25 +85,27 @@ def test_bridge_groups_actions_by_actor_and_keeps_ticks_and_loops(tmp_path):
     strip.putpixel((0, 0), (255, 0, 0, 255))
     png = io.BytesIO()
     strip.save(png, "PNG")
-    for i, (action, kind) in enumerate([("Walk", "Loop"), ("Jump", "Sequence")]):
-        clip = dict(actor="Bowser", action=action, group="Enemies", kind=kind, staged=True, note="",
+    for i, (action, kind) in enumerate([("Walk", "Loop"), ("Jump", "Sequence"), ("Run", "Loop")]):
+        actor, group = ("Small Mario", "Mario") if action == "Run" else ("Bowser", "Enemies")
+        clip = dict(actor=actor, action=action, group=group, kind=kind, staged=True, note="",
                     w=2, h=2, seq=[[0, 3], [1, 6]])
         files = [builder.write(png.getvalue(), f"sprites/animations/{i:03}.png"),
                  builder.write(json.dumps(clip).encode(), f"sprites/timing/{i:03}.json")]
-        builder.add(f"sprite:smb1:{i:03}", "sprites", "animation", "Bowser / " + action, "captured", files,
-                    tags=["Enemies", kind, "staged"], provenance=dict(stage="sprites", source_file="a"), meta=dict(actor="Bowser", object_id=45))
+        builder.add(f"sprite:smb1:{i:03}", "sprites", "animation", actor + " / " + action, "captured", files,
+                    tags=[group, kind, "staged"], provenance=dict(stage="sprites", source_file="a"), meta=dict(actor=actor, object_id=45))
     builder.add("level:smb1:1-1-01-0", "levels", "panorama", "1-1 / Start", "composed",
                 [builder.write(png.getvalue(), "levels/a.png")], tags=["Level", "World 1"],
                 provenance=dict(stage="panoramas", source_file="a"), meta=dict(level="1-1"))
     builder.add("audio:smb1:FB-01", "audio", "music", "Music / Overworld", "captured",
-                [builder.write(b"RIFF", "audio/a.wav")], tags=["Music", "Overworld", "loop"], provenance=dict(stage="audio", source_file="a"),
+                [builder.write(b"RIFF", "audio/a.wav")], tags=["Music", "Castle", "loop"], provenance=dict(stage="audio", source_file="a"),
                 meta=dict(request="FB-01", rate=48000, samples=480, loop_start_sample=48, loop_end_sample=480))
     builder.finish(dict(game="smb1"))
     out = tmp_path / "bundles"
     summary = animbundle.export_all_bundles(library, out, parts=("sprites", "maps", "terrain", "audio"))
-    assert summary["bundles"] == 4 and not summary["failed"]
+    assert summary["bundles"] == 5 and not summary["failed"]
     docs = [json.loads(p.read_text()) for p in sorted(out.glob("*/bundle.json"))]
-    level, walk, jump = docs
+    level, walk, jump, run = docs
+    assert run["source"]["catalog_entry"] == "sprite:smb1:mario-small_mario"
     assert level["source"]["part"] == "stages" and len(level["frames"]) == 1
     assert walk["source"]["catalog_entry"] == jump["source"]["catalog_entry"] == "sprite:smb1:enemies-bowser"
     assert walk["name"] == "Bowser - Walk" and walk["extra"]["split"]["title"] == "Walk"
@@ -114,4 +116,4 @@ def test_bridge_groups_actions_by_actor_and_keeps_ticks_and_loops(tmp_path):
     classes = json.loads((out / "classification.json").read_text())
     assert classes["asset_ids"] == "stable"
     assert {k: v["category"] for k, v in classes["entries"].items()} == {
-        "sprite:smb1:enemies-bowser": "boss", "level:smb1:1-1-01-0": "level", "audio:smb1:FB-01": "music"}
+        "sprite:smb1:enemies-bowser": "boss", "sprite:smb1:mario-small_mario": "player", "level:smb1:1-1-01-0": "level", "audio:smb1:FB-01": "music"}

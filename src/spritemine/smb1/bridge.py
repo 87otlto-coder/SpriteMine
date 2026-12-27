@@ -9,8 +9,9 @@ from . import ROM_SHA
 
 # Library section -> SpriteMine part selector, bridge part.
 PARTS = {"sprites": ("sprites", "sprites"), "levels": ("terrain", "stages"), "audio": ("audio", "audio")}
-CATEGORIES = {"Mario": "player", "Enemies": "enemy", "Projectiles": "projectile", "Cast": "npc",
-              "Music": "music", "Hurry": "music", "Events": "jingle", "Effects": "sound-effect"}
+CATEGORIES = {"sprites": {"Mario": "player", "Enemies": "enemy", "Projectiles": "projectile", "Cast": "npc"},
+              "audio": {"Music": "music", "Hurry": "music", "Events": "jingle", "Effects": "sound-effect"},
+              "levels": {"Level": "level", "Bonus": "level", "Link": "level"}}
 
 
 def part(row):
@@ -20,24 +21,28 @@ def part(row):
     return PARTS[row["section"]][0]
 
 
+def group(row):
+    """The entry's archive group. The library keeps tags in alphabetical order, so the group is the tag that names one."""
+    if row["section"] == "audio":
+        found = [row["name"].split(" / ", 1)[0]]
+    else:
+        found = [tag for tag in row["tags"] if tag in CATEGORIES[row["section"]]]
+    if len(found) != 1 or found[0] not in CATEGORIES[row["section"]]:
+        raise BundleError(f"Unknown SMB1 group for {row['id']}")
+    return found[0]
+
+
 def asset(row):
     """The lasting name of the bridge asset. All actions of one actor belong to one object."""
     if row["section"] == "sprites":
-        return "sprite:smb1:" + slug(f"{row['tags'][0]}-{row['meta']['actor']}".lower())
+        return "sprite:smb1:" + slug(f"{group(row)}-{row['meta']['actor']}".lower())
     return row["id"]
 
 
 def classification(row):
-    group = row["tags"][0]
-    if row["section"] == "levels":
-        category = "level"
-    elif row["section"] == "sprites" and row["meta"]["actor"] == "Bowser":
-        category = "boss"
-    elif group in CATEGORIES:
-        category = CATEGORIES[group]
-    else:
-        raise BundleError(f"Unknown SMB1 group for {row['id']}")
-    return dict(category=category, subcategory=group, basis="kind", confidence="suggested")
+    name = group(row)
+    boss = row["section"] == "sprites" and row["meta"]["actor"] == "Bowser"
+    return dict(category="boss" if boss else CATEGORIES[row["section"]][name], subcategory=name, basis="kind", confidence="suggested")
 
 
 def _file(row, suffix):
