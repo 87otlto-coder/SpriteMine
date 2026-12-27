@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 from tempfile import mkdtemp
 
-from . import animbundle
+from . import animbundle, tengen
 from .rom import RomFormatError, load_rom
 from .workbench_model import Cancelled, remove_tree, run_build
 
@@ -145,7 +145,17 @@ def main(argv: list[str]) -> int:
             raise ValueError(f"output folder already exists: {args.out}")
         digest = load_rom(args.rom).metadata.rom_sha256
         report(0.0, f"ROM {digest[:12]} verified")
-        library = find_library(digest, args.library, args.search, args.cache, args.parts)
+        if digest == tengen.ROM_SHA:
+            from .workbench_model import Library, open_rom
+            if args.library:
+                verified = Library(args.library)
+                if verified.rom_sha256 != digest or not tengen.complete(verified):
+                    raise ValueError("Expected a complete Tengen Workbench library for this ROM")
+            else:
+                verified = open_rom(args.rom, args.cache, progress=lambda msg: report(0.1, msg), cancel=cancel)
+            library = verified.directory
+        else:
+            library = find_library(digest, args.library, args.search, args.cache, args.parts)
         if library is None:
             report(0.0, "No library for this ROM yet; building it (about 15 minutes, first time only"
                         + ("; panoramas add about 25 more)" if "panoramas" in args.parts else ")"))
@@ -161,11 +171,13 @@ def main(argv: list[str]) -> int:
         summary = animbundle.export_all_bundles(library, partial / "bundles", progress=step, cancel=cancel, parts=args.parts)
         if summary["cancelled"]:
             raise Cancelled("Cancelled")
+        if digest == tengen.ROM_SHA and summary["failed"]:
+            raise ValueError(str(summary["failed"][0]))
         if not summary["bundles"]:
             raise ValueError("the library has no exportable sprite sequences")
         (partial / "export_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         partial.rename(args.out)
-        report(1.0, f"Done: {summary['bundles']} bundles from {len(summary['exported'])} sprites "
+        report(1.0, f"Done: {summary['bundles']} bundles from {len(summary['exported'])} entries "
                     f"({len(summary['skipped'])} skipped, {len(summary['failed'])} failed)")
         return 0
     except (Cancelled, KeyboardInterrupt):

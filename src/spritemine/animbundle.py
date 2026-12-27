@@ -19,7 +19,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import sprite_capture
+from . import sprite_capture, tengen
 
 SCHEMA = "animbundle/1"
 EXPORTER = "spritemine.animbundle/1"
@@ -75,7 +75,11 @@ def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: 
     """Write one bundle folder under ``out`` for each captured sequence of the sprite ``entry``; return their paths."""
     library, out = Path(library), Path(out)
     cat_path, catalog = _load_catalog(library)
-    return _export_row(library, catalog, cat_path, find_entry(catalog, entry), out, builder_commit)
+    row = find_entry(catalog, entry)
+    if catalog["rom_sha256"] == tengen.ROM_SHA:
+        from .tengen import bridge
+        return bridge.export(library, cat_path, row, out, builder_commit)
+    return _export_row(library, catalog, cat_path, row, out, builder_commit)
 
 
 def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None,
@@ -92,7 +96,12 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
     if unknown:
         raise BundleError(f"unknown parts: {', '.join(sorted(unknown))} (choose from {', '.join(PARTS)})")
     cat_path, catalog = _load_catalog(library)
-    rows = [e for e in catalog["entries"] if _part_of(e) in parts]
+    is_tengen = catalog["rom_sha256"] == tengen.ROM_SHA
+    if is_tengen:
+        from .tengen import bridge
+        rows = [e for e in catalog["entries"] if bridge.GROUPS[bridge.group(e)][0] in parts]
+    else:
+        rows = [e for e in catalog["entries"] if _part_of(e) in parts]
     summary = {"library": str(library), "rom_sha256": catalog["rom_sha256"], "parts": list(parts), "entries": len(rows), "bundles": 0,
                "exported": [], "skipped": [], "failed": [], "cancelled": False}
     for done, row in enumerate(rows):
@@ -103,7 +112,8 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
             progress(done, len(rows), row["id"])
         try:
             part = _part_of(row)
-            folders = (_export_row(library, catalog, cat_path, row, out, builder_commit, sequences, stills) if part == "sprites"
+            folders = (bridge.export(library, cat_path, row, out, builder_commit) if is_tengen
+                       else _export_row(library, catalog, cat_path, row, out, builder_commit, sequences, stills) if part == "sprites"
                        else _export_sound_row(library, catalog, cat_path, row, out, builder_commit) if part == "audio"
                        else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
         except BundleError as exc:
@@ -114,8 +124,12 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
         summary["bundles"] += len(folders)
     if out.is_dir():
         from . import classify
-        table = {e["id"]: e.get("classification") or classify.classify_entry(e) for e in rows}
-        (out / "classification.json").write_text(json.dumps({"schema": classify.SCHEMA, "rom_sha256": catalog["rom_sha256"],
+        if is_tengen:
+            table = {e["id"]: bridge.classification(e) for e in rows}
+        else:
+            table = {e["id"]: e.get("classification") or classify.classify_entry(e) for e in rows}
+        stable = {"asset_ids": "stable"} if is_tengen else {}
+        (out / "classification.json").write_text(json.dumps({**stable, "schema": classify.SCHEMA, "rom_sha256": catalog["rom_sha256"],
                                                              "entries": table}, indent=1) + "\n", "utf-8")
     return summary
 
