@@ -65,3 +65,15 @@ Set-Location -LiteralPath 'F:\Dev\ROMMAGE\SOURCE\SpriteMine-Main'
   render of the original sound engine through an emulator, not decoded music data. It needs the audio stage (about 35 s,
   Game Music Emu discovered automatically).
 - Not verified here: the real sprite-only build on the PC. The automated tests use synthetic libraries and a stubbed build.
+
+## What `bundle build` makes from the ROM
+
+`spritemine bundle build --rom FILE --cache DIR --out DIR` recognises Super Mario Bros. ([SMB1.md](SMB1.md)), Tetris (Tengen) ([TENGEN.md](TENGEN.md)) and
+Super Mario Bros. 3. For Super Mario Bros. 3, when `sprites` and `terrain` are both among the parts (the default), it also:
+
+- splits the captured stretches into named sequences and exports sprites that have none as stills;
+- records every level's enemies and makes the rooms with composed enemy loops ([ENEMY_LOOPS.md](ENEMY_LOOPS.md));
+- makes the rooms with animated terrain ([TERRAIN_ANIMATION.md](TERRAIN_ANIMATION.md)).
+
+These need the build's intermediate files, so they are made in the same run and kept in `extras` beside the cached library. Levels that a step
+could not make are listed under `left_out` in `export_summary.json`. Panoramas stay opt-in (`--parts ... panoramas`).

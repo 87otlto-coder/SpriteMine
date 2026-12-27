@@ -242,3 +242,65 @@ def test_audio_part_writes_soundbundle_with_loop_data(tmp_path):
 
 def test_audio_stage_is_built_only_when_asked():
     assert "audio" in bundle_build.skipped_stages(("sprites", "maps")) and "audio" not in bundle_build.skipped_stages(("audio",))
+
+
+def fake_smb3_tools(commands, fail=None):
+    """run_build stand-in: a library build, then the four steps of make_extras."""
+    def run(command, log, progress=None, cancel=None, cwd=None):
+        commands.append(command)
+        Path(log).write_text("the log")
+        script = Path(command[2]).name
+        if "library" in command[:6]:
+            out = Path(command[command.index("--out") + 1])
+            library_with(out, ["A", "B!"], ROM_SHA)
+            catalog = json.loads((out / "catalog.json").read_text())
+            (out / "t.png").write_bytes((out / "sprites" / "sheets" / "s.png").read_bytes())
+            data = (out / "t.png").read_bytes()
+            catalog["entries"].append({"id": "level:terrain:W1", "section": "levels", "kind": "terrain-map", "name": "W1", "label": "decoded",
+                                       "files": [{"path": "t.png", "sha256": _sha(data), "bytes": len(data)}],
+                                       "provenance": {"builder_commit": "c", "stage": "levels"}, "meta": {}})
+            (out / "catalog.json").write_text(json.dumps(catalog))
+        elif "sequences" in command:
+            return main(command[command.index("sequences"):])
+        elif script == "dump_batch.py":
+            folder = Path(command[6])
+            folder.mkdir(parents=True)
+            (folder / "status.json").write_text(json.dumps([{"level": "W1", "error": ""}, {"level": "W2", "error": "timeout"}]))
+            progress('{"level": "W1"}')
+            return 1
+        else:
+            if fail == script:
+                return 5
+            out, part = Path(command[6]), "composed" if script == "enemy_loops_run.py" else "terrain-animated"
+            folder = out / "bundles" / f"level_{part}_W1.pic0"
+            folder.mkdir(parents=True)
+            (folder / "bundle.json").write_text(json.dumps({"source": {"catalog_entry": f"level:{part}:W1", "part": part}}))
+            (out / "summary.json").write_text(json.dumps({"errors": []}))
+        return 0
+    return run
+
+
+def test_a_full_build_adds_split_sequences_stills_and_moving_rooms(tmp_path, monkeypatch):
+    rom, commands = rom_file(tmp_path), []
+    monkeypatch.setattr(bundle_build, "run_build", fake_smb3_tools(commands))
+    arguments = ["bundle", "build", "--rom", str(rom), "--cache", str(tmp_path / "cache"), "--parts", "sprites", "terrain", "--out"]
+    assert main([*arguments, str(tmp_path / "o")]) == 0
+    bundles = {p.parent.name for p in (tmp_path / "o" / "bundles").glob("*/bundle.json")}
+    assert {"level_terrain_W1.pic0", "level_composed_W1.pic0", "level_terrain-animated_W1.pic0"} <= bundles
+    assert any("_B.seq" in name for name in bundles)                    # a sprite without a captured sequence comes as stills
+    classes = json.loads((tmp_path / "o" / "bundles" / "classification.json").read_text())["entries"]
+    assert classes["level:composed:W1"] == classes["level:terrain-animated:W1"] == classes["level:terrain:W1"]
+    summary = json.loads((tmp_path / "o" / "export_summary.json").read_text())
+    assert summary["bundles"] == len(bundles)
+    assert summary["left_out"] == {"recording enemies": [{"level": "W2", "reason": "timeout"}]}
+    count = len(commands)
+    assert main([*arguments, str(tmp_path / "again")]) == 0 and len(commands) == count      # all of it came from the cache
+    assert {p.parent.name for p in (tmp_path / "again" / "bundles").glob("*/bundle.json")} == bundles
+
+
+def test_a_step_that_fails_after_the_library_stops_the_build(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(bundle_build, "run_build", fake_smb3_tools([], fail="terrain_anim_run.py"))
+    assert main(["bundle", "build", "--rom", str(rom_file(tmp_path)), "--cache", str(tmp_path / "c"), "--out", str(tmp_path / "o"),
+                 "--parts", "sprites", "terrain"]) == 2
+    assert "animated terrain failed (exit 5)" in capsys.readouterr().err
+    assert [p.suffix for p in (tmp_path / "c").iterdir()] == [".log"] and not (tmp_path / "o").exists()

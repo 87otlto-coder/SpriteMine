@@ -29,6 +29,15 @@ def group(row):
     return name
 
 
+def part(row):
+    """The ``--parts`` choice this entry belongs to."""
+    return GROUPS[group(row)][0]
+
+
+def asset(row):
+    return row["id"]
+
+
 def classification(row):
     name = group(row)
     return dict(category=GROUPS[name][2], subcategory=name, basis="kind", confidence="suggested",

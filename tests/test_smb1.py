@@ -73,3 +73,45 @@ def test_smb1_library_identity(tmp_path):
         ref = library.reference(key, entry["files"][0]["path"])
         assert ref["game"] == "smb1"
         assert library.resolve(ref).read_bytes() == png.getvalue()
+
+
+def test_bridge_groups_actions_by_actor_and_keeps_ticks_and_loops(tmp_path):
+    from spritemine import animbundle
+    from spritemine.unified.catalog import Builder
+
+    library = tmp_path / "library"
+    builder = Builder(library, rom_sha256=ROM_SHA)
+    strip = Image.new("RGBA", (4, 2))
+    strip.putpixel((0, 0), (255, 0, 0, 255))
+    png = io.BytesIO()
+    strip.save(png, "PNG")
+    for i, (action, kind) in enumerate([("Walk", "Loop"), ("Jump", "Sequence")]):
+        clip = dict(actor="Bowser", action=action, group="Enemies", kind=kind, staged=True, note="",
+                    w=2, h=2, seq=[[0, 3], [1, 6]])
+        files = [builder.write(png.getvalue(), f"sprites/animations/{i:03}.png"),
+                 builder.write(json.dumps(clip).encode(), f"sprites/timing/{i:03}.json")]
+        builder.add(f"sprite:smb1:{i:03}", "sprites", "animation", "Bowser / " + action, "captured", files,
+                    tags=["Enemies", kind, "staged"], provenance=dict(stage="sprites", source_file="a"), meta=dict(actor="Bowser", object_id=45))
+    builder.add("level:smb1:1-1-01-0", "levels", "panorama", "1-1 / Start", "composed",
+                [builder.write(png.getvalue(), "levels/a.png")], tags=["Level", "World 1"],
+                provenance=dict(stage="panoramas", source_file="a"), meta=dict(level="1-1"))
+    builder.add("audio:smb1:FB-01", "audio", "music", "Music / Overworld", "captured",
+                [builder.write(b"RIFF", "audio/a.wav")], tags=["Music", "Overworld", "loop"], provenance=dict(stage="audio", source_file="a"),
+                meta=dict(request="FB-01", rate=48000, samples=480, loop_start_sample=48, loop_end_sample=480))
+    builder.finish(dict(game="smb1"))
+    out = tmp_path / "bundles"
+    summary = animbundle.export_all_bundles(library, out, parts=("sprites", "maps", "terrain", "audio"))
+    assert summary["bundles"] == 4 and not summary["failed"]
+    docs = [json.loads(p.read_text()) for p in sorted(out.glob("*/bundle.json"))]
+    level, walk, jump = docs
+    assert level["source"]["part"] == "stages" and len(level["frames"]) == 1
+    assert walk["source"]["catalog_entry"] == jump["source"]["catalog_entry"] == "sprite:smb1:enemies-bowser"
+    assert walk["name"] == "Bowser - Walk" and walk["extra"]["split"]["title"] == "Walk"
+    assert [f["ticks"] for f in walk["frames"]] == [3, 6]
+    assert walk["playback"]["loop"]["verified"] and not jump["playback"]["loop"]["enabled"]
+    sound = json.loads(next(out.glob("*/sound.json")).read_text())
+    assert sound["loop"]["record"]["loop"]["start_sample"] == 48
+    classes = json.loads((out / "classification.json").read_text())
+    assert classes["asset_ids"] == "stable"
+    assert {k: v["category"] for k, v in classes["entries"].items()} == {
+        "sprite:smb1:enemies-bowser": "boss", "level:smb1:1-1-01-0": "level", "audio:smb1:FB-01": "music"}
