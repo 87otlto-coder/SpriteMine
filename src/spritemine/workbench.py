@@ -206,6 +206,9 @@ class Workbench:
             self.media = None
         self.selected = None
         self.library = library
+        self.visual_player.pack_forget()
+        if library.visual_archive:
+            self.visual_player.pack(side="left", padx=4)
         self.audio_player.pack_forget()
         if library.sound_archive:
             self.audio_player.pack(side="left", padx=6)
@@ -257,8 +260,10 @@ class Workbench:
         controls = ttk.Frame(center)
         controls.pack(anchor="w")
         ttk.Button(controls, text="Play WAV", command=lambda: self.guard(self.play_audio)).pack(side="left")
+        self.visual_player = ttk.Button(controls, text="Open visual gallery",
+                                        command=lambda: self.guard(lambda: self.open_archive(self.library.visual_archive)))
         self.audio_player = ttk.Button(controls, text="Open sound archive",
-                                       command=lambda: self.guard(self.open_sound_archive))
+                                       command=lambda: self.guard(lambda: self.open_archive(self.library.sound_archive)))
         self.preview.bind("<Configure>", lambda _: self.render_active())
         self.bind_pan(self.preview, "explore")
         self.controls(center, "explore")
@@ -318,7 +323,7 @@ class Workbench:
             return
         self.selected = self.library.entries[selection[0]]
         paths = [item["path"] for item in self.selected["files"]]
-        paths.sort(key=lambda path: (Path(path).suffix.lower() != ".gif", "/animations/" not in path, path))
+        paths.sort(key=lambda path: (Path(path).suffix.lower() not in (".gif", ".apng"), "/animations/" not in path, path))
         self.roles.configure(values=paths)
         self.role.set(paths[0] if paths else "")
         details = dict(self.selected)
@@ -346,10 +351,10 @@ class Workbench:
                 self.preview.create_text(20, 20, anchor="nw", text=path.name, fill=INK)
         self.render_active()
 
-    def open_sound_archive(self):
+    def open_archive(self, relative):
         import webbrowser
         self.stop()
-        path = self.library.path(self.library.sound_archive)
+        path = self.library.path(relative)
         if not path.is_file() or not webbrowser.open(path.as_uri()):
             raise ValueError(f"Could not open {path}")
 

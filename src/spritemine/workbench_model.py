@@ -37,6 +37,8 @@ class Library:
         self.rom_sha256 = self.catalog["rom_sha256"]
         self.game = {SMB1_SHA: "smb1", tengen.ROM_SHA: "tengen"}.get(self.rom_sha256, GAME)
         archive = {"smb1": "Audio/SMB1-Audio-Archive.html", "tengen": tengen.PLAYER}.get(self.game)
+        self.visual_archive = tengen.GALLERY if self.game == "tengen" and any(
+            item["path"] == tengen.GALLERY for item in self.catalog["detail_files"]) else None
         self.sound_archive = archive if any(item["path"] == archive for item in self.catalog["detail_files"]) else None
         for record in [*self.catalog["detail_files"],
                        *(record for entry in self.entries.values() for record in entry["files"])]:
@@ -238,7 +240,7 @@ def open_rom(rom_path, cache, existing=None, progress=None, cancel=None):
     if existing and existing.rom_sha256 == digest and full_creative_library(existing):
         return Library(existing.directory)
     cache.mkdir(parents=True, exist_ok=True)
-    version = "v2" if digest == SMB1_SHA else "v1"
+    version = "v2" if digest in (SMB1_SHA, tengen.ROM_SHA) else "v1"
     destination = cache / f"{digest}-creative-{version}"
     if destination.is_dir():
         library = Library(destination)
