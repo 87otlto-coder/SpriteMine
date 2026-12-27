@@ -41,8 +41,12 @@ def asset(row):
 
 def classification(row):
     name = group(row)
-    boss = row["section"] == "sprites" and row["meta"]["actor"] == "Bowser"
-    return dict(category="boss" if boss else CATEGORIES[row["section"]][name], subcategory=name, basis="kind", confidence="suggested")
+    category, kind = CATEGORIES[row["section"]][name], name
+    if row["section"] == "sprites" and row["meta"]["actor"] == "Bowser":
+        category, kind = "boss", "Boss"
+    elif row["section"] == "levels" and name == "Level" and row["meta"]["level"].endswith("-4"):
+        kind = "Castle"                    # the fourth stage of every world
+    return dict(category=category, subcategory=kind, basis="kind", confidence="suggested")
 
 
 def _file(row, suffix):

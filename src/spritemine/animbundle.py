@@ -137,7 +137,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
         if bridge:
             table = {bridge.asset(e): bridge.classification(e) for e in rows}
         else:
-            table = {e["id"]: e.get("classification") or classify.classify_entry(e) for e in rows}
+            table = {e["id"]: classify.classify_entry(e) for e in rows}      # today's rules, not those of the library's build
         stable = {"asset_ids": "stable"} if bridge else {}
         (out / "classification.json").write_text(json.dumps({**stable, "schema": classify.SCHEMA, "rom_sha256": catalog["rom_sha256"],
                                                              "entries": table}, indent=1) + "\n", "utf-8")
