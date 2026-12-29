@@ -94,7 +94,7 @@ def export_sprite_bundles(library: Path, entry: str, out: Path, builder_commit: 
 
 
 def export_all_bundles(library: Path, out: Path, builder_commit: str | None = None, progress=None, cancel=None,
-                       parts=("sprites",), sequences: dict | None = None, stills: bool = False) -> dict:
+                       parts=("sprites",), sequences: dict | None = None, stills: bool = False, all_poses: bool = False) -> dict:
     """Export every sprite entry of a library that has captured sequences.
 
     ``progress(done, total, entry_id)`` is called before each entry; ``cancel`` is an object with ``is_set()`` (checked between
@@ -123,7 +123,7 @@ def export_all_bundles(library: Path, out: Path, builder_commit: str | None = No
         try:
             part = _part_of(row)
             folders = (bridge.export(library, cat_path, row, out, builder_commit) if bridge
-                       else _export_row(library, catalog, cat_path, row, out, builder_commit, sequences, stills) if part == "sprites"
+                       else _export_row(library, catalog, cat_path, row, out, builder_commit, sequences, stills, all_poses) if part == "sprites"
                        else _export_sound_row(library, catalog, cat_path, row, out, builder_commit) if part == "audio"
                        else _export_picture_row(library, catalog, cat_path, row, out, builder_commit, part))
         except BundleError as exc:
@@ -154,7 +154,7 @@ def _still_title(n: int, total: int, pose: dict) -> str:
 
 
 def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Path, builder_commit: str | None,
-                sequences: dict | None = None, stills: bool = False) -> list[Path]:
+                sequences: dict | None = None, stills: bool = False, all_poses: bool = False) -> list[Path]:
     detail = next((d for d in catalog.get("detail_files", []) if d["path"] == row["meta"].get("detail")), None)
     if detail is None:
         raise BundleError("catalog has no sprites/catalogue.json detail record")
@@ -192,7 +192,8 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
     sequences = stretches
     if stills:
         covered = {p for q_ in sequences for p in (st["pose"] for st in q_["steps"])}
-        only_new = bool(sequences)             # with sequences present, add a still only for a pose seen at least 3 times
+        only_new = bool(sequences)             # with sequences present, a still for a pose no sequence uses is added only with all_poses
+        wanted = not only_new or all_poses
         sequences = list(sequences) + [
             {"steps": [{"pose": n, "frames": 1, "object_state": None}], "run": pose.get("first_seen", {}).get("run"),
              "first_frame": pose.get("first_seen", {}).get("frame"), "frames": 1, "slot": None,
@@ -200,7 +201,7 @@ def _export_row(library: Path, catalog: dict, cat_path: Path, row: dict, out: Pa
                         "action": None, "action_basis": "none", "orientation": None, "orientation_basis": None,
                         "player_frames": [], "object_states": [], "occurrences": pose.get("times_seen")}}
             for n, pose in enumerate(poses)
-            if images[n] is not None and n not in covered and (not only_new or (pose.get("times_seen") or 0) >= 3)]
+            if wanted and images[n] is not None and n not in covered and (not only_new or (pose.get("times_seen") or 0) >= 3)]
     if not sequences:
         raise BundleError(f"{row['id']} has no captured animation sequences (fewer than two poses were seen in play)")
 

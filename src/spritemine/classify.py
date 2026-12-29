@@ -202,3 +202,25 @@ def classify_catalog(catalog: dict) -> dict:
                        "unclassified": sum(v for (s, c), v in counts.items() if c == UNCLASSIFIED),
                        "by_section_category": {f"{s}/{c}": v for (s, c), v in sorted(counts.items())}}
     return out
+
+
+def combined_classification(bundle_entries, tables: list[dict]) -> dict:
+    """Entries for a folder of bundles built in several runs: ``{catalog entry: record}``.
+
+    ``tables`` are the ``entries`` of earlier classification.json files (later ones win). A composed or animated-terrain room
+    has no entry of its own; it takes the record of the terrain room of the same name and hash suffix, which is the same level.
+    Entries that match nothing are left out (ScummBucket then shows them as unclassified, and the caller can count them)."""
+    merged: dict = {}
+    for table in tables:
+        merged.update(table)
+    out: dict = {}
+    for entry in bundle_entries:
+        if entry in merged:
+            out[entry] = merged[entry]
+            continue
+        parts = entry.split(":", 2)
+        if len(parts) == 3 and parts[0] == "level" and parts[1] in ("composed", "terrain-animated"):
+            twin = merged.get(f"level:terrain:{parts[2]}")
+            if twin:
+                out[entry] = twin
+    return out

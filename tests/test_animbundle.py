@@ -13,18 +13,20 @@ def _sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def make_library(root, with_sequence=True):
+def make_library(root, with_sequence=True, extra_pose=False):
     (root / "sprites" / "sheets").mkdir(parents=True)
     sheet = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
     sheet.paste((255, 0, 0, 255), (0, 0, 8, 8))        # pose 0: 8x8 red
     sheet.paste((0, 255, 0, 255), (10, 0, 20, 16))     # pose 1: 10x16 green
+    sheet.paste((0, 0, 255, 255), (22, 0, 30, 8))      # pose 2 (only when extra_pose): 8x8 blue
     sheet.save(root / "sprites" / "sheets" / "s.png")
     detail = [{"owner": "object", "id": 1, "name": "TESTER", "sheet": "sheets/s.png",
                "animation": {"anchor": "bottom"},
                "animations": ([{"run": "r", "slot": 2, "first_frame": 10, "frames": 12,
                                 "steps": [{"pose": 0, "frames": 4, "object_state": "normal"},
                                           {"pose": 1, "frames": 8, "object_state": "normal"}]}] if with_sequence else []),
-               "poses": [{"sheet_rect": [0, 0, 8, 8]}, {"sheet_rect": [10, 0, 10, 16]}]}]
+               "poses": [{"sheet_rect": [0, 0, 8, 8]}, {"sheet_rect": [10, 0, 10, 16]}]
+               + ([{"sheet_rect": [22, 0, 8, 8], "times_seen": 5}] if extra_pose else [])}]
     d = json.dumps(detail).encode()
     (root / "sprites" / "catalogue.json").write_bytes(d)
     sb = (root / "sprites" / "sheets" / "s.png").read_bytes()
@@ -86,3 +88,12 @@ def test_stills_export_one_frame_bundles_for_sprites_without_a_sequence(tmp_path
     b = json.loads(sorted((tmp_path / "b").glob("*/bundle.json"))[0].read_text())
     assert len(b["frames"]) == 1 and b["extra"]["split"]["kind"] == "still" and "no animation" in b["note"]
     assert b["playback"]["loop"]["enabled"] is False
+
+
+def test_a_pose_no_sequence_uses_gets_a_still_only_with_all_poses(tmp_path):
+    lib = make_library(tmp_path / "lib", extra_pose=True)
+    default = animbundle.export_all_bundles(lib, tmp_path / "a", stills=True)
+    full = animbundle.export_all_bundles(lib, tmp_path / "b", stills=True, all_poses=True)
+    assert default["bundles"] == 1 and full["bundles"] == 2
+    titles = sorted(json.loads(p.read_text())["name"] for p in (tmp_path / "b").glob("*/bundle.json"))
+    assert any("single pose 3 of 3" in t for t in titles)
