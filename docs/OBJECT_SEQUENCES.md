@@ -19,3 +19,7 @@ How the sprite library's object and routine sequences are built (`sequences.py`,
 
 ## Not done
 Naming from routines for most objects, routine-named entries (SObj_*), loop periods for objects whose routine was not read, and objects with no captured stretch of two or more poses.
+
+## Export size and classes
+- `bundle export-all --stills` now exports a still only for a sprite with no sequence. `--all-poses` adds a still for every pose that no sequence uses and that was seen 3 or more times (417 stills; the default export is 555 sprite bundles instead of 925).
+- A folder built from several export runs needs one `classification.json` beside its `bundles` folder, or every asset shows as unclassified. `python tools/write_combined_classification.py <folder> <earlier classification.json> ...` writes it (composed and animated-terrain rooms take the record of the terrain room of the same name) and reports bundles left without a class.

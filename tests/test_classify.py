@@ -82,3 +82,11 @@ def test_export_uses_todays_rules_not_the_librarys(tmp_path, monkeypatch):
     animbundle.export_all_bundles(tmp_path, tmp_path / "out")
     table = json.loads((tmp_path / "out" / "classification.json").read_text())["entries"]
     assert table["sprite:sun"]["category"] == "enemy"
+
+
+def test_combined_classification_gives_a_composed_room_its_terrain_rooms_record():
+    from spritemine.classify import combined_classification
+    table = {"level:terrain:W1_1L_ab_ts1": {"category": "level"}, "sprite:object:1:X": {"category": "enemy"}}
+    got = combined_classification(["level:composed:W1_1L_ab_ts1", "level:terrain-animated:W1_1L_ab_ts1", "sprite:object:1:X",
+                                   "level:composed:Other_cd_ts2"], [table])
+    assert set(got) == {"level:composed:W1_1L_ab_ts1", "level:terrain-animated:W1_1L_ab_ts1", "sprite:object:1:X"}

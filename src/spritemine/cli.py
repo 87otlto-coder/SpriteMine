@@ -129,10 +129,11 @@ def _bundle_export_all(argv: list[str]) -> int:
     p.add_argument("--parts", nargs="+", default=["sprites"], help="sprites maps terrain panoramas (default: sprites)")
     p.add_argument("--sequences", type=Path, default=None, help="sequences.json from `spritemine sequences`: export split cycles")
     p.add_argument("--stills", action="store_true", help="Also export sprites without a captured sequence as one-frame stills")
+    p.add_argument("--all-poses", action="store_true", help="With --stills, also export a still for every pose no sequence uses that was seen 3 or more times (default: only sprites with no sequence)")
     args = p.parse_args(argv)
     try:
         seqs = json.loads(args.sequences.read_text("utf-8")) if args.sequences else None
-        summary = export_all_bundles(args.library, args.out, parts=args.parts, sequences=seqs, stills=args.stills,
+        summary = export_all_bundles(args.library, args.out, parts=args.parts, sequences=seqs, stills=args.stills, all_poses=args.all_poses,
                                      progress=lambda d, t, e: print(f"{d + 1}/{t} {e}", file=sys.stderr))
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "export_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
